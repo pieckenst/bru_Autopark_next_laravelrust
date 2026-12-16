@@ -34,7 +34,11 @@ export function Reports({ b }: Tools) {
                   stop(b, t.destination),
                   bus(b, t.crew_id),
                   clock(t.start_min) + '–' + clock(t.end_min),
-                  t.cancelled != null ? clock(t.cancelled) : clock(t.departed) + '–' + clock(t.arrived),
+                  t.cancelled != null
+                      ? clock(t.cancelled)
+                      : t.departed == null
+                        ? '—'
+                        : clock(t.departed) + (t.arrived == null ? '' : '–' + clock(t.arrived)),
                   status(b, t),
                   t.cancelled == null ? t.deadhead : 0,
                   t.sold,

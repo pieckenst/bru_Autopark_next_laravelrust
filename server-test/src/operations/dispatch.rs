@@ -87,6 +87,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 .scalar::<i64>().await?
         }
         Event{trip,kind,minute,note}=>{
+            let note=note.as_deref().unwrap_or_default();
             ensure((0..=2880).contains(minute) && note.len()<=500,"Проверь время и примечание")?;
             let input:Input=serde_json::from_value(snapshot(sid).await?)?;
             let t=input.trips.iter().find(|t|t.id==*trip).or_abort(404)?;

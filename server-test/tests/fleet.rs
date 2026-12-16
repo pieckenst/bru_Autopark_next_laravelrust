@@ -178,13 +178,19 @@ async fn delayed_departures_and_permissions(app: Application) -> laravel::Result
     let mut c = Client::new(&app).await?;
     let b = c.board().await;
     c.ban("103").await;
-    let event = |index: usize, kind: &str, minute: i64| json!({"type":"event","trip":b["trips"][index]["id"],"kind":kind,"minute":minute,"note":"Факт"});
+    let event = |index: usize, kind: &str, minute: i64| json!({"type":"event","trip":b["trips"][index]["id"],"kind":kind,"minute":minute,"note":if kind=="cancel"{"Отказ"}else{""}});
     c.post(event(0, "depart", 420), 422).await;
     c.ok(json!({"type":"availability","crew":b["crews"][1]["id"],"available":415,"absent":false}))
         .await;
     c.ok(json!({"type":"calculate","reserve":false})).await;
     let board = c.board().await;
     assert_eq!(board["calculation"]["alternatives"]["best"]["score"]["missed"], 1);
+    assert_eq!(board["calculation"]["alternatives"]["greedy"]["score"]["missed"], 1);
+    c.post(
+        json!({"type":"event","trip":b["trips"][0]["id"],"kind":"cancel","minute":425,"note":""}),
+        422,
+    )
+    .await;
     c.post(event(1, "arrive", 455), 422).await;
     c.ok(event(1, "depart", 431)).await;
     c.post(event(1, "cancel", 433), 422).await;

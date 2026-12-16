@@ -24,7 +24,7 @@ pub enum Command {
         trip: i64,
         kind: String,
         minute: i64,
-        note: String,
+        note: Option<String>,
     },
     Availability {
         crew: i64,

@@ -248,22 +248,22 @@ export function Dispatch({ b, open }: Tools) {
                         <tbody>
                             {filtered.map((t) => (
                                 <tr key={t.id}>
-                                    <td>
+                                    <td data-label="Рейс">
                                         <b>{line(t)}</b>
                                         <small>{t.required} мест</small>
                                     </td>
-                                    <td>
+                                    <td data-label="Направление">
                                         {stop(b, t.origin)} <ArrowRight /> {stop(b, t.destination)}
                                         <small>{km(t.meters)}</small>
                                     </td>
-                                    <td>
+                                    <td data-label="План">
                                         {clock(t.start_min)} – {clock(t.end_min)}
                                     </td>
-                                    <td>
+                                    <td data-label="Автобус">
                                         {bus(b, t.crew_id)}
                                         <small>{b.crews.find((c) => c.id === t.crew_id)?.driver}</small>
                                     </td>
-                                    <td>
+                                    <td data-label="Состояние">
                                         <span
                                             className={
                                                 'badge ' +
@@ -273,13 +273,13 @@ export function Dispatch({ b, open }: Tools) {
                                             {status(b, t)}
                                         </span>
                                     </td>
-                                    <td>
+                                    <td data-label="Факт">
                                         {t.cancelled != null
                                             ? clock(t.cancelled)
                                             : clock(t.departed) + ' / ' + clock(t.arrived)}
                                     </td>
                                     {can(b, 'dispatcher') && (
-                                        <td>
+                                        <td data-label="Операции">
                                             <Controls b={b} open={open} t={t} />
                                         </td>
                                     )}

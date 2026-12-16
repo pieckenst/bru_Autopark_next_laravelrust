@@ -105,14 +105,14 @@ export function Catalog({ b, open }: Tools) {
                                     ban = b.incidents.some((i) => i.bus_id === x.id && !i.closed_at);
                                 return (
                                     <tr key={x.id}>
-                                        <td>
+                                        <td data-label="Автобус">
                                             <b>№{x.number}</b>
                                             <small>{x.model}</small>
                                         </td>
-                                        <td>
+                                        <td data-label="Характеристики">
                                             {x.capacity} мест · {x.odometer} км<small>{x.norm_ml_km} мл/км</small>
                                         </td>
-                                        <td>
+                                        <td data-label="Водитель">
                                             {c?.driver ?? '—'}
                                             {c && (
                                                 <small>
@@ -120,7 +120,7 @@ export function Catalog({ b, open }: Tools) {
                                                 </small>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="Окно работы">
                                             {c && (
                                                 <>
                                                     {clock(c.available)} – {clock(c.until_min)}
@@ -132,7 +132,7 @@ export function Catalog({ b, open }: Tools) {
                                                 </>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="Выпуск">
                                             {ban ? (
                                                 <span className="badge warn">Запрет</span>
                                             ) : !c ? (
@@ -145,7 +145,7 @@ export function Catalog({ b, open }: Tools) {
                                                 <span className="badge green">Разрешён</span>
                                             )}
                                         </td>
-                                        <td>
+                                        <td data-label="Операции">
                                             <div className="row">
                                                 {dispatch && c && (
                                                     <>
@@ -518,16 +518,16 @@ export function Stock({ b, open }: Tools) {
                         <tbody>
                             {b.parts.map((p) => (
                                 <tr key={p.id}>
-                                    <td>
+                                    <td data-label="Позиция">
                                         <b>{p.name}</b>
                                         <small>{p.sku}</small>
                                     </td>
-                                    <td>{money(p.price)}</td>
-                                    <td>{p.on_hand}</td>
-                                    <td>{p.reserved}</td>
+                                    <td data-label="Цена, BYN">{money(p.price)}</td>
+                                    <td data-label="На складе">{p.on_hand}</td>
+                                    <td data-label="Резерв">{p.reserved}</td>
                                     <td className={!p.free ? 'danger' : ''}>{p.free}</td>
-                                    <td>{p.requested}</td>
-                                    <td>
+                                    <td data-label="Свободно">{p.requested}</td>
+                                    <td data-label="Заказано">
                                         {edit && (
                                             <div className="row">
                                                 <button

@@ -203,7 +203,7 @@ impl Input {
                         format!(
                             "№{} — {}",
                             c.number,
-                            self.leg(c, *p, t, allow).err().unwrap_or("доступен для другой цепочки")
+                            self.leg(c, *p, t, allow).err().unwrap_or("доступен, не назначен")
                         )
                     })
                     .collect::<Vec<_>>()
@@ -218,11 +218,11 @@ impl Input {
                 && let Some(old) = self.crews.iter().position(|c| Some(c.id) == t.crew_id)
                 && i.is_some()
             {
-                row.reason = self
+                let problem = self
                     .leg(&self.crews[old], pos[old], t, allow)
                     .err()
-                    .unwrap_or("перераспределение")
-                    .into();
+                    .unwrap_or("перераспределение");
+                row.reason = format!("Заменён №{} — {}", self.crews[old].number, problem);
             }
             self.advance(t, &row, i, &mut pos, &mut plan.score);
             plan.rows.push(row);
