@@ -1,3 +1,4 @@
+import { Secondary } from './Lifecycle';
 import { useState } from 'react';
 import { KeyRound, Plus, LockKeyhole, LockKeyholeOpen, ShieldCheck } from 'lucide-react';
 import { type Tools, type Field, type Option, check, date, field, pick, roles, stamp } from '../model';
@@ -55,7 +56,7 @@ export function Accounts({ b, open }: Tools) {
     const active = o.users.filter((x) => x.effective !== null);
     const users = o.users.filter(
         (u) =>
-            (!status || u.role === status) &&
+            (!status || u.role === status || o.secondary.some((x) => x.role === status && x.user_id === u.id)) &&
             [u.email, u.name, person(b, u.employee_id)].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
     );
     const options: Option[] = o.capabilities.map((c) => [c.code, c.label]);
@@ -151,6 +152,7 @@ export function Accounts({ b, open }: Tools) {
                                         ))}
                                         {!u.effective?.length && <small>Дополнительных прав нет</small>}
                                     </div>
+                                    {!me && <Secondary user={u} b={b} open={open} />}
                                     {!me && (
                                         <div className="row">
                                             <button
@@ -230,7 +232,7 @@ export function Accounts({ b, open }: Tools) {
                                                         }),
                                                         [],
                                                         u.enabled
-                                                            ? 'Делегированные права будут отозваны.'
+                                                            ? 'Дополнительные роли и делегированные права будут отозваны.'
                                                             : 'Доступ восстановится в пределах периода работы.',
                                                     )
                                                 }
@@ -260,8 +262,14 @@ export function Accounts({ b, open }: Tools) {
                         </select>
                     </div>
                     <p>
-                        Пользователей с этой ролью в парке · {o.users.filter((u) => u.role === role).length}. Изменения
-                        действуют со следующего запроса. Управление доступом закреплено за администратором.
+                        Пользователей с этой ролью в парке ·{' '}
+                        {
+                            o.users.filter(
+                                (u) =>
+                                    u.role === role || o.secondary.some((x) => x.role === role && x.user_id === u.id),
+                            ).length
+                        }
+                        . Изменения действуют со следующего запроса. Управление доступом закреплено за администратором.
                     </p>
                     <Grid
                         head={['Полномочие', 'У роли', 'Другие роли с этим правом', 'Изменение']}

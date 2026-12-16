@@ -45,6 +45,13 @@ export const hours: Record<string, string> = {
     repair: 'Ремонт',
 };
 const labels: Record<string, string> = {
+    secondary: 'Совмещение ролей',
+    agreement: 'Договор',
+    end_agreement: 'Закрытие договора',
+    entitlement: 'Лимит отпуска',
+    course: 'Курс',
+    enroll: 'Запись на обучение',
+    result: 'Результат обучения',
     duty: 'Построение графика',
     remove_duty: 'Отмена плановой смены',
     schedule: 'Контроль графика',

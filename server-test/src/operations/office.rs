@@ -1,12 +1,60 @@
 use super::*;
 mod attendance;
 mod employment;
+mod lifecycle;
 mod permissions;
 pub(crate) use permissions::{local_account, validate_membership};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
+    Secondary {
+        target: i64,
+        role: String,
+        grant: bool,
+    },
+    Agreement {
+        employee: i64,
+        number: String,
+        start: String,
+        end: Option<String>,
+        probation: Option<String>,
+        terms: String,
+    },
+    EndAgreement {
+        employee: i64,
+        id: i64,
+        date: String,
+        reason: String,
+    },
+    Entitlement {
+        employee: i64,
+        year: i64,
+        allotted: i64,
+        carry: i64,
+        basis: String,
+    },
+    Course {
+        title: String,
+        kind: String,
+        provider: String,
+        start: String,
+        end: String,
+        capacity: i64,
+    },
+    Enroll {
+        employee: i64,
+        course: i64,
+    },
+    Result {
+        employee: i64,
+        id: i64,
+        status: String,
+        note: String,
+        serial: Option<String>,
+        expires: Option<String>,
+    },
+
     Department {
         id: Option<i64>,
         parent: Option<i64>,
@@ -186,7 +234,8 @@ impl Change {
     pub(super) fn permission(&self) -> &'static str {
         use Change::*;
         match self {
-            Membership { .. }
+            Secondary { .. }
+            | Membership { .. }
             | Identity { .. }
             | RolePermission { .. }
             | Delegate { .. }
@@ -230,6 +279,9 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             .or_abort(404)?;
     }
     let id = match change {
+        Agreement { .. } | EndAgreement { .. } | Entitlement { .. } | Course { .. } | Enroll { .. } | Result { .. } => {
+            lifecycle::record(ctx, change).await?
+        }
         Duty { .. }
         | RemoveDuty { .. }
         | Schedule { .. }
@@ -241,6 +293,9 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
         | Check { .. } => attendance::record(ctx, change).await?,
         _ => employment::record(ctx, change).await?,
     };
+    if let Entitlement { employee, .. } | Decide { employee, .. } = change {
+        lifecycle::balance(*employee).await?;
+    }
     if matches!(change, Hire { .. }) {
         emp = Some(id)
     }

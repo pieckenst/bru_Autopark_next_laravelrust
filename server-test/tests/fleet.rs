@@ -443,6 +443,13 @@ async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Resul
         .json(sale)
         .await
         .assert_status(403);
+    let secondary =
+        |role: &str, grant: bool| office(json!({"action":"secondary","target":uid,"role":role,"grant":grant}));
+    c.post(secondary("admin", true), 422).await;
+    c.ok(secondary("stock", true)).await;
+    app.get(&url).acting_as(&staff).await.assert_json_count_at("parts", 2);
+    c.ok(secondary("stock", false)).await;
+    app.get(&url).acting_as(&staff).await.assert_json_count_at("parts", 0);
     let today = &b["office"]["today"];
     c.ok(office(
         json!({"action":"delegate","target":uid,"capability":"cashier","start":today,"end":today,"reason":"Замещение"}),
@@ -476,7 +483,7 @@ async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Resul
     .await;
     let board = c.board().await;
     assert!(!board.to_string().contains("testing-secret"));
-    assert_eq!(board["office"]["security"].as_array().unwrap().len(), 6);
+    assert_eq!(board["office"]["security"].as_array().unwrap().len(), 8);
     Ok(())
 }
 #[laravel::test]
@@ -687,5 +694,73 @@ async fn sale_snapshots_tariff_and_refunds_once(app: Application) -> laravel::Re
     assert_eq!(ledger[1]["amount"], 80);
     assert_eq!(ledger[1]["method"], "card");
     assert_eq!(b["trips"][0]["revenue"], 0);
+    Ok(())
+}
+#[laravel::test]
+async fn annual_allowance_is_split_by_year_and_released_on_cancellation(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let emp = c.board().await["office"]["people"][0]["id"].clone();
+    let budget = |year: i64, days: i64| {
+        office(json!({"action":"entitlement","employee":emp,"year":year,"allotted":days,"carry":0,"basis":"График"}))
+    };
+    c.ok(budget(2032, 2)).await;
+    c.ok(budget(2033, 1)).await;
+    let req=c.ok(office(json!({"action":"leave","employee":emp,"kind":"annual","start":"2032-12-30","end":"2033-01-02","reason":"График"}))).await;
+    let decide = |status: &str| {
+        office(json!({"action":"decide","id":req["id"],"employee":emp,"status":status,"note":"Согласовано"}))
+    };
+    c.post(decide("approved"), 422).await;
+    assert_eq!(c.board().await["office"]["leave"][0]["status"], "pending");
+    c.ok(budget(2033, 3)).await;
+    c.ok(decide("approved")).await;
+    let board = c.board().await;
+    assert_eq!(board["office"]["entitlements"][0]["remaining"], 1);
+    assert_eq!(board["office"]["entitlements"][1]["remaining"], 0);
+    c.post(budget(2033, 1), 422).await;
+    c.ok(decide("cancelled")).await;
+    assert_eq!(c.board().await["office"]["entitlements"][1]["remaining"], 2);
+    Ok(())
+}
+#[laravel::test]
+async fn course_attendance_and_agreements(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let emp = &b["crews"][0]["employee_id"];
+    let dt = &b["date"];
+    let hire = c
+        .ok(office(
+            json!({"action":"agreement","employee":emp,"number":"C-1","start":dt,"end":dt,"terms":"Срочный"}),
+        ))
+        .await;
+    c.post(
+        office(json!({"action":"agreement","employee":emp,"number":"C-2","start":dt,"terms":"Продление"})),
+        422,
+    )
+    .await;
+    let id = hire["id"].as_i64().unwrap();
+    let valid = db::query!("SELECT contracted(employee_id,ends+1) FROM agreements WHERE id={id}")
+        .scalar::<bool>()
+        .await?;
+    assert_eq!(valid, Some(false));
+    let course=c.ok(office(json!({"action":"course","kind":"safety","title":"Инструктаж","provider":"Парк","start":dt,"end":dt,"capacity":1}))).await;
+    let assign = |emp: &Value| office(json!({"action":"enroll","employee":emp,"course":course["id"]}));
+    let r = c.ok(assign(emp)).await;
+    c.post(assign(&b["crews"][1]["employee_id"]), 422).await;
+    assert_eq!(c.board().await["crews"][0]["personnel_issue"], "обучение");
+    let pass =
+        office(json!({"action":"result","employee":emp,"id":r["id"],"status":"passed","serial":"S-1","note":"Зачёт"}));
+    c.ok(pass.clone()).await;
+    c.post(pass, 422).await;
+    let board = c.board().await;
+    assert_eq!(board["office"]["enrollment"][0]["status"], "passed");
+    assert_eq!(
+        board["office"]["credentials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["serial"] == "S-1")
+            .count(),
+        1
+    );
     Ok(())
 }

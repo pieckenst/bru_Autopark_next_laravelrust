@@ -1,3 +1,4 @@
+import { Courses, Agreements, Allowance, ContractRegister } from './Lifecycle';
 import { Duties } from './Duties';
 import { useState } from 'react';
 import { ArrowLeft, Plus, UserPlus, Printer } from 'lucide-react';
@@ -100,7 +101,11 @@ export function Personnel({ b, open }: Tools) {
                     Принять на работу
                 </button>
             </div>
-            <Tabs items={['Сотрудники', 'Сроки документов', 'Приказы', 'Журнал']} selected={tab} change={setTab} />
+            <Tabs
+                items={['Сотрудники', 'Сроки документов', 'Договоры', 'Обучение', 'Приказы', 'Журнал']}
+                selected={tab}
+                change={setTab}
+            />
             {tab === 'Сотрудники' && (
                 <>
                     <div className="stats">
@@ -181,6 +186,8 @@ export function Personnel({ b, open }: Tools) {
                     note="Состояние на выбранную дату. Для контроля продления отфильтруй список по «До 30 дней» или «Истёк»."
                 />
             )}
+            {tab === 'Обучение' && <Courses b={b} open={open} />}
+            {tab === 'Договоры' && <ContractRegister b={b} />}
             {tab === 'Приказы' && (
                 <Register
                     b={b}
@@ -330,6 +337,9 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                     </section>
                 </div>
             )}
+            {tab === 'Назначения' && <Agreements b={b} open={open} employee={employee} readonly={readonly} />}
+            {tab === 'Отсутствия' && <Allowance b={b} open={open} employee={employee} readonly={readonly} />}
+            {tab === 'Документы и обучение' && <Courses b={b} open={open} employee={employee} />}
             {tab === 'Назначения' && (
                 <section className="panel">
                     <div className="row between">

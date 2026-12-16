@@ -65,6 +65,26 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
             .or_abort(404)?;
     }
     match change {
+        Secondary { target, role, grant } => {
+            validate_membership(d, None, role, None).await?;
+            ensure(
+                !matches!(role.as_str(), "admin" | "viewer" | "employee"),
+                "Эту роль нельзя совмещать",
+            )?;
+            if *grant {
+                db::query!(
+                    "INSERT INTO secondary_roles(depot_id,user_id,role)
+                    SELECT {d},{target},{role} FROM depot_access a WHERE a.depot_id={d} AND a.user_id={target}
+                    AND a.enabled AND a.role NOT IN ('admin',{role}) ON CONFLICT DO NOTHING RETURNING user_id"
+                )
+                .scalar::<i64>()
+                .await?
+                .or_abort(422)?;
+            } else {
+                db::query!("DELETE FROM secondary_roles WHERE depot_id={d} AND user_id={target} AND role={role} RETURNING user_id")
+                    .scalar::<i64>().await?.or_abort(422)?;
+            }
+        }
         Membership {
             target,
             employee,
@@ -77,6 +97,12 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
                 WHERE depot_id={d} AND user_id={target}"
             )
             .update()
+            .await?;
+            db::query!(
+                "DELETE FROM secondary_roles WHERE depot_id={d} AND user_id={target}
+                AND (role={role} OR {role}::text='admin' OR NOT {enabled})"
+            )
+            .delete()
             .await?;
             if !enabled {
                 db::query!("UPDATE delegated_access SET revoked_at=now(),revoked_by={uid} WHERE user_id={target} AND depot_id={d} AND revoked_at IS NULL").update().await?;

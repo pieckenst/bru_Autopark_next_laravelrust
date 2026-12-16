@@ -212,6 +212,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             let can_dismiss = db::query!(
                 "SELECT NOT EXISTS(SELECT 1 FROM depot_access WHERE depot_id={d}
                 AND employee_id={employee} AND enabled AND (role='admin' OR user_id={uid}))
+                AND NOT EXISTS(SELECT 1 FROM agreements WHERE employee_id={employee} AND starts>={date}::text::date)
                 AND NOT EXISTS(SELECT 1 FROM work_time WHERE employee_id={employee} AND work_date+(end_min-1)/1440>={date}::text::date)"
             )
             .scalar::<bool>()
@@ -226,6 +227,12 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 JOIN shifts s ON s.id=te.shift_id WHERE r.employee_id={employee} AND te.kind='depart'
                 AND s.service_date+te.minute/1440>={date}::text::date)").update().await?;
             ensure(n == 1, "Проверь дату прекращения работы и последнее назначение")?;
+            db::query!(
+                "UPDATE agreements SET ends={date}::text::date-1,end_reason='Увольнение' WHERE employee_id={employee}
+                 AND starts<{date}::text::date AND (ends IS NULL OR ends>={date}::text::date)"
+            )
+            .update()
+            .await?;
             db::query!("UPDATE employees SET dismissed={date}::text::date WHERE id={employee}")
                 .update()
                 .await?;

@@ -25,6 +25,8 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 WHERE id={id} AND employee_id={employee} AND (status='pending' OR (status='approved' AND {status}::text='cancelled'))
                 AND ({status}::text<>'approved' OR (
                     EXISTS(SELECT 1 FROM employees e WHERE e.id={employee} AND (e.dismissed IS NULL OR e.dismissed>l.ends))
+                    AND NOT EXISTS(SELECT 1 FROM enrollment n JOIN training_sessions t ON t.id=n.course_id
+                      WHERE n.employee_id={employee} AND n.status<>'cancelled' AND t.starts<=l.ends AND t.ends>=l.starts)
                     AND NOT EXISTS(SELECT 1 FROM work_time w WHERE w.employee_id={employee}
                       AND w.work_date<=l.ends AND w.work_date+(w.end_min-1)/1440>=l.starts)
                     AND NOT EXISTS(SELECT 1 FROM trip_events te JOIN crews c ON c.id=te.crew_id JOIN drivers r ON r.id=c.driver_id
@@ -63,7 +65,8 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             db::query!("WITH times AS (SELECT {date}::text::date AS dt,{start}::bigint AS a,{end}::bigint AS b)
                 INSERT INTO work_time(depot_id,employee_id,work_date,start_min,end_min,pause,kind,rate,note,actor)
                 SELECT {d},{employee},t.dt,t.a,t.b,{pause},{kind},j.rate,{note},{uid} FROM times t,employment j
-                WHERE j.employee_id={employee} AND j.starts<=t.dt AND (j.ends IS NULL OR j.ends>t.dt+((t.b-1)/1440)::int)
+                WHERE j.employee_id={employee} AND contracted({employee},t.dt) AND contracted({employee},t.dt+((t.b-1)/1440)::int)
+                AND j.starts<=t.dt AND (j.ends IS NULL OR j.ends>t.dt+((t.b-1)/1440)::int)
                 AND NOT EXISTS(SELECT 1 FROM leave_requests l WHERE l.employee_id={employee} AND l.status='approved'
                   AND l.starts<=t.dt+((t.b-1)/1440)::int AND l.ends>=t.dt)
                 AND NOT EXISTS(SELECT 1 FROM work_time w WHERE w.employee_id={employee}

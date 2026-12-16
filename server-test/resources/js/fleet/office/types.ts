@@ -45,6 +45,33 @@ export type Account = Row & {
 };
 type Log = Row & { action: string; author: string; details: Record<string, string | number | boolean | null> };
 export type Office = {
+    secondary: { role: string; user_id: number }[];
+    agreements: (Link & {
+        number: string;
+        starts: string;
+        ends: string | null;
+        probation_until: string | null;
+        terms: string;
+        end_reason: string | null;
+    })[];
+    entitlements: (Link & {
+        year: number;
+        allotted: number;
+        carry: number;
+        booked: number;
+        remaining: number;
+        basis: string;
+    })[];
+    courses: (Row & {
+        kind: string;
+        title: string;
+        provider: string;
+        starts: string;
+        ends: string;
+        capacity: number;
+        filled: number;
+    })[];
+    enrollment: (Link & { course_id: number; status: string; note: string | null; credential_id: number | null })[];
     duties: (Link & {
         starts: string;
         ends: string;
