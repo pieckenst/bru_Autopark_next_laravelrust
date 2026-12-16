@@ -16,6 +16,7 @@ export type Crew = Omit<Bus, 'id'> & {
     ban: number | null;
 };
 export type Trip = {
+    conflict: string | null;
     id: number;
     label: string;
     code: string;
@@ -180,15 +181,7 @@ export function status(b: Board, t: Trip) {
     if (t.arrived != null) return 'Завершён';
     if (t.departed != null) return 'На линии';
     if (!crew) return 'Без экипажа';
-    if (
-        crew.ban ||
-        crew.absent ||
-        !crew.licensed ||
-        crew.capacity < t.required ||
-        crew.available + b.prep > t.start_min ||
-        crew.until_min < t.end_min
-    )
-        return 'Нужна замена';
+    if (t.conflict) return 'Нужна замена';
     return 'В плане';
 }
 export const trouble = (s: string) => s === 'Нужна замена' || s === 'Без экипажа';

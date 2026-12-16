@@ -136,7 +136,10 @@ function Controls({ b, open, t }: { t: Trip } & Tools) {
                     {t.pinned ? <LockKeyhole /> : <LockKeyholeOpen />}
                 </button>
             )}
-            <button disabled={trouble(status(b, t))} onClick={() => event('depart', 'Отправление')}>
+            <button
+                disabled={!t.crew_id || !!b.crews.find((c) => c.id === t.crew_id && (c.ban || c.absent || !c.licensed))}
+                onClick={() => event('depart', 'Отправление')}
+            >
                 Отправление
             </button>
             <button onClick={() => event('cancel', 'Отмена рейса')}>Отменить</button>
@@ -272,6 +275,7 @@ export function Dispatch({ b, open }: Tools) {
                                         >
                                             {status(b, t)}
                                         </span>
+                                        {t.conflict && <small className="danger">{t.conflict}</small>}
                                     </td>
                                     <td data-label="Факт">
                                         {t.cancelled != null

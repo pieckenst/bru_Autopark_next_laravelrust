@@ -1,5 +1,7 @@
+use crate::planning::Input;
 use crate::{models::User, operations};
 use laravel::{db, prelude::*};
+use serde::Deserialize;
 use serde_json::Value;
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
@@ -16,9 +18,17 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Value>> {
     let uid = user.id as i64;
-    let board=db::query!("SELECT shift_board({id},{uid}) FROM shifts WHERE id={id} AND EXISTS(SELECT 1 FROM depot_access a WHERE a.depot_id=shifts.depot_id AND a.user_id={uid})").scalar::<Value>().await?.or_abort(404)?;
-    if board.is_null() {
-        laravel::abort!(404)
+    let mut board = db::query!(
+        "SELECT shift_board({id},{uid}) FROM shifts s JOIN depot_access a ON a.depot_id=s.depot_id
+            WHERE s.id={id} AND a.user_id={uid}"
+    )
+    .scalar::<Value>()
+    .await?
+    .or_abort(404)?;
+    let input = Input::deserialize(&board)?;
+    let trips = board["trips"].as_array_mut().or_abort(500)?;
+    for (trip, issue) in trips.iter_mut().zip(input.conflicts()) {
+        trip["conflict"] = serde_json::to_value(issue)?;
     }
     Ok(Json(board))
 }

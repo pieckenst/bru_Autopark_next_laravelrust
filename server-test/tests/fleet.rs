@@ -370,3 +370,33 @@ async fn proposed_crew_requires_feasibility_and_explicit_approval(app: Applicati
     assert_eq!(c.board().await["trips"][0]["crew_id"], before["crews"][1]["id"]);
     Ok(())
 }
+
+#[laravel::test]
+async fn late_arrival_invalidates_the_next_trip_and_never_rewrites_the_fact(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let trip = &b["trips"][0]["id"];
+    c.ok(json!({"type":"event","trip":trip,"kind":"depart","minute":440}))
+        .await;
+    let facts = c.board().await;
+    assert_eq!(facts["trips"][2]["conflict"], "не успевает");
+    let input: app::planning::Input = serde_json::from_value(facts)?;
+    let proposal = input.solve(false, 10000).best.unwrap();
+    let fixed = proposal
+        .rows
+        .iter()
+        .find(|r| r.trip_id == trip.as_i64().unwrap())
+        .unwrap();
+    assert_eq!(fixed.crew_id.unwrap(), b["trips"][0]["crew_id"]);
+    assert_ne!(proposal.rows[0].crew_id, fixed.crew_id);
+    c.ok(json!({"type":"event","trip":trip,"kind":"arrive","minute":474}))
+        .await;
+    c.post(
+        json!({"type":"event","trip":b["trips"][2]["id"],"kind":"depart","minute":476}),
+        422,
+    )
+    .await;
+    c.ok(json!({"type":"event","trip":b["trips"][2]["id"],"kind":"depart","minute":479}))
+        .await;
+    Ok(())
+}

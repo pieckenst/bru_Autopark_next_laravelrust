@@ -110,6 +110,14 @@ impl Input {
         if t.departed.is_some() {
             return Ok(t.deadhead);
         }
+        // An earlier unstarted trip must never be inserted ahead of an already recorded departure.
+        if self
+            .trips
+            .iter()
+            .any(|past| past.crew_id == Some(c.id) && past.departed.is_some_and(|m| m >= t.start_min))
+        {
+            return Err("уже есть более позднее отправление");
+        }
         if c.ban.is_some() {
             return Err("запрет выпуска");
         }
@@ -255,13 +263,7 @@ impl Input {
         score.meters += r.deadhead;
         if let Some(i) = i {
             score.reserves += usize::from(self.crews[i].reserve && !pos[i].used);
-            pos[i] = Position {
-                stop: t.destination,
-                ready: t
-                    .arrived
-                    .unwrap_or_else(|| t.departed.map_or(t.end_min, |m| m + t.end_min - t.start_min)),
-                used: true,
-            };
+            pos[i] = Self::after_trip(t);
         } else {
             score.missed += 1
         }
@@ -360,6 +362,36 @@ impl Search<'_> {
 }
 
 impl Input {
+    /// Replay the current plan without inventing substitutes, even when a pinned duty is no longer feasible.
+    pub fn conflicts(&self) -> Vec<Option<&'static str>> {
+        let mut pos = self.positions();
+        let mut issues = Vec::with_capacity(self.trips.len());
+        for t in &self.trips {
+            let Some(i) = self.crews.iter().position(|c| Some(c.id) == t.crew_id) else {
+                issues.push(None);
+                continue;
+            };
+            if t.cancelled.is_some() {
+                issues.push(None);
+                continue;
+            }
+            let problem = self.leg(&self.crews[i], pos[i], t, true).err();
+            issues.push(problem);
+            if problem.is_none() {
+                pos[i] = Self::after_trip(t);
+            }
+        }
+        issues
+    }
+    fn after_trip(t: &Trip) -> Position {
+        Position {
+            stop: t.destination,
+            ready: t
+                .arrived
+                .unwrap_or_else(|| t.departed.map_or(t.end_min, |m| m + t.end_min - t.start_min)),
+            used: true,
+        }
+    }
     pub fn can_depart(&self, trip: &Trip, minute: i64) -> bool {
         let Some(c) = self.crews.iter().find(|c| Some(c.id) == trip.crew_id) else {
             return false;
