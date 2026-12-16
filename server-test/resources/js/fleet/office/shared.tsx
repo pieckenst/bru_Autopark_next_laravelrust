@@ -45,6 +45,9 @@ export const hours: Record<string, string> = {
     repair: 'Ремонт',
 };
 const labels: Record<string, string> = {
+    duty: 'Построение графика',
+    remove_duty: 'Отмена плановой смены',
+    schedule: 'Контроль графика',
     department: 'Подразделение',
     position: 'Штатная единица',
     rule: 'Требование',

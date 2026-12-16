@@ -12,6 +12,7 @@ export type Position = Row & {
     active: boolean;
 };
 export type Person = Row & {
+    scheduled?: boolean;
     name: string;
     personnel_no: string;
     hired: string;
@@ -44,6 +45,66 @@ export type Account = Row & {
 };
 type Log = Row & { action: string; author: string; details: Record<string, string | number | boolean | null> };
 export type Office = {
+    duties: (Link & {
+        starts: string;
+        ends: string;
+        pause: number;
+        kind: string;
+        minutes: number;
+        issue: string | null;
+    })[];
+    staffing_orders: (Link & {
+        order_no: string;
+        effective: string;
+        job_title: string | null;
+        author: string;
+        kind: string;
+        basis: string;
+    })[];
+    driver_changes: (Row & {
+        changed_at: string;
+        old_name: string;
+        new_name: string;
+        reason: string;
+        author: string;
+        crew_id: number;
+    })[];
+    service: (Row & {
+        title: string;
+        bus_id: number;
+        due_date: string;
+        due_km: number;
+        remaining: number;
+        days: number;
+    })[];
+    mechanics: (Row & { name: string; issue: string | null })[];
+    movements: (Row & {
+        order_id: number | null;
+        part_id: number;
+        qty: number;
+        kind: string;
+        price: number;
+        created_at: string;
+        author: string;
+    })[];
+    tariffs: (Row & {
+        title: string;
+        line_id: number | null;
+        price: number;
+        starts: string;
+        ends: string;
+        active: boolean;
+    })[];
+    payments: (Row & {
+        method: string;
+        recorded_at: string;
+        ticket_id: number;
+        kind: string;
+        amount: number;
+        author: string;
+        trip_id: number;
+    })[];
+
     uid: number;
     self: number | null;
     permissions: string[];

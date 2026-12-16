@@ -126,12 +126,17 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             }
             result
         }
-        Sell{trip,channel}=>{
+        Sell{trip,channel,method,tariff}=>{
+            let method=method.as_deref().unwrap_or("unknown");
+            ensure(matches!(method,"cash"|"bank"|"mobile"|"card"|"pass"|"unknown"),"Проверь вид оплаты")?;
             ensure(matches!(channel.as_str(),"cashdesk"|"conductor"|"validator"|"qr"|"online"),"Неизвестный канал")?;
-            db::query!("INSERT INTO tickets(trip_id,channel,fare,actor) SELECT t.id,{channel},t.fare,{uid}
-                FROM trip_status t JOIN crew_status c ON c.id=t.crew_id
-                WHERE t.shift_id={sid} AND t.id={trip} AND t.cancelled IS NULL AND t.arrived IS NULL
-                AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed RETURNING id")
+            db::query!("INSERT INTO tickets(trip_id,channel,fare,actor,tariff_id,payment_method)
+                SELECT t.id,{channel},coalesce(r.price,t.fare),{uid},r.id,{method}
+                FROM trip_status t JOIN crew_status c ON c.id=t.crew_id JOIN shifts s ON t.shift_id=s.id
+                LEFT JOIN tariffs r ON r.id={tariff} AND r.active AND r.depot_id=s.depot_id AND (r.line_id IS NULL OR r.line_id=t.line_id)
+                    AND s.service_date BETWEEN r.starts AND r.ends
+                WHERE ({tariff}::bigint IS NULL OR r.id IS NOT NULL) AND t.shift_id={sid} AND t.id={trip} AND t.cancelled IS NULL AND t.arrived IS NULL
+                AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed AND c.service_issue IS NULL RETURNING id")
                 .scalar::<i64>().await?
         }
         Refund{ticket,note}=>{

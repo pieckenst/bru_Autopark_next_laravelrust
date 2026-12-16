@@ -68,7 +68,7 @@ function Timeline({ b }: { b: Board }) {
                     </div>
                     {b.crews.map((c) => (
                         <div className="lane" key={c.id}>
-                            <b className={c.ban ? 'danger' : ''}>
+                            <b className={c.ban || c.service_issue ? 'danger' : ''}>
                                 №{c.number} {c.reserve && <small>рез.</small>}
                             </b>
                             <div className="track" style={{ backgroundSize: pct(span / ticks) + ' 100%' }}>
@@ -137,7 +137,10 @@ function Controls({ b, open, t }: { t: Trip } & Tools) {
                 </button>
             )}
             <button
-                disabled={!t.crew_id || !!b.crews.find((c) => c.id === t.crew_id && (c.ban || c.absent || !c.licensed))}
+                disabled={
+                    !t.crew_id ||
+                    !!b.crews.find((c) => c.id === t.crew_id && (c.ban || c.service_issue || c.absent || !c.licensed))
+                }
                 onClick={() => event('depart', 'Отправление')}
             >
                 Отправление
@@ -182,8 +185,20 @@ export function Dispatch({ b, open }: Tools) {
                 </div>
                 <div>
                     <small>Запрет выпуска</small>
-                    <strong className={b.incidents.some((i) => !i.closed_at) ? 'danger' : ''}>
-                        {b.incidents.filter((i) => !i.closed_at).length}
+                    <strong
+                        className={
+                            b.incidents.some((i) => !i.closed_at) ||
+                            b.office.service.some((x) => x.days <= 0 || x.remaining <= 0)
+                                ? 'danger'
+                                : ''
+                        }
+                    >
+                        {
+                            new Set([
+                                ...b.incidents.filter((i) => !i.closed_at).map((i) => i.bus_id),
+                                ...b.office.service.filter((x) => x.days <= 0 || x.remaining <= 0).map((x) => x.bus_id),
+                            ]).size
+                        }
                     </strong>
                 </div>
             </div>

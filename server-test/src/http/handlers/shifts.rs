@@ -19,7 +19,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Value>> {
     let uid = user.id as i64;
     let mut board = db::query!(
-        "SELECT shift_board({id},{uid}) || jsonb_build_object('office',office_data({id},{uid})) FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+        "SELECT shift_board({id},{uid}) || jsonb_build_object('office',office_data({id},{uid}) || registers({id},{uid})) FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
             WHERE s.id={id} AND a.user_id={uid}"
     )
     .scalar::<Value>()

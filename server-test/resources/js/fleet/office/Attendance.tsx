@@ -1,3 +1,4 @@
+import { Duties } from './Duties';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, at, can, check, clock, date, field, money, num, pick, stamp } from '../model';
@@ -27,7 +28,7 @@ export function Attendance({ b, open }: Tools) {
         review = can(b, 'approve_leave');
     const tabs = [
         ...(hr || review ? ['Отсутствия', 'Календарь'] : []),
-        ...(edit || approve || can(b, 'finance') ? ['Табель', 'Начисления'] : []),
+        ...(edit || approve || can(b, 'finance') ? ['График', 'Табель', 'Начисления'] : []),
         ...(control ? ['Предсменный контроль'] : []),
     ];
     const [tab, setTab] = useState(tabs[0]),
@@ -96,6 +97,7 @@ export function Attendance({ b, open }: Tools) {
                     setQ('');
                 }}
             />
+            {current === 'График' && <Duties b={b} open={open} />}
             {current === 'Отсутствия' && (
                 <section className="panel">
                     <div className="row between">

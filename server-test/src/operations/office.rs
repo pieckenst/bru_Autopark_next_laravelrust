@@ -108,6 +108,24 @@ pub enum Change {
         status: String,
         note: String,
     },
+    Schedule {
+        employee: i64,
+        scheduled: bool,
+    },
+    Duty {
+        employee: i64,
+        first: String,
+        last: String,
+        pattern: String,
+        start: i64,
+        end: i64,
+        pause: i64,
+        kind: String,
+    },
+    RemoveDuty {
+        employee: i64,
+        id: i64,
+    },
     Hours {
         employee: i64,
         date: String,
@@ -177,7 +195,7 @@ impl Change {
             | Policy { .. } => "admin",
             Leave { .. } => "request",
             Decide { .. } => "approve_leave",
-            Hours { .. } | DeleteHours { .. } => "time",
+            Duty { .. } | RemoveDuty { .. } | Hours { .. } | DeleteHours { .. } => "time",
             ApproveHours { .. } => "approve_time",
             Check { .. } => "control",
             _ => "hr",
@@ -212,9 +230,15 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             .or_abort(404)?;
     }
     let id = match change {
-        Leave { .. } | Decide { .. } | Hours { .. } | DeleteHours { .. } | ApproveHours { .. } | Check { .. } => {
-            attendance::record(ctx, change).await?
-        }
+        Duty { .. }
+        | RemoveDuty { .. }
+        | Schedule { .. }
+        | Leave { .. }
+        | Decide { .. }
+        | Hours { .. }
+        | DeleteHours { .. }
+        | ApproveHours { .. }
+        | Check { .. } => attendance::record(ctx, change).await?,
         _ => employment::record(ctx, change).await?,
     };
     if matches!(change, Hire { .. }) {

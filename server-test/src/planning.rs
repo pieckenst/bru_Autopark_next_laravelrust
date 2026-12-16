@@ -22,6 +22,7 @@ pub struct Crew {
     pub reserve: bool,
     pub licensed: bool,
     pub personnel_issue: Option<String>,
+    pub service_issue: Option<String>,
     pub absent: bool,
     pub ban: Option<i64>,
     pub break_start: Option<i64>,
@@ -121,6 +122,9 @@ impl Input {
         }
         if c.ban.is_some() {
             return Err("запрет выпуска");
+        }
+        if let Some(reason) = c.service_issue.as_deref() {
+            return Err(reason);
         }
         if c.absent {
             return Err("водитель отсутствует");

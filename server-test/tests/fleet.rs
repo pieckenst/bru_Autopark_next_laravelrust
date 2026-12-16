@@ -591,3 +591,101 @@ async fn absence_and_certification_affect_dispatch(app: Application) -> laravel:
     assert!(blocked(&c.board().await));
     Ok(())
 }
+#[laravel::test]
+async fn recurring_roster_and_relief_driver(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["crews"][2];
+    let e = &crew["employee_id"];
+    let dt = &b["date"];
+    c.ok(office(json!({"action":"schedule","employee":e,"scheduled":true})))
+        .await;
+    assert_eq!(c.board().await["crews"][2]["personnel_issue"], "вне рабочего графика");
+    let duty = office(
+        json!({"action":"duty","employee":e,"first":dt,"last":dt,"pattern":"daily","start":360,"end":900,"pause":60,"kind":"regular"}),
+    );
+    c.ok(duty.clone()).await;
+    c.post(duty, 422).await;
+    let next = c.board().await;
+    assert_eq!(next["crews"][2]["licensed"], true);
+    assert_eq!(next["office"]["duties"][0]["minutes"], 480);
+    c.ok(json!({"type":"driver","name":"Сменщик","license_until":"2036-01-01"}))
+        .await;
+    let next = c.board().await;
+    let substitute = next["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Сменщик")
+        .unwrap();
+    c.ok(json!({"type":"substitute","crew":crew["id"],"driver":substitute["id"],"reason":"Заболел"}))
+        .await;
+    let next = c.board().await;
+    assert_eq!(next["crews"][2]["driver"], "Сменщик");
+    assert_eq!(next["office"]["driver_changes"][0]["old_name"], "Водитель 103");
+    assert_eq!(next["trips"][0]["crew_id"], crew["id"]);
+    Ok(())
+}
+#[laravel::test]
+async fn maintenance_requires_inspection_and_available_mechanic(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let p = b["office"]["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["specialty"] == "mechanic")
+        .unwrap();
+    let hire=c.ok(office(json!({"action":"hire","number":"М-1","surname":"Петров","given":"Василий","position":p["id"],"date":b["date"],"basis":"Договор","order":"1"}))).await;
+    let plan=c.ok(json!({"type":"service_plan","bus":b["crews"][2]["bus_id"],"title":"ТО-1","due_date":b["date"],"due_km":999999,"every_days":90,"every_km":5000})).await;
+    assert_eq!(c.board().await["crews"][2]["service_issue"], "требуется ТО · ТО-1");
+    c.post(json!({"type":"sell","channel":"qr","trip":b["trips"][0]["id"]}), 422)
+        .await;
+    c.post(
+        json!({"type":"event","kind":"depart","trip":b["trips"][0]["id"],"minute":420}),
+        422,
+    )
+    .await;
+    let i = c.ok(json!({"type":"service_start","plan":plan["id"]})).await;
+    let j = c.ban("101").await;
+    let o = c
+        .ok(json!({"type":"order","incident":i["id"],"bay":b["bays"][0]["id"],"start":420,"end":600}))
+        .await;
+    let o2 = c
+        .ok(json!({"type":"order","incident":j,"bay":b["bays"][1]["id"],"start":550,"end":650}))
+        .await;
+    let assign = |order: &Value| json!({"type":"technician","employee":hire["id"],"order":order["id"]});
+    c.ok(assign(&o)).await;
+    c.post(assign(&o2), 422).await;
+    c.ok(json!({"type":"finish","order":o["id"],"work":"Проверка","labor":2500}))
+        .await;
+    assert!(c.board().await["crews"][2]["service_issue"].is_string());
+    c.ok(json!({"type":"inspect","incident":i["id"],"note":"Готов"})).await;
+    let board = c.board().await;
+    assert!(board["crews"][2]["service_issue"].is_null());
+    assert_eq!(board["office"]["service"][0]["remaining"], 5000);
+    assert_eq!(board["office"]["service"][0]["days"], 90);
+    Ok(())
+}
+#[laravel::test]
+async fn sale_snapshots_tariff_and_refunds_once(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let tariff=c.ok(json!({"type":"tariff","title":"Студенческий","price":80,"start":b["date"],"end":b["date"],"line":b["trips"][0]["line_id"]})).await;
+    let sell = |i: usize| json!({"type":"sell","channel":"cashdesk","trip":b["trips"][i]["id"],"method":"card","tariff":tariff["id"]});
+    c.post(sell(1), 422).await;
+    let t = c.ok(sell(0)).await;
+    c.ok(json!({"type":"tariff_active","tariff":tariff["id"],"active":false}))
+        .await;
+    c.post(sell(0), 422).await;
+    let refund = json!({"type":"refund","ticket":t["id"],"note":"Возврат"});
+    c.ok(refund.clone()).await;
+    c.post(refund, 422).await;
+    let b = c.board().await;
+    let ledger = &b["office"]["payments"];
+    assert_eq!(ledger[0]["amount"], -80);
+    assert_eq!(ledger[1]["amount"], 80);
+    assert_eq!(ledger[1]["method"], "card");
+    assert_eq!(b["trips"][0]["revenue"], 0);
+    Ok(())
+}

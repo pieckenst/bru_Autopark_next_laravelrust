@@ -8,6 +8,7 @@ export type Crew = Omit<Bus, 'id'> & {
     driver: string;
     licensed: boolean;
     personnel_issue: string | null;
+    service_issue: string | null;
     employee_id: number;
     location: number;
     available: number;
@@ -20,6 +21,7 @@ export type Crew = Omit<Bus, 'id'> & {
 };
 export type Trip = {
     conflict: string | null;
+    line_id: number;
     id: number;
     label: string;
     code: string;
@@ -92,6 +94,9 @@ export type Board = Shift & {
     bays: Item[];
     parts: (Item & {
         sku: string;
+        unit: string;
+        minimum: number;
+        supplier: string | null;
         price: number;
         on_hand: number;
         reserved: number;
@@ -103,6 +108,8 @@ export type Board = Shift & {
     tickets: {
         id: number;
         channel: string;
+        payment_method: string;
+        tariff_id: number | null;
         trip_id: number;
         fare: number;
         refunded_at: string | null;

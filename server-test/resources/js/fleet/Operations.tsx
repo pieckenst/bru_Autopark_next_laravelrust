@@ -1,3 +1,5 @@
+import { Substitute, Changes, Preventive, Technician, Supplies, Settlements, payments, tariffLabel } from './Registers';
+import { optional } from './office/shared';
 import { Plus, ShieldAlert } from 'lucide-react';
 import {
     type Tools,
@@ -126,6 +128,8 @@ export function Catalog({ b, open }: Tools) {
                                                 <span className="badge warn">Запрет</span>
                                             ) : !c ? (
                                                 'Нет экипажа'
+                                            ) : c.service_issue ? (
+                                                <span className="danger">{c.service_issue}</span>
                                             ) : !c.licensed ? (
                                                 (c.personnel_issue ?? 'Нет допуска')
                                             ) : c.absent ? (
@@ -168,6 +172,7 @@ export function Catalog({ b, open }: Tools) {
                                                         >
                                                             Готовность
                                                         </button>
+                                                        <Substitute b={b} open={open} crew={c} />
                                                         <button
                                                             onClick={() =>
                                                                 open(
@@ -210,6 +215,7 @@ export function Catalog({ b, open }: Tools) {
                     </table>
                 </div>
             </section>
+            <Changes b={b} />
             <div className="split">
                 <section className="panel">
                     <h2>Водители</h2>
@@ -349,6 +355,7 @@ export function Workshop({ b, open }: Tools) {
                     )}
                 </div>
             </div>
+            <Preventive b={b} open={open} />
             <p>Посты · {b.bays.map((x) => x.name).join(', ') || 'ещё не добавлены'}</p>
             {!b.incidents.length && <section className="panel">Нет зарегистрированных неисправностей.</section>}
             {b.incidents.map((i) => {
@@ -384,6 +391,7 @@ export function Workshop({ b, open }: Tools) {
                                 <p>
                                     {stamp(o.starts)} — {stamp(o.ends)}
                                 </p>
+                                <Technician b={b} open={open} order={o} />
                                 {details.map((r) => (
                                     <p key={r.part_id}>
                                         {b.parts.find((p) => p.id === r.part_id)?.name} · заявка {r.requested} · резерв{' '}
@@ -511,14 +519,18 @@ export function Stock({ b, open }: Tools) {
                                 <tr key={p.id}>
                                     <td data-label="Позиция">
                                         <b>{p.name}</b>
-                                        <small>{p.sku}</small>
+                                        <small>
+                                            {p.sku} · {p.unit} · мин. {p.minimum}
+                                        </small>
                                     </td>
                                     <td data-label="Цена, BYN">{money(p.price)}</td>
                                     <td data-label="На складе">{p.on_hand}</td>
                                     <td data-label="Резерв">{p.reserved}</td>
-                                    <td className={!p.free ? 'danger' : ''}>{p.free}</td>
-                                    <td data-label="Свободно">{p.requested}</td>
-                                    <td data-label="Заказано">
+                                    <td data-label="Свободно" className={!p.free || p.free < p.minimum ? 'danger' : ''}>
+                                        {p.free}
+                                    </td>
+                                    <td data-label="Заказано">{p.requested}</td>
+                                    <td data-label="Движение">
                                         {edit && (
                                             <div className="row">
                                                 <button
@@ -531,6 +543,23 @@ export function Stock({ b, open }: Tools) {
                                                     }
                                                 >
                                                     Приход
+                                                </button>
+                                                <button
+                                                    onClick={() =>
+                                                        open(
+                                                            'Пополнение · ' + p.name,
+                                                            { type: 'reorder', part: p.id },
+                                                            [
+                                                                field('unit', 'Единица измерения', p.unit),
+                                                                num('minimum', 'Минимальный остаток', p.minimum),
+                                                                optional(
+                                                                    field('supplier', 'Поставщик', p.supplier ?? ''),
+                                                                ),
+                                                            ],
+                                                        )
+                                                    }
+                                                >
+                                                    Нормы
                                                 </button>
                                                 <button
                                                     disabled={!orders.length}
@@ -570,6 +599,7 @@ export function Stock({ b, open }: Tools) {
                     </article>
                 ))}
             </section>
+            <Supplies b={b} />
         </>
     );
 }
@@ -577,7 +607,21 @@ export function Stock({ b, open }: Tools) {
 export function Sales({ b, open }: Tools) {
     const edit = can(b, 'cashier');
     const trips: Option[] = b.trips
-        .filter((t) => t.cancelled == null && t.arrived == null && t.crew_id != null)
+        .filter(
+            (t) =>
+                t.cancelled == null &&
+                t.arrived == null &&
+                t.crew_id != null &&
+                b.crews.some(
+                    (c) =>
+                        c.id === t.crew_id &&
+                        !c.ban &&
+                        !c.absent &&
+                        c.licensed &&
+                        !c.service_issue &&
+                        t.sold - t.refunds < c.capacity,
+                ),
+        )
         .map((t) => [
             t.id,
             line(t) + ' · ' + clock(t.start_min) + ' · ' + bus(b, t.crew_id) + ' · ' + money(t.fare) + ' BYN',
@@ -597,6 +641,16 @@ export function Sales({ b, open }: Tools) {
                                 [
                                     pick('trip', 'Рейс', trips),
                                     pick('channel', 'Канал продажи', Object.entries(channels)),
+                                    pick('method', 'Способ оплаты', Object.entries(payments)),
+                                    optional(
+                                        pick(
+                                            'tariff',
+                                            'Тариф вместо базового',
+                                            b.office.tariffs
+                                                .filter((t) => t.active && t.starts <= b.date && t.ends >= b.date)
+                                                .map((t) => [t.id, tariffLabel(b, t)]),
+                                        ),
+                                    ),
                                 ],
                                 'Фиксация продажи без внешнего списания денег.',
                             )
@@ -623,7 +677,8 @@ export function Sales({ b, open }: Tools) {
                                     Билет №{k.id} · рейс {t?.label} · {money(k.fare)} BYN
                                 </b>
                                 <small>
-                                    {stamp(k.sold_at)} · {channels[k.channel]} · {bus(b, t?.crew_id ?? null)}
+                                    {stamp(k.sold_at)} · {channels[k.channel]} ·{' '}
+                                    {payments[k.payment_method] ?? 'Метод не указан'} · {bus(b, t?.crew_id ?? null)}
                                 </small>
                             </div>
                             {k.refunded_at ? (
@@ -648,6 +703,7 @@ export function Sales({ b, open }: Tools) {
                     );
                 })}
             </section>
+            <Settlements b={b} open={open} />
         </>
     );
 }

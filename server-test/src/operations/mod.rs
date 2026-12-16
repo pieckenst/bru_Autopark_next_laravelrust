@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 mod catalog;
 mod dispatch;
 pub(crate) mod office;
+mod resources;
 mod workshop;
 
 #[derive(Serialize, Deserialize)]
@@ -11,6 +12,43 @@ mod workshop;
 pub enum Command {
     Office {
         change: office::Change,
+    },
+    Substitute {
+        crew: i64,
+        driver: i64,
+        reason: String,
+    },
+    ServicePlan {
+        bus: i64,
+        title: String,
+        every_km: i64,
+        every_days: i64,
+        due_km: i64,
+        due_date: String,
+    },
+    ServiceStart {
+        plan: i64,
+    },
+    Technician {
+        order: i64,
+        employee: i64,
+    },
+    Reorder {
+        part: i64,
+        unit: String,
+        minimum: i64,
+        supplier: Option<String>,
+    },
+    Tariff {
+        title: String,
+        line: Option<i64>,
+        start: String,
+        end: String,
+        price: i64,
+    },
+    TariffActive {
+        tariff: i64,
+        active: bool,
     },
     Calculate {
         reserve: bool,
@@ -80,6 +118,10 @@ pub enum Command {
     Sell {
         trip: i64,
         channel: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tariff: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        method: Option<String>,
     },
     Refund {
         ticket: i64,
@@ -137,8 +179,16 @@ impl Command {
         use Command::*;
         match self {
             Office { change } => change.permission(),
-            Defect { .. } | Order { .. } | Finish { .. } | Inspect { .. } | Bay { .. } => "mechanic",
-            Movement { .. } | Part { .. } => "stock",
+            ServicePlan { .. }
+            | ServiceStart { .. }
+            | Technician { .. }
+            | Defect { .. }
+            | Order { .. }
+            | Finish { .. }
+            | Inspect { .. }
+            | Bay { .. } => "mechanic",
+            Reorder { .. } | Movement { .. } | Part { .. } => "stock",
+            Tariff { .. } | TariffActive { .. } => "finance",
             Sell { .. } | Refund { .. } => "cashier",
             Bus { .. } | Stop { .. } | Transfer { .. } | Line { .. } => "catalog",
             Driver { .. } => "hr",
@@ -230,6 +280,13 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         use Command::*;
         let result = match &command {
             Office { change } => office::record(&ctx, change).await?,
+            Substitute { .. }
+            | ServicePlan { .. }
+            | ServiceStart { .. }
+            | Technician { .. }
+            | Reorder { .. }
+            | Tariff { .. }
+            | TariffActive { .. } => resources::record(&ctx, &command).await?,
             Calculate { reserve, requested } => dispatch::calculate(&ctx, *reserve, *requested).await?,
             Approve {
                 calculation,

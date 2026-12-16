@@ -248,6 +248,13 @@ export function Reports({ b }: Tools) {
     );
 }
 const actions: Record<string, string> = {
+    service_plan: 'Регламент ТО',
+    service_start: 'Плановое ТО',
+    technician: 'Механик',
+    substitute: 'Замена водителя',
+    tariff: 'Тариф',
+    tariff_active: 'Доступность тарифа',
+    reorder: 'Нормы запаса',
     calculate: 'Расчёт',
     approve: 'Утверждение плана',
     pin: 'Фиксация экипажа',

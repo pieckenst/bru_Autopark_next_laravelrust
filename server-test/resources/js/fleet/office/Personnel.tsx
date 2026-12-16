@@ -1,3 +1,4 @@
+import { Duties } from './Duties';
 import { useState } from 'react';
 import { ArrowLeft, Plus, UserPlus, Printer } from 'lucide-react';
 import { type Tools, type Field, type Board, check, clock, date, field, money, pick } from '../model';
@@ -185,18 +186,15 @@ export function Personnel({ b, open }: Tools) {
                     b={b}
                     title="Приказы о движении персонала"
                     head={['Приказ', 'Дата', 'Сотрудник', 'Действие', 'Должность', 'Основание', 'Оформил']}
-                    rows={o.events
-                        .filter((x) => ['hire', 'transfer', 'dismiss'].includes(x.action))
-                        .map((x) => [
-                            String(x.details.order),
-                            date(String(x.details.date)),
-                            person(b, x.employee_id),
-                            x.action === 'hire' ? 'Приём' : x.action === 'transfer' ? 'Перевод' : 'Увольнение',
-                            o.positions.find((p) => p.id === x.details.position)?.title ?? '—',
-                            String(x.details.basis),
-                            x.author,
-                        ])}
-                    note="Выборка из последних 500 кадровых событий парка."
+                    rows={o.staffing_orders.map((x) => [
+                        x.order_no,
+                        date(x.effective),
+                        person(b, x.employee_id),
+                        x.kind === 'hire' ? 'Приём' : x.kind === 'transfer' ? 'Перевод' : 'Увольнение',
+                        x.job_title ?? '—',
+                        x.basis,
+                        x.author,
+                    ])}
                 />
             )}
             {tab === 'Журнал' && <Events b={b} />}
@@ -244,6 +242,7 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                     'Назначения',
                     'Документы и обучение',
                     'Отсутствия',
+                    'График',
                     'Табель',
                     ...(!readonly ? ['История'] : []),
                 ]}
@@ -478,6 +477,32 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                             ])}
                     />
                 </section>
+            )}
+            {tab === 'График' && (
+                <>
+                    <div className="row between">
+                        <p>
+                            {e.scheduled
+                                ? 'Для работы нужно окно в графике.'
+                                : 'Для выпуска достаточно окна экипажа и допусков.'}
+                        </p>
+                        {!readonly && (
+                            <button
+                                onClick={() =>
+                                    open(
+                                        'Проверка графика',
+                                        office('schedule', { employee }),
+                                        [check('scheduled', 'Ограничить работу графиком', e.scheduled)],
+                                        'Вне рабочего графика выпуск и назначение механиком будут запрещены.',
+                                    )
+                                }
+                            >
+                                Настроить
+                            </button>
+                        )}
+                    </div>
+                    <Duties b={b} open={open} employee={employee} />
+                </>
             )}
             {tab === 'Табель' && (
                 <section className="panel">

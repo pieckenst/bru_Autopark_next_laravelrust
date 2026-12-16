@@ -49,6 +49,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             db::query!(
                 "UPDATE work_orders SET work={work},labor_cost={labor},finished_at=now()
                 WHERE depot_id={d} AND id={order} AND finished_at IS NULL
+                AND technician_issue(technician,starts,ends) IS NULL
                 AND NOT EXISTS(SELECT 1 FROM part_balances WHERE order_id={order} AND (reserved>0 OR requested>0))
                 RETURNING id"
             )
@@ -57,9 +58,21 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
         }
         Inspect { incident, note } => {
             text(note)?;
-            db::query!("UPDATE incidents i SET closed_at=now(),inspector={uid},inspection={note}
-                FROM work_orders w WHERE i.id={incident} AND i.depot_id={d} AND i.closed_at IS NULL AND w.incident_id=i.id
-                AND w.finished_at IS NOT NULL RETURNING i.id").scalar::<i64>().await?
+            let result=db::query!("UPDATE incidents i SET closed_at=now(),inspector={uid},inspection={note},
+                serviced_km=CASE WHEN i.plan_id IS NOT NULL THEN b.odometer END,
+                serviced_on=CASE WHEN i.plan_id IS NOT NULL THEN s.service_date END
+                FROM work_orders w,buses b,shifts s WHERE i.id={incident} AND i.depot_id={d} AND i.closed_at IS NULL AND w.incident_id=i.id
+                AND b.id=i.bus_id AND s.id={sid} AND w.finished_at IS NOT NULL
+                AND (i.plan_id IS NULL OR s.service_date>=w.starts::date) RETURNING i.id").scalar::<i64>().await?;
+            if result.is_some() {
+                db::query!(
+                    "UPDATE service_plans p SET due_date=i.serviced_on+p.every_days,due_km=i.serviced_km+p.every_km
+                  FROM incidents i WHERE i.id={incident} AND i.plan_id=p.id"
+                )
+                .update()
+                .await?;
+            }
+            result
         }
         Part { sku, name, price } => {
             text(sku)?;
@@ -116,7 +129,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
         match command {
             Defect { .. } => "Уже есть открытый запрет или автобус недоступен",
             Order { .. } => "Пост занят в этом интервале или наряд уже оформлен",
-            Finish { .. } => "Закрой заявки и спиши или освободи остаток резерва открытого наряда",
+            Finish { .. } => "Проверь допуск исполнителя, закрой заявки и спиши или освободи остаток резерва",
             Inspect { .. } => "Для допуска нужен завершённый наряд и открытый дефект",
             _ => "Проверь реквизиты и уникальность записи",
         },

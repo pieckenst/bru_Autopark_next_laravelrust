@@ -32,6 +32,29 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                        AND s.service_date+te.minute/1440 BETWEEN l.starts AND l.ends)
                 )) RETURNING id").scalar::<i64>().await?
         }
+        Schedule{employee,scheduled}=>db::query!("UPDATE employees SET scheduled={scheduled} WHERE id={employee} RETURNING id").scalar::<i64>().await?,
+        RemoveDuty{employee,id}=>db::query!("DELETE FROM duties WHERE id={id} AND employee_id={employee} RETURNING id").scalar::<i64>().await?,
+        Duty{employee,first,last,pattern,start,end,pause,kind}=>{
+            calendar(first,last).await?;
+            interval(*start,*end)?;
+            ensure(*start<1440 && end-start<=1440 && *pause>=0 && *pause<end-start,"Проверь перерыв и границы рабочего дня")?;
+            ensure(matches!(kind.as_str(),"regular"|"training"|"standby"|"repair") && matches!(pattern.as_str(),"daily"|"workdays"|"2on2off"|"alternate"),"Неверный график")?;
+            let result=db::query!("WITH params AS (SELECT {first}::text::date AS a,{last}::text::date AS b),
+              windows AS (SELECT (a+i)+{start}::bigint*interval '1 minute' AS lo,(a+i)+{end}::bigint*interval '1 minute' AS hi
+                FROM params,generate_series(0,CASE WHEN b-a<=365 THEN b-a ELSE -1 END) i
+                WHERE CASE {pattern}::text WHEN 'workdays' THEN extract(isodow FROM a+i)<=5 WHEN '2on2off' THEN i%4<2
+                WHEN 'alternate' THEN i%2=0 ELSE true END),
+              valid AS (SELECT * FROM windows w WHERE EXISTS(SELECT 1 FROM employment j WHERE j.employee_id={employee}
+                  AND j.starts<=lo::date AND (j.ends IS NULL OR j.ends>(hi-interval '1 second')::date))
+                AND NOT EXISTS(SELECT 1 FROM duties r WHERE r.employee_id={employee} AND r.starts<hi AND r.ends>lo)
+                AND NOT EXISTS(SELECT 1 FROM leave_requests l WHERE l.employee_id={employee} AND l.status='approved'
+                  AND l.starts<hi AND (l.ends+1)>lo)),
+              added AS (INSERT INTO duties(depot_id,employee_id,starts,ends,pause,kind,created_by)
+                SELECT {d},{employee},lo,hi,{pause},{kind},{uid} FROM valid WHERE (SELECT count(*) FROM valid)=(SELECT count(*) FROM windows)
+                RETURNING id) SELECT min(id) FROM added HAVING count(*)>0").scalar::<i64>().await?;
+            ensure(result.is_some(),"Весь график отклонён. Проверь пересечения, отсутствие, период работы и диапазон до 366 дней")?;
+            result
+        }
         Hours{employee,date,start,end,pause,kind,note}=>{
             catalog::date_ok(date).await?;
             interval(*start,*end)?;
