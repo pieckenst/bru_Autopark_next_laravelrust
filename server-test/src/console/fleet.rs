@@ -1,0 +1,74 @@
+use crate::models::User;
+use laravel::console::{Console, command};
+use laravel::{db, model::create};
+
+async fn credentials(console: &mut Console) -> laravel::Result<(String, String)> {
+    let email = console
+        .ask("Email")
+        .required(true)
+        .validate(|s: &String| {
+            if s.contains('@') && s.len() <= 200 {
+                Ok(())
+            } else {
+                Err("Укажи адрес почты")
+            }
+        })
+        .await?
+        .trim()
+        .to_lowercase();
+    let password = console
+        .password("Пароль")
+        .required(true)
+        .validate(|s: &String| {
+            if (10..=72).contains(&s.len()) {
+                Ok(())
+            } else {
+                Err("От 10 до 72 байт")
+            }
+        })
+        .await?;
+    Ok((email, password))
+}
+
+/// Создать отдельный учебный парк и его администратора
+#[command("fleet:demo")]
+pub async fn demo(console: &mut Console) -> laravel::Result<()> {
+    let (email, password) = credentials(console).await?;
+    crate::seeders::demo(&email, &password).await?;
+    console.success("Учебный парк создан");
+    Ok(())
+}
+
+/// Добавить сотрудника в существующий парк
+#[command("fleet:user")]
+pub async fn user(console: &mut Console) -> laravel::Result<()> {
+    let depot = console.ask("Название парка").required(true).await?;
+    let name = console.ask("Имя сотрудника").required(true).await?;
+    let role = console
+        .choice(
+            "Роль",
+            ["dispatcher", "mechanic", "stock", "cashier", "viewer", "admin"],
+        )
+        .await?;
+    let (email, password) = credentials(console).await?;
+    db::transaction(async |_| {
+        let d = db::query!("SELECT id FROM depots WHERE name={depot}")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| std::io::Error::other("Парк не найден"))?;
+        let user = create!(User {
+            name: &name,
+            email: &email,
+            password: &password
+        })
+        .await?;
+        let id = user.id as i64;
+        db::query!("INSERT INTO depot_access VALUES({d},{id},{role})")
+            .insert()
+            .await?;
+        Ok(())
+    })
+    .await?;
+    console.success("Сотрудник добавлен");
+    Ok(())
+}

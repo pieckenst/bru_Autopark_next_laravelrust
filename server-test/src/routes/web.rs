@@ -1,9 +1,14 @@
-use laravel::prelude::*;
-
-use crate::http::handlers::welcome;
+use crate::http::handlers::{shifts, welcome};
+use laravel::{auth::Authenticate, prelude::*};
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
-
+    route.post("/login", welcome::store);
+    route.middleware(Authenticate).group(|route| {
+        route.post("/logout", welcome::destroy);
+        route.get("/api/v1/shifts", shifts::index);
+        route.get("/api/v1/shifts/{id}", shifts::show);
+        route.post("/api/v1/shifts/{id}/operations", shifts::store);
+    });
     route.fallback(async || laravel::abort(404));
 }

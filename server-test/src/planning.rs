@@ -1,0 +1,364 @@
+//! One duty pairs a driver and a bus. A chain consists of directed transfers and service trips.
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Deserialize, Debug)]
+pub struct Input {
+    pub prep: i64,
+    pub crews: Vec<Crew>,
+    pub trips: Vec<Trip>,
+    pub transfers: Vec<Transfer>,
+}
+#[derive(Clone, Deserialize, Debug)]
+pub struct Crew {
+    pub id: i64,
+    pub number: String,
+    pub capacity: i64,
+    pub location: i64,
+    pub available: i64,
+    pub until_min: i64,
+    pub reserve: bool,
+    pub licensed: bool,
+    pub absent: bool,
+    pub ban: Option<i64>,
+    pub break_start: Option<i64>,
+    pub break_end: Option<i64>,
+}
+#[derive(Clone, Deserialize, Debug)]
+pub struct Trip {
+    pub id: i64,
+    pub crew_id: Option<i64>,
+    pub start_min: i64,
+    pub end_min: i64,
+    pub origin: i64,
+    pub destination: i64,
+    pub required: i64,
+    pub pinned: bool,
+    pub departed: Option<i64>,
+    pub arrived: Option<i64>,
+    pub cancelled: Option<i64>,
+    pub deadhead: i64,
+}
+#[derive(Clone, Deserialize, Debug)]
+pub struct Transfer {
+    pub origin: i64,
+    pub destination: i64,
+    pub minutes: i64,
+    pub meters: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Score {
+    pub missed: usize,
+    pub meters: i64,
+    pub changes: usize,
+    pub reserves: usize,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Row {
+    pub trip_id: i64,
+    pub crew_id: Option<i64>,
+    pub deadhead: i64,
+    pub reason: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct Plan {
+    pub rows: Vec<Row>,
+    pub score: Score,
+}
+#[derive(Serialize, Deserialize)]
+pub struct Alternatives {
+    pub allow_reserve: bool,
+    pub baseline: Option<Plan>,
+    pub greedy: Option<Plan>,
+    pub best: Option<Plan>,
+    pub visited: usize,
+    pub limited: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Position {
+    stop: i64,
+    ready: i64,
+    used: bool,
+}
+impl Input {
+    fn positions(&self) -> Vec<Position> {
+        self.crews
+            .iter()
+            .map(|c| Position {
+                stop: c.location,
+                ready: c.available,
+                used: false,
+            })
+            .collect()
+    }
+    // A transfer can wait for a break to finish. Preparation immediately precedes departure.
+    fn leg(&self, c: &Crew, p: Position, t: &Trip, reserve: bool) -> Result<i64, &'static str> {
+        if t.departed.is_some() {
+            return Ok(t.deadhead);
+        }
+        if c.ban.is_some() {
+            return Err("запрет выпуска");
+        }
+        if c.absent {
+            return Err("водитель отсутствует");
+        }
+        if !c.licensed {
+            return Err("допуск истёк");
+        }
+        if c.reserve && !reserve && t.crew_id != Some(c.id) {
+            return Err("резерв отключён");
+        }
+        if c.capacity < t.required {
+            return Err("мало мест");
+        }
+        if t.end_min > c.until_min {
+            return Err("конец смены");
+        }
+        let (minutes, meters) = if p.stop == t.origin {
+            (0, 0)
+        } else {
+            let x = self
+                .transfers
+                .iter()
+                .find(|x| x.origin == p.stop && x.destination == t.origin)
+                .ok_or("нет пути подачи")?;
+            (x.minutes, x.meters)
+        };
+        let latest = t.start_min - self.prep;
+        let mut ready = p.ready;
+        if let (Some(a), Some(b)) = (c.break_start, c.break_end) {
+            if latest < b && t.end_min > a {
+                return Err("перерыв");
+            }
+            if ready < b && ready + minutes > a {
+                ready = b;
+            }
+        }
+        if ready + minutes > latest {
+            return Err("не успевает");
+        }
+        Ok(meters)
+    }
+    fn fixed(&self, t: &Trip) -> bool {
+        t.pinned || t.departed.is_some()
+    }
+    fn options(&self, t: &Trip, base: bool) -> impl Iterator<Item = Option<usize>> {
+        let locked = self.fixed(t);
+        let old = t.crew_id.and_then(|id| self.crews.iter().position(|c| c.id == id));
+        let other = (0..self.crews.len()).filter(move |&i| Some(i) != old && !locked && !base);
+        old.into_iter().chain(other).map(Some).chain((!locked).then_some(None))
+    }
+    fn row(&self, t: &Trip, idx: Option<usize>, pos: &[Position], allow: bool) -> Option<Row> {
+        let mut row = Row {
+            trip_id: t.id,
+            crew_id: None,
+            deadhead: 0,
+            reason: String::new(),
+        };
+        if t.cancelled.is_some() {
+            if idx.map(|i| self.crews[i].id) != t.crew_id {
+                return None;
+            }
+            row.crew_id = t.crew_id;
+            row.reason = "Рейс отменён".into();
+        } else if let Some(i) = idx {
+            let crew = &self.crews[i];
+            row.crew_id = Some(crew.id);
+            row.deadhead = self.leg(crew, pos[i], t, allow).ok()?;
+            if row.crew_id != t.crew_id {
+                row.reason = "Новое назначение".into()
+            }
+        } else if self.fixed(t) {
+            return None;
+        }
+        Some(row)
+    }
+    // Replay the submitted assignment list independently of the search, recomputing cost and feasibility.
+    pub fn validate(&self, rows: &[Row], allow: bool) -> Option<Plan> {
+        if rows.len() != self.trips.len() {
+            return None;
+        }
+        let mut pos = self.positions();
+        let mut plan = Plan::default();
+        for (t, r) in self.trips.iter().zip(rows) {
+            if r.trip_id != t.id || ((self.fixed(t) || t.cancelled.is_some()) && r.crew_id != t.crew_id) {
+                return None;
+            }
+            let i = match r.crew_id {
+                Some(id) => Some(self.crews.iter().position(|c| c.id == id)?),
+                None => None,
+            };
+            let mut row = self.row(t, i, &pos, allow)?;
+            if row.deadhead != r.deadhead {
+                return None;
+            }
+            if i.is_none() && t.cancelled.is_none() {
+                let reasons = self
+                    .crews
+                    .iter()
+                    .zip(&pos)
+                    .map(|(c, p)| {
+                        format!(
+                            "№{} — {}",
+                            c.number,
+                            self.leg(c, *p, t, allow).err().unwrap_or("доступен для другой цепочки")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                row.reason = if reasons.is_empty() {
+                    "Нет экипажей".into()
+                } else {
+                    reasons
+                };
+            }
+            if row.crew_id != t.crew_id
+                && let Some(old) = self.crews.iter().position(|c| Some(c.id) == t.crew_id)
+                && i.is_some()
+            {
+                row.reason = self
+                    .leg(&self.crews[old], pos[old], t, allow)
+                    .err()
+                    .unwrap_or("перераспределение")
+                    .into();
+            }
+            self.advance(t, &row, i, &mut pos, &mut plan.score);
+            plan.rows.push(row);
+        }
+        Some(plan)
+    }
+    fn advance(&self, t: &Trip, r: &Row, i: Option<usize>, pos: &mut [Position], score: &mut Score) {
+        if t.cancelled.is_some() {
+            return;
+        }
+        score.changes += usize::from(t.crew_id != r.crew_id);
+        score.meters += r.deadhead;
+        if let Some(i) = i {
+            score.reserves += usize::from(self.crews[i].reserve && !pos[i].used);
+            pos[i] = Position {
+                stop: t.destination,
+                ready: t.arrived.unwrap_or(t.end_min.max(t.departed.unwrap_or(0))),
+                used: true,
+            };
+        } else {
+            score.missed += 1
+        }
+    }
+    fn first_fit(&self, base: bool, allow: bool) -> Option<Plan> {
+        let mut rows = vec![];
+        let mut pos = self.positions();
+        for t in &self.trips {
+            let (i, r) = self
+                .options(t, base)
+                .find_map(|i| self.row(t, i, &pos, allow).map(|r| (i, r)))?;
+            self.advance(t, &r, i, &mut pos, &mut Score::default());
+            rows.push(r);
+        }
+        self.validate(&rows, allow)
+    }
+    pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
+        let baseline = self.first_fit(true, allow);
+        let greedy = self.first_fit(false, allow);
+        let mut search = Search {
+            input: self,
+            allow,
+            budget,
+            started: Instant::now(),
+            visited: 0,
+            limited: false,
+            best: greedy.iter().chain(&baseline).min_by_key(|p| p.score).cloned(),
+        };
+        search.visit(&mut self.positions(), &mut vec![], Score::default());
+        Alternatives {
+            allow_reserve: allow,
+            baseline,
+            greedy,
+            best: search.best,
+            visited: search.visited,
+            limited: search.limited,
+        }
+    }
+}
+struct Search<'a> {
+    input: &'a Input,
+    allow: bool,
+    budget: usize,
+    started: Instant,
+    visited: usize,
+    limited: bool,
+    best: Option<Plan>,
+}
+impl Search<'_> {
+    fn visit(&mut self, pos: &mut [Position], rows: &mut Vec<Row>, score: Score) {
+        if self.visited >= self.budget || self.started.elapsed() >= Duration::from_millis(650) {
+            self.limited = true;
+            return;
+        }
+        self.visited += 1;
+        if self.best.as_ref().is_some_and(|p| p.score <= score) {
+            return;
+        }
+        let Some(t) = self.input.trips.get(rows.len()) else {
+            if let Some(p) = self.input.validate(rows, self.allow) {
+                self.best = Some(p)
+            }
+            return;
+        };
+        let input = self.input;
+        for i in input.options(t, false) {
+            let Some(r) = input.row(t, i, pos, self.allow) else {
+                continue;
+            };
+            let previous = i.map(|i| pos[i]);
+            let mut next = score;
+            input.advance(t, &r, i, pos, &mut next);
+            rows.push(r);
+            self.visit(pos, rows, next);
+            rows.pop();
+            if let (Some(i), Some(p)) = (i, previous) {
+                pos[i] = p
+            }
+            if self.limited {
+                break;
+            }
+        }
+    }
+}
+
+impl Input {
+    pub fn can_depart(&self, trip: &Trip, minute: i64) -> bool {
+        let Some(c) = self.crews.iter().find(|c| Some(c.id) == trip.crew_id) else {
+            return false;
+        };
+        let mut p = Position {
+            stop: c.location,
+            ready: c.available,
+            used: false,
+        };
+        for t in self
+            .trips
+            .iter()
+            .filter(|t| t.crew_id == trip.crew_id && t.cancelled.is_none() && t.id != trip.id)
+        {
+            if t.departed.is_some() {
+                let Some(end) = t.arrived else { return false };
+                if end > minute {
+                    return false;
+                }
+                p = Position {
+                    stop: t.destination,
+                    ready: end,
+                    used: true,
+                };
+            } else if t.start_min < trip.start_min {
+                return false;
+            }
+        }
+        let mut actual = trip.clone();
+        actual.start_min = minute;
+        actual.end_min = minute + (trip.end_min - trip.start_min);
+        self.leg(c, p, &actual, true).is_ok()
+    }
+}

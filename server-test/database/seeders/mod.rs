@@ -1,17 +1,25 @@
-use laravel::db::seeder;
+use crate::models::User;
+use laravel::db;
 use laravel::model::create;
 
-use crate::models::User;
-
-#[seeder(default, without_events)]
-pub async fn database() -> laravel::Result<()> {
-    // User::factory().count(10).create().await?;
-
-    create!(User::factory() {
-        name: "Test User",
-        email: "test@example.com",
+/// No default password and no implicit data on migrate.
+pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        let user = create!(User {
+            name: "Диспетчер",
+            email: email,
+            password: password
+        })
+        .await?;
+        let uid = user.id as i64;
+        db::query!(
+            "WITH d AS (INSERT INTO depots(name,demo) VALUES ('Учебный парк',true) RETURNING id)
+            INSERT INTO depot_access SELECT id,{uid},'admin' FROM d"
+        )
+        .insert()
+        .await?;
+        tx.query(include_str!("../sql/demo.sql")).unprepared().await?;
+        Ok(())
     })
-    .await?;
-
-    Ok(())
+    .await
 }

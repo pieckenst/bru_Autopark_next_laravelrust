@@ -1,0 +1,139 @@
+use super::*;
+use crate::planning::{Alternatives, Input};
+
+async fn snapshot(sid: i64) -> laravel::Result<Value> {
+    db::query!("SELECT planning_input({sid})")
+        .scalar::<Value>()
+        .await?
+        .or_abort(404)
+}
+
+pub(super) async fn calculate(ctx: &Context, allow: bool) -> laravel::Result<Value> {
+    let Context { sid, uid, revision, .. } = *ctx;
+    let data = snapshot(sid).await?;
+    let input: Input = serde_json::from_value(data.clone())?;
+    ensure(!input.trips.is_empty(), "В смене пока нет рейсов")?;
+    ensure(
+        input.trips.len() <= 180 && input.crews.len() <= 150,
+        "Превышен размер задачи для интерактивного расчёта",
+    )?;
+    let solution = tokio::task::spawn_blocking(move || input.solve(allow, 120_000)).await?;
+    let output = serde_json::to_value(solution)?;
+    let id = db::query!(
+        "INSERT INTO calculations(shift_id,actor,revision,snapshot,alternatives)
+        VALUES({sid},{uid},{revision},{data},{output}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .or_abort(409)?;
+    Ok(json!({"calculation":id}))
+}
+pub(super) async fn approve(ctx: &Context, calculation: i64, method: &str, reason: &str) -> laravel::Result<Value> {
+    text(reason)?;
+    let Context { sid, uid, revision, .. } = *ctx;
+    let saved = db::query!(
+        "SELECT jsonb_build_array(snapshot,alternatives) FROM calculations
+        WHERE id={calculation} AND shift_id={sid} AND revision={revision}"
+    )
+    .scalar::<Value>()
+    .await?
+    .or_abort(409)?;
+    let data = snapshot(sid).await?;
+    if saved[0] != data {
+        laravel::abort!(409, "Исходные данные изменились")
+    }
+    let input: Input = serde_json::from_value(data)?;
+    let choices: Alternatives = serde_json::from_value(saved[1].clone())?;
+    let Some(plan) = (match method {
+        "greedy" => choices.greedy,
+        "best" => choices.best,
+        _ => None,
+    }) else {
+        laravel::abort!(422, "Нет допустимого варианта")
+    };
+    if input.validate(&plan.rows, choices.allow_reserve).as_ref() != Some(&plan) {
+        laravel::abort!(409, "Валидация плана не пройдена")
+    }
+    let id=db::query!("INSERT INTO plans(shift_id,version,actor,method,reason,calculation_id)
+        SELECT {sid},coalesce(max(version),0)+1,{uid},{method},{reason},{calculation} FROM plans WHERE shift_id={sid} RETURNING id")
+        .scalar::<i64>().await?.or_abort(409)?;
+    let rows = serde_json::to_value(&plan.rows)?;
+    db::query!("INSERT INTO assignments(shift_id,plan_id,trip_id,crew_id,deadhead)
+        SELECT {sid},{id},r.trip_id,r.crew_id,r.deadhead FROM jsonb_to_recordset({rows}) AS r(trip_id bigint,crew_id bigint,deadhead integer)").insert().await?;
+    Ok(json!({"plan":id,"score":plan.score}))
+}
+
+pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<Value> {
+    use Command::*;
+    let Context { sid, uid, .. } = *ctx;
+    let id=match command {
+        Pin{trip,pinned}=>{
+            db::query!("UPDATE trips SET pinned={pinned} FROM trip_status t WHERE trips.id=t.id AND t.id={trip} AND t.shift_id={sid}
+                AND t.crew_id IS NOT NULL AND t.departed IS NULL AND t.cancelled IS NULL RETURNING t.id")
+                .scalar::<i64>().await?
+        }
+        Availability{crew,available,absent,break_start,break_end}=>{
+            ensure((0..2880).contains(available),"Проверь время готовности")?;
+            if let (Some(a),Some(b))=(break_start,break_end){
+                interval(*a,*b)?;
+                ensure(a>=available,"Перерыв раньше начала смены")?;
+            }else{ensure(break_start.is_none() && break_end.is_none(),"Укажи обе границы перерыва")?}
+            let max=break_end.unwrap_or(0);
+            let until=db::query!("SELECT until_min::bigint FROM crews WHERE id={crew} AND shift_id={sid}").scalar::<i64>().await?.or_abort(404)?;
+            super::catalog::check_window(sid,*crew,*available,until).await?;
+            db::query!("UPDATE crews SET available={available},absent={absent},break_start={break_start},break_end={break_end}
+                WHERE shift_id={sid} AND id={crew} AND until_min>{available} AND until_min>={max}
+                AND NOT EXISTS(SELECT 1 FROM trip_events e WHERE e.crew_id={crew} AND e.kind='depart') RETURNING id")
+                .scalar::<i64>().await?
+        }
+        Event{trip,kind,minute,note}=>{
+            ensure((0..=2880).contains(minute) && note.len()<=500,"Проверь время и примечание")?;
+            let input:Input=serde_json::from_value(snapshot(sid).await?)?;
+            let t=input.trips.iter().find(|t|t.id==*trip).or_abort(404)?;
+            ensure(t.arrived.is_none() && t.cancelled.is_none(),"Рейс уже закрыт")?;
+            let crew=t.crew_id;
+            match kind.as_str(){
+                "cancel"=>{text(note)?;ensure(t.departed.is_none(),"Рейс уже отправлен")?;}
+                "depart"=>{
+                    ensure(t.departed.is_none(),"Отправление уже отмечено")?;
+                    ensure(input.can_depart(t,*minute),"Недопустимый выпуск. Проверь допуск, подачу и предыдущий рейс")?;
+                }
+                "arrive"=>ensure(t.departed.is_some_and(|start|start<*minute),"Необходимо более раннее отправление")?,
+                _=>laravel::abort!(422,"Неизвестный тип события")
+            }
+            db::query!("INSERT INTO trip_events(shift_id,trip_id,kind,minute,crew_id,actor,note)
+                VALUES({sid},{trip},{kind},{minute},{crew},{uid},{note}) RETURNING id").scalar::<i64>().await?
+        }
+        Fuel{crew,odometer,ml,cost}=>{
+            positive(*ml)?;money(*cost)?;
+            ensure((0..=10_000_000).contains(odometer),"Проверь показания одометра")?;
+            let result=db::query!("INSERT INTO fuel_entries(shift_id,crew_id,odometer,km,ml,cost,actor)
+                SELECT {sid},{crew},{odometer},{odometer}::bigint-c.odometer,{ml},{cost},{uid} FROM crew_status c
+                WHERE c.id={crew} AND shift_id={sid} AND c.odometer<={odometer} RETURNING id").scalar::<i64>().await?;
+            if result.is_some(){
+                db::query!("UPDATE buses SET odometer={odometer} WHERE id=(SELECT bus_id FROM crews WHERE id={crew} AND shift_id={sid})").update().await?;
+            }
+            result
+        }
+        Sell{trip,channel}=>{
+            ensure(matches!(channel.as_str(),"cashdesk"|"conductor"|"validator"|"qr"|"online"),"Неизвестный канал")?;
+            db::query!("INSERT INTO tickets(trip_id,channel,fare,actor) SELECT t.id,{channel},t.fare,{uid}
+                FROM trip_status t JOIN crew_status c ON c.id=t.crew_id
+                WHERE t.shift_id={sid} AND t.id={trip} AND t.cancelled IS NULL AND t.arrived IS NULL
+                AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed RETURNING id")
+                .scalar::<i64>().await?
+        }
+        Refund{ticket,note}=>{
+            text(note)?;
+            db::query!("UPDATE tickets k SET refunded_at=now(),refunded_by={uid},refund_reason={note} FROM trips t
+                WHERE k.trip_id=t.id AND t.shift_id={sid} AND k.id={ticket} AND k.refunded_at IS NULL RETURNING k.id")
+                .scalar::<i64>().await?
+        }
+        _=>unreachable!()
+    };
+    ensure(
+        id.is_some(),
+        "Операция недоступна для выбранной записи. Проверь состояние рейса или экипажа",
+    )?;
+    Ok(json!({"id":id}))
+}

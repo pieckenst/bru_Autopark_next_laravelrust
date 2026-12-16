@@ -1,0 +1,252 @@
+use laravel::{db, prelude::*};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+mod catalog;
+mod dispatch;
+mod workshop;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Calculate {
+        reserve: bool,
+    },
+    Approve {
+        calculation: i64,
+        method: String,
+        reason: String,
+    },
+    Pin {
+        trip: i64,
+        pinned: bool,
+    },
+    Event {
+        trip: i64,
+        kind: String,
+        minute: i64,
+        note: String,
+    },
+    Availability {
+        crew: i64,
+        available: i64,
+        absent: bool,
+        break_start: Option<i64>,
+        break_end: Option<i64>,
+    },
+    Defect {
+        bus: i64,
+        note: String,
+    },
+    Order {
+        incident: i64,
+        bay: i64,
+        start: i64,
+        end: i64,
+    },
+    Finish {
+        order: i64,
+        work: String,
+        labor: i64,
+    },
+    Inspect {
+        incident: i64,
+        note: String,
+    },
+    Movement {
+        part: i64,
+        order: Option<i64>,
+        kind: String,
+        qty: i64,
+    },
+    Part {
+        sku: String,
+        name: String,
+        price: i64,
+    },
+    Bay {
+        name: String,
+    },
+    Fuel {
+        crew: i64,
+        odometer: i64,
+        ml: i64,
+        cost: i64,
+    },
+    Sell {
+        trip: i64,
+        channel: String,
+    },
+    Refund {
+        ticket: i64,
+        note: String,
+    },
+    Bus {
+        number: String,
+        model: String,
+        capacity: i64,
+        odometer: i64,
+        norm: i64,
+    },
+    Driver {
+        name: String,
+        license_until: String,
+    },
+    Stop {
+        name: String,
+    },
+    Transfer {
+        origin: i64,
+        destination: i64,
+        minutes: i64,
+        meters: i64,
+    },
+    Line {
+        code: String,
+        path: Vec<i64>,
+        meters: i64,
+    },
+    Crew {
+        bus: i64,
+        driver: i64,
+        location: i64,
+        available: i64,
+        until: i64,
+        reserve: bool,
+    },
+    Trip {
+        label: String,
+        line: i64,
+        start: i64,
+        end: i64,
+        demand: i64,
+        fare: i64,
+    },
+    Shift {
+        date: String,
+        copy: bool,
+    },
+}
+
+impl Command {
+    fn role(&self) -> &'static str {
+        use Command::*;
+        match self {
+            Defect { .. } | Order { .. } | Finish { .. } | Inspect { .. } | Bay { .. } => "mechanic",
+            Movement { .. } | Part { .. } => "stock",
+            Sell { .. } | Refund { .. } => "cashier",
+            Bus { .. } | Driver { .. } | Stop { .. } | Transfer { .. } | Line { .. } => "admin",
+            _ => "dispatcher",
+        }
+    }
+}
+struct Context {
+    uid: i64,
+    sid: i64,
+    depot: i64,
+    revision: i64,
+}
+
+fn ensure(ok: bool, message: &str) -> laravel::Result<()> {
+    if !ok {
+        laravel::abort!(422, "{}", message)
+    }
+    Ok(())
+}
+fn text(s: &str) -> laravel::Result<()> {
+    ensure(
+        !s.trim().is_empty() && s.len() <= 500 && !s.contains('\0'),
+        "Заполни текстовое поле, максимум 500 байт",
+    )
+}
+fn interval(start: i64, end: i64) -> laravel::Result<()> {
+    ensure(
+        0 <= start && start < end && end <= 2880,
+        "Проверь интервал в пределах двух суток",
+    )
+}
+fn money(value: i64) -> laravel::Result<()> {
+    ensure((0..=1_000_000_000).contains(&value), "Проверь сумму в копейках")
+}
+fn positive(value: i64) -> laravel::Result<()> {
+    ensure((1..=1_000_000).contains(&value), "Допустимо от 1 до 1 000 000")
+}
+
+pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Command) -> laravel::Result<Value> {
+    let payload = serde_json::to_value(&command)?;
+    let action = payload["type"].as_str().or_abort(422)?;
+    db::transaction(async |_| {
+        // All changes to one fleet serialize on its row, including those from other operating dates.
+        let depot = db::query!(
+            "SELECT d.id FROM depots d JOIN shifts s ON s.depot_id=d.id
+            JOIN depot_access a ON a.depot_id=d.id WHERE s.id={sid} AND a.user_id={uid} FOR UPDATE OF d,a"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(404)?;
+        let role = db::query!("SELECT role FROM depot_access WHERE depot_id={depot} AND user_id={uid}")
+            .scalar::<String>()
+            .await?
+            .or_abort(403)?;
+        if role != "admin" && role != command.role() {
+            laravel::abort!(403, "Нет прав на операцию")
+        }
+        if let Some(old) = db::query!(
+            "SELECT jsonb_build_array(payload,result) FROM operations WHERE actor={uid}
+            AND shift_id={sid} AND operation_key={key}"
+        )
+        .scalar::<Value>()
+        .await?
+        {
+            if old[0] != payload {
+                laravel::abort!(409, "Ключ уже использован для другой команды")
+            }
+            return Ok(old[1].clone());
+        }
+        let current = db::query!("SELECT revision FROM depots WHERE id={depot}")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+        if revision != current {
+            laravel::abort!(409, "Данные изменились. Обнови смену и повтори операцию")
+        }
+        let ctx = Context {
+            uid,
+            sid,
+            depot,
+            revision,
+        };
+        use Command::*;
+        let result = match &command {
+            Calculate { reserve } => dispatch::calculate(&ctx, *reserve).await?,
+            Approve {
+                calculation,
+                method,
+                reason,
+            } => dispatch::approve(&ctx, *calculation, method, reason).await?,
+            Pin { .. } | Event { .. } | Availability { .. } | Fuel { .. } | Sell { .. } | Refund { .. } => {
+                dispatch::record(&ctx, &command).await?
+            }
+            Defect { .. }
+            | Order { .. }
+            | Finish { .. }
+            | Inspect { .. }
+            | Movement { .. }
+            | Part { .. }
+            | Bay { .. } => workshop::record(&ctx, &command).await?,
+            _ => catalog::record(&ctx, &command).await?,
+        };
+        if !matches!(command, Calculate { .. }) {
+            db::query!("UPDATE depots SET revision=revision+1 WHERE id={depot}")
+                .update()
+                .await?;
+        }
+        db::query!(
+            "INSERT INTO operations(shift_id,actor,operation_key,action,payload,result)
+            VALUES({sid},{uid},{key},{action},{payload},{result})"
+        )
+        .insert()
+        .await?;
+        Ok(result)
+    })
+    .await
+}

@@ -1,0 +1,182 @@
+use super::*;
+
+// Use absolute windows so a duty after midnight still conflicts with the following service date.
+pub(super) async fn check_window(sid: i64, crew: i64, start: i64, end: i64) -> laravel::Result<()> {
+    interval(start, end)?;
+    let conflict=db::query!("SELECT EXISTS (
+        SELECT 1 FROM crews c JOIN shifts s ON c.shift_id=s.id
+        JOIN crews other ON (c.driver_id=other.driver_id OR c.bus_id=other.bus_id) AND c.id<>other.id
+        JOIN shifts os ON os.id=other.shift_id
+        WHERE c.shift_id={sid} AND c.id={crew}
+        AND tsrange(s.service_date+{start}::bigint*interval '1 minute',s.service_date+{end}::bigint*interval '1 minute')
+        && tsrange(os.service_date+other.available*interval '1 minute',os.service_date+other.until_min*interval '1 minute')
+    )").scalar::<bool>().await?.unwrap_or(true);
+    ensure(!conflict, "Водитель или автобус уже занят в соседней смене")
+}
+async fn date_ok(date: &str) -> laravel::Result<()> {
+    let valid = db::query!(
+        "SELECT {date}::text ~ '^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$'
+        AND pg_input_is_valid({date}::text,'date')"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    ensure(valid, "Нужна календарная дата ГГГГ-ММ-ДД")
+}
+pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<Value> {
+    use Command::*;
+    let Context { depot: d, sid, .. } = *ctx;
+    let id = match command {
+        Bus {
+            number,
+            model,
+            capacity,
+            odometer,
+            norm,
+        } => {
+            text(number)?;
+            text(model)?;
+            positive(*capacity)?;
+            positive(*norm)?;
+            ensure((0..=10_000_000).contains(odometer), "Проверь пробег")?;
+            db::query!(
+                "INSERT INTO buses(depot_id,number,model,capacity,odometer,norm_ml_km)
+                VALUES({d},{number},{model},{capacity},{odometer},{norm}) ON CONFLICT DO NOTHING RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        Driver { name, license_until } => {
+            text(name)?;
+            date_ok(license_until).await?;
+            db::query!(
+                "INSERT INTO drivers(depot_id,name,license_until)
+                VALUES({d},{name},{license_until}::text::date) RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        Stop { name } => {
+            text(name)?;
+            db::query!("INSERT INTO stops(depot_id,name) VALUES({d},{name}) ON CONFLICT DO NOTHING RETURNING id")
+                .scalar::<i64>()
+                .await?
+        }
+        Transfer {
+            origin,
+            destination,
+            minutes,
+            meters,
+        } => {
+            positive(*minutes)?;
+            positive(*meters)?;
+            ensure(origin != destination, "Нужны разные остановки")?;
+            db::query!(
+                "INSERT INTO transfers SELECT {d},a.id,b.id,{minutes},{meters} FROM stops a,stops b
+                WHERE a.id={origin} AND b.id={destination} AND a.depot_id={d} AND b.depot_id={d}
+                ON CONFLICT(depot_id,origin,destination) DO UPDATE SET minutes=excluded.minutes,meters=excluded.meters
+                RETURNING origin"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        Line { code, path, meters } => {
+            text(code)?;
+            positive(*meters)?;
+            ensure(
+                (2..=150).contains(&path.len()) && path.windows(2).all(|p| p[0] != p[1]),
+                "Проверь последовательность остановок",
+            )?;
+            let line = db::query!(
+                "INSERT INTO lines(depot_id,code,variant,meters)
+                SELECT {d},{code},coalesce(max(variant),0)+1,{meters} FROM lines WHERE depot_id={d} AND code={code}
+                RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+            let nodes = json!(path);
+            let count = db::query!(
+                "WITH added AS (INSERT INTO line_stops
+                SELECT {d},{line},p.n,s.id FROM jsonb_array_elements_text({nodes}) WITH ORDINALITY p(id,n)
+                JOIN stops s ON s.id=p.id::bigint AND s.depot_id={d} RETURNING stop_id)
+                SELECT count(*) FROM added"
+            )
+            .scalar::<i64>()
+            .await?;
+            ensure(count == Some(path.len() as i64), "Некоторые остановки недоступны")?;
+            Some(line)
+        }
+        Crew {
+            bus,
+            driver,
+            location,
+            available,
+            until,
+            reserve,
+        } => {
+            interval(*available, *until)?;
+            let new = db::query!(
+                "INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve)
+                SELECT {d},{sid},b.id,r.id,s.id,{available},{until},{reserve} FROM buses b,drivers r,stops s
+                WHERE b.id={bus} AND r.id={driver} AND s.id={location}
+                AND b.depot_id={d} AND r.depot_id={d} AND s.depot_id={d} ON CONFLICT DO NOTHING RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?;
+            if let Some(id) = new {
+                check_window(sid, id, *available, *until).await?;
+            }
+            new
+        }
+        Trip {
+            label,
+            line,
+            start,
+            end,
+            demand,
+            fare,
+        } => {
+            text(label)?;
+            interval(*start, *end)?;
+            positive(*demand)?;
+            positive(*fare)?;
+            db::query!(
+                "INSERT INTO trips(depot_id,shift_id,label,line_id,start_min,end_min,demand,fare)
+                SELECT {d},{sid},{label},id,{start},{end},{demand},{fare} FROM lines WHERE id={line} AND depot_id={d}
+                ON CONFLICT DO NOTHING RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        Shift { date, copy } => {
+            date_ok(date).await?;
+            let new = db::query!(
+                "INSERT INTO shifts(depot_id,service_date,prep)
+                SELECT {d},{date}::text::date,prep FROM shifts WHERE id={sid} ON CONFLICT DO NOTHING RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?;
+            if let Some(n) = new
+                && *copy
+            {
+                db::query!("INSERT INTO trips(depot_id,shift_id,label,line_id,start_min,end_min,demand,fare)
+                    SELECT {d},{n},label,line_id,start_min,end_min,demand,fare FROM trips WHERE shift_id={sid} ORDER BY id").insert().await?;
+                db::query!("INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve,break_start,break_end)
+                    SELECT {d},{n},bus_id,driver_id,location,available,until_min,reserve,break_start,break_end
+                    FROM crews WHERE shift_id={sid} ORDER BY id").insert().await?;
+                let overlap=db::query!("SELECT EXISTS(SELECT 1 FROM crews c JOIN shifts s ON c.shift_id=s.id
+                    JOIN crews o ON (o.driver_id=c.driver_id OR o.bus_id=c.bus_id) AND o.shift_id<>s.id
+                    JOIN shifts os ON os.id=o.shift_id WHERE s.id={n}
+                    AND tsrange(s.service_date+c.available*interval '1 minute',s.service_date+c.until_min*interval '1 minute')
+                    && tsrange(os.service_date+o.available*interval '1 minute',os.service_date+o.until_min*interval '1 minute'))")
+                    .scalar::<bool>().await?.unwrap_or(true);
+                ensure(!overlap, "Дежурства пересекаются с соседней сменой")?;
+            }
+            new
+        }
+        _ => unreachable!(),
+    };
+    ensure(id.is_some(), "Запись уже существует или выбранный ресурс недоступен")?;
+    Ok(json!({"id":id}))
+}
