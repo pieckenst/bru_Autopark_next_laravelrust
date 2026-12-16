@@ -790,3 +790,120 @@ nav button {
         min-width: 0;
     }
 }
+nav {
+    scrollbar-width: thin;
+}
+@media (min-width: 1101px) {
+    nav {
+        margin-top: 27px;
+        overflow-y: auto;
+        gap: 3px;
+        padding-bottom: 15px;
+    }
+    nav button {
+        padding: 10px 12px;
+        flex-shrink: 0;
+    }
+    nav button[data-group] {
+        margin-top: 12px;
+    }
+    .identity {
+        padding-top: 15px;
+    }
+}
+@media (max-width: 1100px) {
+    nav button {
+        flex-shrink: 0;
+    }
+}
+.subtabs {
+    display: flex;
+    gap: 7px;
+    overflow-x: auto;
+    padding: 3px 0 11px;
+    scrollbar-width: thin;
+    border-bottom: 1px solid var(--border);
+}
+.subtabs button {
+    background: transparent;
+    color: var(--soft);
+    border-color: transparent;
+    flex-shrink: 0;
+}
+.subtabs button[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--green);
+}
+.flow {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 320px;
+    min-width: 120px;
+}
+.account summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    cursor: pointer;
+}
+.account summary:before {
+    content: '›';
+    font-size: 20px;
+    line-height: 1;
+    color: var(--soft);
+}
+.account[open] summary:before {
+    transform: rotate(90deg);
+    color: var(--accent);
+}
+.account-line {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr 0.85fr 1fr;
+    width: 100%;
+    gap: 16px;
+    align-items: center;
+    overflow-wrap: anywhere;
+}
+.account-line small {
+    display: block;
+}
+.account > .row {
+    margin: 12px 0 9px 22px;
+}
+.account[open] summary {
+    color: var(--accent);
+}
+.panel article {
+    overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+    .account-line {
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        font-size: 13px;
+    }
+    .account > .row {
+        margin-left: 0;
+    }
+    .panel .badge {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+@media print {
+    button,
+    dialog {
+        display: none !important;
+    }
+    .badge {
+        color: black;
+        background: white;
+    }
+    .panel {
+        break-inside: avoid;
+    }
+    .panel.report {
+        break-inside: auto;
+    }
+}

@@ -20,7 +20,7 @@ import {
 } from './model';
 
 export function Catalog({ b, open }: Tools) {
-    const admin = can(b, 'admin'),
+    const admin = can(b, 'catalog'),
         dispatch = can(b, 'dispatcher'),
         mechanic = can(b, 'mechanic');
     const stops: Option[] = b.stops.map((s) => [s.id, s.name]);
@@ -63,17 +63,6 @@ export function Catalog({ b, open }: Tools) {
                             >
                                 <Plus />
                                 Автобус
-                            </button>
-                            <button
-                                onClick={() =>
-                                    open('Новый водитель', { type: 'driver' }, [
-                                        field('name', 'ФИО'),
-                                        { name: 'license_until', label: 'Допуск до', kind: 'date' },
-                                    ])
-                                }
-                            >
-                                <Plus />
-                                Водитель
                             </button>
                         </>
                     )}
@@ -138,7 +127,7 @@ export function Catalog({ b, open }: Tools) {
                                             ) : !c ? (
                                                 'Нет экипажа'
                                             ) : !c.licensed ? (
-                                                'Допуск истёк'
+                                                (c.personnel_issue ?? 'Нет допуска')
                                             ) : c.absent ? (
                                                 'Отсутствие'
                                             ) : (
@@ -227,7 +216,9 @@ export function Catalog({ b, open }: Tools) {
                     {b.drivers.map((d) => (
                         <article key={d.id} className="row between">
                             <b>{d.name}</b>
-                            <span className={d.license_until < b.date ? 'danger' : ''}>до {date(d.license_until)}</span>
+                            <span className={d.license_until < b.date ? 'danger' : ''}>
+                                {d.issue ?? 'до ' + date(d.license_until)}
+                            </span>
                         </article>
                     ))}
                 </section>

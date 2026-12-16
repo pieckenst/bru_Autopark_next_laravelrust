@@ -15,6 +15,11 @@ import {
     Ticket,
     Wrench,
     ArrowRight,
+    Users,
+    Building2,
+    Clock3,
+    ShieldCheck,
+    CircleUserRound,
 } from 'lucide-react';
 import { RustArtwork } from '../welcome/artwork';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
@@ -23,6 +28,10 @@ import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
 import { Reports, History } from '../fleet/Reports';
 
+import { Personnel } from '../fleet/office/Personnel';
+import { Accounts, Profile } from '../fleet/office/Accounts';
+import { Structure } from '../fleet/office/Structure';
+import { Attendance } from '../fleet/office/Attendance';
 function Brand() {
     return (
         <strong className="brand">
@@ -99,7 +108,26 @@ const pages = [
     ['Билеты', Ticket, Sales],
     ['Отчёты', ChartNoAxesCombined, Reports],
     ['Журнал', ClipboardClock, History],
+    ['Сотрудники', Users, Personnel],
+    ['Структура', Building2, Structure],
+    ['Рабочее время', Clock3, Attendance],
+    ['Пользователи', ShieldCheck, Accounts],
+    ['Мой профиль', CircleUserRound, Profile],
 ] as const;
+function visible(b: Board | undefined, index: number) {
+    if (!b) return index === 0;
+    const allowed: Record<number, string[]> = {
+        3: ['mechanic', 'stock', 'finance'],
+        4: ['stock', 'mechanic', 'finance'],
+        5: ['cashier', 'finance'],
+        7: ['audit'],
+        8: ['hr'],
+        9: ['hr'],
+        10: ['hr', 'time', 'approve_leave', 'approve_time', 'finance', 'control'],
+        11: ['admin'],
+    };
+    return !allowed[index] || allowed[index].some((permission) => can(b, permission));
+}
 function Console({ user }: { user: string }) {
     const [page, setPage] = useState(0),
         [list, setList] = useState<Shift[]>([]),
@@ -120,6 +148,7 @@ function Console({ user }: { user: string }) {
             if (generation.current === n) {
                 setList(shifts);
                 setBoard(next);
+                setPage((i) => (visible(next, i) ? i : 0));
             }
         } catch (e) {
             if (generation.current === n) {
@@ -141,15 +170,27 @@ function Console({ user }: { user: string }) {
         const id = setTimeout(() => setNotice(''), 3400);
         return () => clearTimeout(id);
     }, [notice]);
-    const open: Open = (title, command, fields = [], description) =>
-        edit({ title, command, fields, description, key: crypto.randomUUID() });
+    const open: Open = (title, command, fields = [], description) => {
+        if (!loading) edit({ title, command, fields, description, key: crypto.randomUUID() });
+    };
     async function save(command: Command, key: string) {
         if (!b) return;
-        const result = await request<{ id?: number }>(api + '/' + b.id + '/operations', {
-            key,
-            revision: b.revision,
-            command,
-        });
+        const { type, ...data } = command;
+        const url = api + '/' + b.id;
+        let result: { id?: number } = {};
+        if (type === 'user_create') await request(url + '/users', { revision: b.revision, ...data });
+        else if (type === 'user_reset')
+            await request(url + '/users/' + data.target + '/password', {
+                revision: b.revision,
+                password: data.password,
+            });
+        else if (type === 'password') await request('/api/v1/password', data);
+        else
+            result = await request<{ id?: number }>(url + '/operations', {
+                key,
+                revision: b.revision,
+                command: type === 'office' ? { type, change: data } : command,
+            });
         edit(undefined);
         if (command.type === 'calculate') setPage(1);
         if (command.type === 'approve' || command.type === 'shift') setPage(0);
@@ -168,13 +209,21 @@ function Console({ user }: { user: string }) {
             <aside>
                 <Brand />
                 <nav>
-                    {pages.map(([name, Icon], i) => (
-                        <button key={name} aria-current={page === i ? 'page' : undefined} onClick={() => setPage(i)}>
-                            <Icon />
-                            {name}
-                            {i === 3 && b?.incidents.some((x) => !x.closed_at) && <i className="dot" />}
-                        </button>
-                    ))}
+                    {pages.map(
+                        ([name, Icon], i) =>
+                            visible(b, i) && (
+                                <button
+                                    key={name}
+                                    data-group={i === 8 || i === 11 ? true : undefined}
+                                    aria-current={page === i ? 'page' : undefined}
+                                    onClick={() => setPage(i)}
+                                >
+                                    <Icon />
+                                    {name}
+                                    {i === 3 && b?.incidents.some((x) => !x.closed_at) && <i className="dot" />}
+                                </button>
+                            ),
+                    )}
                 </nav>
                 <div className="identity">
                     <div>
@@ -251,8 +300,8 @@ function Console({ user }: { user: string }) {
                         {error}
                     </p>
                 )}
-                {loading && <p role="status">Загрузка смены…</p>}
-                {!loading &&
+                {loading && !b && <p role="status">Загрузка смены…</p>}
+                {(!loading || b) &&
                     !error &&
                     (b ? (
                         <Panel key={b.id} b={b} open={open} />

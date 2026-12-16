@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
-import { type Tools, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
+import { type Tools, can, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
 type Cell = string | number;
-function download(rows: Cell[][], name: string) {
+export function download(rows: Cell[][], name: string) {
     const escape = (v: Cell) => {
         const text = String(v);
         const safe = typeof v === 'string' && /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
@@ -157,7 +157,17 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
 export function Reports({ b }: Tools) {
     const [mode, setMode] = useState('trips');
     const [filter, setFilter] = useState(0);
-    const { title, headers, rows, totals, note } = report(b, mode, filter);
+    const sales = can(b, 'finance') || can(b, 'cashier'),
+        fuel = can(b, 'finance') || can(b, 'dispatcher'),
+        repair = can(b, 'finance') || can(b, 'mechanic');
+    const data = report(b, mode, filter);
+    if (!sales && mode === 'trips') {
+        data.headers.splice(-3);
+        data.rows.forEach((r) => r.splice(-3));
+        data.totals.splice(-3);
+        data.note = 'Подача по плану без отменённых рейсов.';
+    }
+    const { title, headers, rows, totals, note } = data;
     const caption =
         b.depot +
         ' · ' +
@@ -184,9 +194,9 @@ export function Reports({ b }: Tools) {
             <div className="row no-print">
                 <select aria-label="Вид отчёта" value={mode} onChange={(e) => setMode(e.target.value)}>
                     <option value="trips">Рейсы</option>
-                    <option value="fuel">Заправки</option>
-                    <option value="repair">Ремонт</option>
-                    <option value="sales">Продажи по каналам</option>
+                    {fuel && <option value="fuel">Заправки</option>}
+                    {repair && <option value="repair">Ремонт</option>}
+                    {sales && <option value="sales">Продажи по каналам</option>}
                 </select>
                 <select
                     disabled={mode === 'repair'}

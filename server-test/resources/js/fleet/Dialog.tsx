@@ -48,13 +48,24 @@ function control(f: Field) {
     if (f.options)
         return (
             <select {...props}>
-                {!f.options.length && <option value="">Нет доступных записей</option>}
+                {f.optional && <option value="">Не выбрано</option>}
+                {!f.optional && !f.options.length && <option value="">Нет доступных записей</option>}
                 {f.options.map(([id, n]) => (
                     <option key={id} value={id}>
                         {n}
                     </option>
                 ))}
             </select>
+        );
+    if (f.kind === 'password')
+        return (
+            <input
+                {...props}
+                type="password"
+                autoComplete={f.name === 'current_password' ? 'current-password' : 'new-password'}
+                minLength={f.name === 'current_password' ? 1 : 10}
+                maxLength={200}
+            />
         );
     if (f.kind === 'check') return <input type="checkbox" name={f.name} defaultChecked={!!f.value} />;
     if (f.kind === 'clock')
@@ -72,6 +83,8 @@ function value(f: Field, data: FormData) {
     const entry = data.get(f.name);
     const raw = typeof entry === 'string' ? entry.trim() : '';
     if (f.kind === 'check') return data.has(f.name);
+    if (f.kind === 'password') return entry;
+    if (raw === '' && f.optional) return null;
     if (f.kind === 'path') return raw ? raw.split(',').map(Number) : [];
     if (f.kind === 'clock') {
         if (!raw) return null;
@@ -104,6 +117,13 @@ export function Dialog({
         const data = new FormData(e.currentTarget),
             cmd = { ...editor.command };
         for (const f of editor.fields) cmd[f.name] = value(f, data);
+        if ('confirm' in cmd) {
+            if (cmd.password !== cmd.confirm) {
+                setError('Пароли не совпадают');
+                return;
+            }
+            delete cmd.confirm;
+        }
         if (cmd.type === 'calculate' && cmd.crew != null) {
             cmd.requested = { trip: cmd.trip, crew: cmd.crew };
             delete cmd.trip;
