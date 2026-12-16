@@ -28,6 +28,7 @@ const fields: Record<string, string> = {
     part: 'Запчасть',
     sku: 'Артикул',
     unlink: 'Отвязка личного дела',
+    previous_employee_id: 'Прежнее личное дело',
     transfer: 'Перегон',
     qty: 'Количество',
     price: 'Цена',
@@ -162,6 +163,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
                 bus: () => b.buses.find((x) => x.id === v)?.number,
                 position: () => b.office.positions.find((p) => p.id === v)?.title,
                 employee: () => b.office.people.find((e) => e.id === v)?.name,
+                previous_employee_id: () => b.office.people.find((e) => e.id === v)?.name,
                 target: () => b.office.users.find((u) => u.id === v)?.name,
                 driver: () => b.drivers.find((d) => d.id === v)?.name,
                 part: () => b.parts.find((p) => p.id === v)?.name,
@@ -191,7 +193,10 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
                 return date(v);
             return ['method', 'kind', 'status', 'channel'].includes(k) ? (names[v] ?? v) : v;
         }
-        if (Array.isArray(v)) return v.map((id) => b.stops.find((s) => s.id === id)?.name ?? id).join(' → ');
+        if (Array.isArray(v)) {
+            if (k === 'path') return v.map((id) => b.stops.find((s) => s.id === id)?.name ?? String(id)).join(' → ');
+            return v.map((item) => display(k, item)).join('; ');
+        }
         if (v && typeof v === 'object')
             return Object.entries(v)
                 .map(([field, value]) => (fields[field] ?? field) + ' · ' + display(field, value))

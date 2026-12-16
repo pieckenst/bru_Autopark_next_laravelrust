@@ -43,9 +43,9 @@ export function Attendance({ b, open }: Tools) {
             (a, x) => ({
                 minutes: a.minutes + x.minutes,
                 pause: a.pause + x.pause,
-                amount: a.amount + (x.amount ?? 0),
+                amount: a.amount === null || x.amount === null ? null : a.amount + x.amount,
             }),
-            { minutes: 0, pause: 0, amount: 0 },
+            { minutes: 0, pause: 0, amount: 0 as number | null },
         );
     const approved = records.filter((x) => x.approved_at);
     const total = sums(approved);
@@ -250,7 +250,7 @@ export function Attendance({ b, open }: Tools) {
                         />
                         <p>
                             Подтверждено {approved.length} из {records.length} · {clock(total.minutes)} ч ·{' '}
-                            {approved.some((x) => x.amount == null) ? 'Сумма скрыта' : money(total.amount) + ' BYN'}
+                            {total.amount === null ? 'Сумма скрыта' : money(total.amount) + ' BYN'}
                         </p>
                     </section>
                 </>
@@ -280,7 +280,7 @@ export function Attendance({ b, open }: Tools) {
                                 clock(s.minutes),
                                 clock(sums(xs.filter((x) => x.kind === 'overtime')).minutes),
                                 clock(s.pause),
-                                money(s.amount),
+                                s.amount === null ? 'Скрыто' : money(s.amount),
                             ];
                         })}
                     note="Расчёт по тарифу назначения за фактическое время без перерывов. Без налогов, коэффициентов и надбавок."

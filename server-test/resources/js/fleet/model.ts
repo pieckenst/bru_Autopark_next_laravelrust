@@ -243,7 +243,17 @@ export async function request<T>(url: string, body?: object): Promise<T> {
             window.location.reload();
             throw new RequestError('Войди повторно');
         }
-        if (body && res.status >= 500) throw new UncertainSave(url.endsWith('/operations'));
+        if (body && res.status >= 500) {
+            // A proxy can also return 503 after forwarding a write. Only the application's explicit
+            // pre-write calculation rejection establishes that the command was never saved.
+            if (res.status === 503 && url.endsWith('/operations')) {
+                const err = (await res.json().catch(() => ({}))) as { message?: string };
+                if (err.message === 'Расчёт не сохранён. Повтори попытку позже.') {
+                    throw new RequestError(err.message);
+                }
+            }
+            throw new UncertainSave(url.endsWith('/operations'));
+        }
         if (!res.ok) {
             const err = (await res.json().catch(() => ({}))) as { message?: string };
             throw new RequestError(

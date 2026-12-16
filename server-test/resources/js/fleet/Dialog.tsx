@@ -48,6 +48,12 @@ function PathInput({ field }: { field: Field }) {
         </div>
     );
 }
+function validNewPassword(value: string) {
+    // Match Rust's chars().count(): count Unicode scalar values, not UTF-16 code units.
+    let length = 0;
+    for (const _ of value) length++;
+    return length >= 10 && new TextEncoder().encode(value).length <= 72;
+}
 function control(f: Field) {
     const props = { name: f.name, required: !f.optional, defaultValue: f.value == null ? undefined : String(f.value) };
     if (f.kind === 'path') return <PathInput field={f} />;
@@ -69,8 +75,14 @@ function control(f: Field) {
                 {...props}
                 type="password"
                 autoComplete={f.name === 'current_password' ? 'current-password' : 'new-password'}
-                minLength={f.name === 'current_password' ? 1 : 10}
-                maxLength={f.name === 'current_password' ? 200 : 72}
+                onInput={(e) => {
+                    const value = e.currentTarget.value;
+                    e.currentTarget.setCustomValidity(
+                        f.name !== 'current_password' && value && !validNewPassword(value)
+                            ? 'Пароль должен содержать минимум 10 символов, максимум 72 байта.'
+                            : '',
+                    );
+                }}
             />
         );
     if (f.kind === 'check') return <input type="checkbox" name={f.name} defaultChecked={!!f.value} />;
@@ -129,6 +141,10 @@ export function Dialog({
         const data = new FormData(e.currentTarget),
             cmd = { ...editor.command };
         for (const f of fields) cmd[f.name] = value(f, data);
+        if (typeof cmd.password === 'string' && !validNewPassword(cmd.password)) {
+            setError('Пароль должен содержать минимум 10 символов, максимум 72 байта.');
+            return;
+        }
         if ('confirm' in cmd) {
             if (cmd.password !== cmd.confirm) {
                 setError('Пароли не совпадают');
