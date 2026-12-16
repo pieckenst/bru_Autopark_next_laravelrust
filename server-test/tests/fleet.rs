@@ -400,3 +400,194 @@ async fn late_arrival_invalidates_the_next_trip_and_never_rewrites_the_fact(app:
         .await;
     Ok(())
 }
+fn office(change: Value) -> Value {
+    json!({"type":"office","change":change})
+}
+
+#[laravel::test]
+async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let url = format!("/api/v1/shifts/{}", c.sid);
+    let form = json!({"name":"Оператор","email":"Staff@example.test","password":"testing-secret123","revision":1,"role":"cashier","employee":null});
+    let r = app
+        .post(format!("{url}/users"))
+        .acting_as(&c.user)
+        .json(form.clone())
+        .await;
+    r.assert_ok();
+    let uid = r.json()["id"].as_u64().unwrap();
+    c.rev += 1;
+    let staff = User::find(uid).await?.unwrap();
+    let r = app.get(&url).acting_as(&staff).await;
+    r.assert_ok()
+        .assert_json_count_at("office.people", 0)
+        .assert_json_count_at("office.users", 0)
+        .assert_json_count_at("office.credentials", 0)
+        .assert_json_path("office.positions.0.hourly", Value::Null);
+    let r = app
+        .post(format!("{url}/operations"))
+        .acting_as(&staff)
+        .json(json!({"key":"denied","revision":c.rev,
+        "command":office(json!({"action":"policy","require_check":true}))}))
+        .await;
+    r.assert_status(403);
+    c.ok(office(
+        json!({"action":"role_permission","role":"cashier","capability":"cashier","grant":false}),
+    ))
+    .await;
+    let sale =
+        json!({"key":"test","revision":c.rev,"command":{"type":"sell","trip":b["trips"][0]["id"],"channel":"qr"}});
+    app.post(format!("{url}/operations"))
+        .acting_as(&staff)
+        .json(sale)
+        .await
+        .assert_status(403);
+    let today = &b["office"]["today"];
+    c.ok(office(
+        json!({"action":"delegate","target":uid,"capability":"cashier","start":today,"end":today,"reason":"Замещение"}),
+    ))
+    .await;
+    let r = app.get(&url).acting_as(&staff).await;
+    assert!(
+        r.json()["office"]["permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cashier"))
+    );
+    let delegation = c.board().await["office"]["delegations"][0]["id"].clone();
+    c.ok(office(json!({"action":"withdraw","target":uid,"id":delegation})))
+        .await;
+    app.post(format!("{url}/users/{uid}/password"))
+        .acting_as(&c.user)
+        .json(json!({"revision":c.rev,"password":"new-testing-secret123"}))
+        .await
+        .assert_ok();
+    c.rev += 1;
+    c.ok(office(
+        json!({"action":"membership","role":"employee","target":uid,"enabled":false}),
+    ))
+    .await;
+    app.get(&url).acting_as(&staff).await.assert_status(404);
+    c.post(
+        office(json!({"action":"membership","role":"employee","target":b["office"]["uid"],"enabled":false})),
+        422,
+    )
+    .await;
+    let board = c.board().await;
+    assert!(!board.to_string().contains("testing-secret"));
+    assert_eq!(board["office"]["security"].as_array().unwrap().len(), 6);
+    Ok(())
+}
+#[laravel::test]
+async fn personnel_lifecycle_and_timesheet(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let dept = c
+        .ok(office(
+            json!({"action":"department","code":"ADM","name":"Управление","active":true}),
+        ))
+        .await["id"]
+        .clone();
+    c.post(
+        office(json!({"action":"department","id":dept,"parent":dept,"code":"ADM","name":"Управление","active":true})),
+        422,
+    )
+    .await;
+    let post=c.ok(office(json!({"action":"position","department":dept,"specialty":"office","title":"Инспектор","hourly":1250,"slots":1,"active":true}))).await["id"].clone();
+    let hire = |n: &str| {
+        office(
+            json!({"action":"hire","number":n,"surname":"Иванов","given":"Иван","date":"2025-01-15","position":post,"order":n,"basis":"Контракт"}),
+        )
+    };
+    let employee = c.ok(hire("P1")).await["id"].clone();
+    c.post(hire("P2"), 422).await;
+    let b = c.board().await;
+    assert_eq!(b["office"]["people"].as_array().unwrap().len(), 5);
+    let date = &b["date"];
+    let hours = office(
+        json!({"action":"hours","date":date,"employee":employee,"kind":"regular","start":480,"end":1020,"pause":60}),
+    );
+    c.ok(hours.clone()).await;
+    c.post(hours, 422).await;
+    let h = c.board().await["office"]["hours"][0].clone();
+    assert_eq!(h["amount"], 10000);
+    c.ok(office(
+        json!({"action":"approve_hours","id":h["id"],"employee":employee}),
+    ))
+    .await;
+    c.post(
+        office(json!({"action":"delete_hours","id":h["id"],"employee":employee})),
+        422,
+    )
+    .await;
+    let driver = b["office"]["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["specialty"] == "driver")
+        .unwrap();
+    c.ok(office(json!({"action":"transfer","employee":employee,"position":driver["id"],"date":"2035-02-01","order":"Т3","basis":"Перевод"}))).await;
+    c.ok(office(
+        json!({"action":"dismiss","employee":employee,"date":"2035-03-01","order":"Т4","basis":"По заявлению"}),
+    ))
+    .await;
+    assert_eq!(c.board().await["office"]["contracts"][0]["ends"], "2035-03-01");
+    Ok(())
+}
+#[laravel::test]
+async fn absence_and_certification_affect_dispatch(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let driver = b["office"]["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "Водитель 103")
+        .unwrap();
+    let e = &driver["id"];
+    let day = &b["date"];
+    let blocked = |v: &Value| {
+        v["crews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["number"] == "103" && r["licensed"] == false)
+    };
+    assert!(!blocked(&b));
+    let req = c
+        .ok(office(
+            json!({"action":"leave","employee":e,"kind":"annual","start":day,"end":day,"reason":"График"}),
+        ))
+        .await;
+    let decide =
+        |status: &str| office(json!({"action":"decide","id":req["id"],"employee":e,"status":status,"note":"Приказ"}));
+    c.ok(decide("approved")).await;
+    assert!(blocked(&c.board().await));
+    c.ok(decide("cancelled")).await;
+    assert!(!blocked(&c.board().await));
+    c.ok(office(
+        json!({"action":"rule","position":driver["position_id"],"title":"Курс","kind":"training"}),
+    ))
+    .await;
+    assert!(blocked(&c.board().await));
+    let cert = c
+        .ok(office(
+            json!({"action":"credential","employee":e,"issued":day,"title":"Курс","kind":"training",
+        "serial":"A-1","issuer":"Центр","mandatory":false}),
+        ))
+        .await;
+    assert!(!blocked(&c.board().await));
+    c.ok(office(json!({"action":"policy","require_check":true}))).await;
+    assert!(blocked(&c.board().await));
+    c.ok(office(
+        json!({"action":"check","employee":e,"passed":true,"note":"Допущен"}),
+    ))
+    .await;
+    assert!(!blocked(&c.board().await));
+    c.ok(office(
+        json!({"action":"revoke","employee":e,"id":cert["id"],"date":day,"reason":"Ошибка"}),
+    ))
+    .await;
+    assert!(blocked(&c.board().await));
+    Ok(())
+}

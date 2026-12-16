@@ -1,14 +1,26 @@
 use crate::models::User;
-use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
+use laravel::{auth::Auth, db};
 
 #[laravel::auth::page(login)]
 pub async fn show(auth: Auth<User>) -> laravel::Result<Page> {
-    let user = auth.user().await?.map(|u| u.name.clone());
+    let mut user = None;
+    if let Some(u) = auth.user().await? {
+        let uid = u.id as i64;
+        if db::query!("SELECT EXISTS(SELECT 1 FROM live_access WHERE user_id={uid})")
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false)
+        {
+            user = Some(u.name.clone());
+        } else {
+            auth.logout().await?;
+        }
+    }
     Ok(inertia::render("Welcome", props! { user => user }))
 }
 
@@ -29,6 +41,17 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
     if let Err(e) = auth.attempt(&login.email, &login.password).await {
         rate_limit::hit(&key, limit).await?;
         return Err(e);
+    }
+    let uid = auth.user().await?.or_abort(401)?.id as i64;
+    let n = db::query!(
+        "UPDATE users SET last_login_at=now() WHERE id={uid} AND EXISTS(SELECT 1 FROM live_access WHERE user_id={uid})"
+    )
+    .update()
+    .await?;
+    if n == 0 {
+        auth.logout().await?;
+        rate_limit::hit(&key, limit).await?;
+        laravel::abort!(403, "Нет активного доступа к парку")
     }
     rate_limit::clear(&key).await?;
     Ok(Redirect::to("/"))

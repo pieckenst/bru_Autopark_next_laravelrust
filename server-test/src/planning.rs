@@ -21,6 +21,7 @@ pub struct Crew {
     pub until_min: i64,
     pub reserve: bool,
     pub licensed: bool,
+    pub personnel_issue: Option<String>,
     pub absent: bool,
     pub ban: Option<i64>,
     pub break_start: Option<i64>,
@@ -106,7 +107,7 @@ impl Input {
             .collect()
     }
     // A transfer can wait for a break to finish. Preparation immediately precedes departure.
-    fn leg(&self, c: &Crew, p: Position, t: &Trip, reserve: bool) -> Result<i64, &'static str> {
+    fn leg<'a>(&self, c: &'a Crew, p: Position, t: &Trip, reserve: bool) -> Result<i64, &'a str> {
         if t.departed.is_some() {
             return Ok(t.deadhead);
         }
@@ -125,7 +126,7 @@ impl Input {
             return Err("водитель отсутствует");
         }
         if !c.licensed {
-            return Err("допуск истёк");
+            return Err(c.personnel_issue.as_deref().unwrap_or("допуск истёк"));
         }
         if c.reserve && !reserve && t.crew_id != Some(c.id) {
             return Err("резерв отключён");
@@ -363,7 +364,7 @@ impl Search<'_> {
 
 impl Input {
     /// Replay the current plan without inventing substitutes, even when a pinned duty is no longer feasible.
-    pub fn conflicts(&self) -> Vec<Option<&'static str>> {
+    pub fn conflicts(&self) -> Vec<Option<&str>> {
         let mut pos = self.positions();
         let mut issues = Vec::with_capacity(self.trips.len());
         for t in &self.trips {

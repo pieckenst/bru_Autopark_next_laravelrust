@@ -3,11 +3,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod catalog;
 mod dispatch;
+pub(crate) mod office;
 mod workshop;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Office {
+        change: office::Change,
+    },
     Calculate {
         reserve: bool,
         requested: Option<crate::planning::RequestCrew>,
@@ -132,10 +136,12 @@ impl Command {
     fn role(&self) -> &'static str {
         use Command::*;
         match self {
+            Office { change } => change.permission(),
             Defect { .. } | Order { .. } | Finish { .. } | Inspect { .. } | Bay { .. } => "mechanic",
             Movement { .. } | Part { .. } => "stock",
             Sell { .. } | Refund { .. } => "cashier",
-            Bus { .. } | Driver { .. } | Stop { .. } | Transfer { .. } | Line { .. } => "admin",
+            Bus { .. } | Stop { .. } | Transfer { .. } | Line { .. } => "catalog",
+            Driver { .. } => "hr",
             _ => "dispatcher",
         }
     }
@@ -184,11 +190,16 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         .scalar::<i64>()
         .await?
         .or_abort(404)?;
-        let role = db::query!("SELECT role FROM depot_access WHERE depot_id={depot} AND user_id={uid}")
-            .scalar::<String>()
-            .await?
-            .or_abort(403)?;
-        if role != "admin" && role != command.role() {
+        let required = command.role();
+        let allowed = db::query!(
+            "SELECT role='admin' OR {required}::text=ANY(permissions)
+           OR ({required}::text='request' AND ('hr'=ANY(permissions) OR employee_id IS NOT NULL))
+           FROM live_access WHERE depot_id={depot} AND user_id={uid}"
+        )
+        .scalar::<bool>()
+        .await?
+        .or_abort(403)?;
+        if !allowed {
             laravel::abort!(403, "Нет прав на операцию")
         }
         if let Some(old) = db::query!(
@@ -218,6 +229,7 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         };
         use Command::*;
         let result = match &command {
+            Office { change } => office::record(&ctx, change).await?,
             Calculate { reserve, requested } => dispatch::calculate(&ctx, *reserve, *requested).await?,
             Approve {
                 calculation,

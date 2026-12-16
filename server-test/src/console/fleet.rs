@@ -47,7 +47,18 @@ pub async fn user(console: &mut Console) -> laravel::Result<()> {
     let role = console
         .choice(
             "Роль",
-            ["dispatcher", "mechanic", "stock", "cashier", "viewer", "admin"],
+            [
+                "dispatcher",
+                "mechanic",
+                "stock",
+                "cashier",
+                "viewer",
+                "hr",
+                "supervisor",
+                "finance",
+                "employee",
+                "admin",
+            ],
         )
         .await?;
     let (email, password) = credentials(console).await?;
@@ -63,7 +74,7 @@ pub async fn user(console: &mut Console) -> laravel::Result<()> {
         })
         .await?;
         let id = user.id as i64;
-        db::query!("INSERT INTO depot_access VALUES({d},{id},{role})")
+        db::query!("INSERT INTO depot_access(depot_id,user_id,role) VALUES({d},{id},{role})")
             .insert()
             .await?;
         Ok(())

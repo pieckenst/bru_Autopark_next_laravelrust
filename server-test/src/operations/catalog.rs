@@ -13,7 +13,7 @@ pub(super) async fn check_window(sid: i64, crew: i64, start: i64, end: i64) -> l
     )").scalar::<bool>().await?.unwrap_or(true);
     ensure(!conflict, "Водитель или автобус уже занят в соседней смене")
 }
-async fn date_ok(date: &str) -> laravel::Result<()> {
+pub(super) async fn date_ok(date: &str) -> laravel::Result<()> {
     let valid = db::query!(
         "SELECT {date}::text ~ '^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$'
         AND pg_input_is_valid({date}::text,'date')"
@@ -51,7 +51,9 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             date_ok(license_until).await?;
             db::query!(
                 "INSERT INTO drivers(depot_id,name,license_until)
-                VALUES({d},{name},{license_until}::text::date) RETURNING id"
+                SELECT {d},{name},{license_until}::text::date FROM positions p WHERE p.id=(
+                  SELECT id FROM positions WHERE depot_id={d} AND specialty='driver' AND active ORDER BY id LIMIT 1)
+                  AND (SELECT count(*) FROM employment WHERE position_id=p.id)<p.slots RETURNING id"
             )
             .scalar::<i64>()
             .await?

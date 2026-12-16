@@ -1,4 +1,4 @@
-use crate::http::handlers::{shifts, welcome};
+use crate::http::handlers::{accounts, shifts, welcome};
 use laravel::{auth::Authenticate, prelude::*};
 
 pub fn routes(route: &mut Router) {
@@ -6,6 +6,9 @@ pub fn routes(route: &mut Router) {
     route.post("/login", welcome::store);
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", welcome::destroy);
+        route.post("/api/v1/shifts/{id}/users", accounts::store);
+        route.post("/api/v1/shifts/{id}/users/{user}/password", accounts::update);
+        route.post("/api/v1/password", accounts::password);
         route.get("/api/v1/shifts", shifts::index);
         route.get("/api/v1/shifts/{id}", shifts::show);
         route.post("/api/v1/shifts/{id}/operations", shifts::store);
