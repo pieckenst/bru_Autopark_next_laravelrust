@@ -204,6 +204,8 @@ pub enum Change {
         employee: Option<i64>,
         role: String,
         enabled: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlink: bool,
     },
     Identity {
         target: i64,

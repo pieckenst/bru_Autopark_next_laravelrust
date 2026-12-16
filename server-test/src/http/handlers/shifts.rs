@@ -4,7 +4,7 @@ use laravel::{db, prelude::*};
 use serde::Deserialize;
 use serde_json::Value;
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let uid = user.id as i64;
     let data = db::query!(
         "SELECT coalesce(jsonb_agg(jsonb_build_object('id',s.id,'date',s.service_date,'depot',d.name)
@@ -14,12 +14,44 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     .scalar::<Value>()
     .await?
     .or_abort(404)?;
-    Ok(Json(data))
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
 }
-pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Value>> {
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    board(user.id as i64, id, None).await
+}
+
+pub async fn proposal(
+    Authenticated(user): Authenticated<User>,
+    Params((id, calculation)): Params<(i64, i64)>,
+) -> laravel::Result<Response> {
+    board(user.id as i64, id, Some(calculation)).await
+}
+
+pub async fn history(
+    Authenticated(user): Authenticated<User>,
+    Params((id, employee)): Params<(i64, i64)>,
+) -> laravel::Result<Response> {
     let uid = user.id as i64;
+    let data = db::query!(
+        "SELECT to_jsonb(ARRAY(
+          SELECT to_jsonb(h)||jsonb_build_object('author',u.name)
+          FROM personnel_events h JOIN users u ON h.actor=u.id
+          WHERE h.depot_id=s.depot_id AND h.employee_id={employee} ORDER BY h.id DESC))
+        FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+        JOIN employees e ON e.id={employee} AND e.depot_id=s.depot_id
+        WHERE s.id={id} AND a.user_id={uid} AND 'hr'=ANY(a.permissions)"
+    )
+    .scalar::<Value>()
+    .await?
+    .or_abort(404)?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
+async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<Response> {
     let mut board = db::query!(
-        "SELECT shift_board({id},{uid}) || jsonb_build_object(
+        "SELECT shift_board({id},{uid}) || CASE WHEN {calculation}::bigint IS NULL THEN jsonb_build_object()
+            ELSE jsonb_build_object('calculation',(SELECT to_jsonb(c)-'snapshot' FROM calculations c
+                WHERE c.id={calculation} AND c.shift_id=s.id)) END || jsonb_build_object(
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
                 SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor
@@ -32,10 +64,20 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     .scalar::<Value>()
     .await?
     .or_abort(404)?;
-    board["drivers"] = board["office"]["drivers"].take();
+    if calculation.is_some() && board["calculation"].is_null() {
+        laravel::abort!(404)
+    }
+    board["drivers"] = board["office"]["drivers"].clone();
+    if !board["trips"].is_array() {
+        board["trips"] = serde_json::json!([]);
+    }
     let input = Input::deserialize(&board)?;
-    let trips = board["trips"].as_array_mut().or_abort(500)?;
-    for (trip, issue) in trips.iter_mut().zip(input.conflicts()) {
+    for (trip, issue) in board["trips"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(input.conflicts())
+    {
         trip["conflict"] = serde_json::to_value(issue)?;
     }
     let allowed = |permission: &str| {
@@ -55,7 +97,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     }
     if !sales {
         board["tickets"] = serde_json::json!([]);
-        for t in board["trips"].as_array_mut().or_abort(500)? {
+        for t in board["trips"].as_array_mut().into_iter().flatten() {
+            t["required"] = t["demand"].clone();
             t["revenue"] = 0.into();
             t["sold"] = 0.into();
             t["refunds"] = 0.into();
@@ -74,11 +117,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             .as_array()
             .is_some_and(|v| v.iter().any(|p| p == "hr"))
     {
-        for p in board["office"]["positions"].as_array_mut().or_abort(500)? {
+        for p in board["office"]["positions"].as_array_mut().into_iter().flatten() {
             p["hourly"] = Value::Null;
         }
     }
-    Ok(Json(board))
+    Ok(Json(board).with_header("cache-control", "private, no-store"))
 }
 
 #[laravel::input]

@@ -55,6 +55,18 @@ impl<'a> Client<'a> {
             seq: 0,
         })
     }
+    async fn reviewer(&mut self) -> laravel::Result<()> {
+        let user = User::factory().create().await?;
+        let uid = user.id as i64;
+        let sid = self.sid;
+        db::query!(
+            "INSERT INTO depot_access(depot_id,user_id,role) SELECT depot_id,{uid},'admin' FROM shifts WHERE id={sid}"
+        )
+        .insert()
+        .await?;
+        self.user = user;
+        Ok(())
+    }
     async fn board(&self) -> Value {
         let r = self
             .app
@@ -163,6 +175,36 @@ async fn workshop_shortage_reservation_and_inspection(app: Application) -> larav
     c.post(finish.clone(), 422).await;
     c.ok(movement("consume")).await;
     c.post(movement("consume"), 422).await;
+    c.post(finish.clone(), 422).await;
+    let position = b["office"]["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["specialty"] == "mechanic")
+        .unwrap();
+    let hire = c
+        .ok(
+            office(json!({"action":"hire","number":"М-1","surname":"Петров","given":"Василий","position":position["id"],"date":b["date"],"basis":"Договор","order":"1"})),
+        )
+        .await;
+    c.ok(json!({"type":"technician","employee":hire["id"],"order":o["id"]}))
+        .await;
+    let course = c
+        .ok(
+            office(json!({"action":"course","kind":"safety","title":"Инструктаж","provider":"Парк","start":b["date"],"end":b["date"],"capacity":1})),
+        )
+        .await;
+    c.post(
+        office(json!({"action":"enroll","employee":hire["id"],"course":course["id"]})),
+        422,
+    )
+    .await;
+    c.ok(movement("request")).await;
+    c.post(finish.clone(), 422).await;
+    let mut excess = movement("withdraw");
+    excess["qty"] = json!(3);
+    c.post(excess, 422).await;
+    c.ok(movement("withdraw")).await;
     c.ok(finish).await;
     let board = c.board().await;
     assert_eq!(board["crews"][2]["ban"], i);
@@ -417,8 +459,12 @@ async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Resul
         .await;
     r.assert_ok();
     let uid = r.json()["id"].as_u64().unwrap();
-    c.rev += 1;
+    assert_eq!(c.board().await["revision"], c.rev);
     let staff = User::find(uid).await?.unwrap();
+    app.post("/login")
+        .json(json!({"email":"staff@example.test","password":"testing-secret123"}))
+        .await
+        .assert_authenticated_as(&staff);
     let r = app.get(&url).acting_as(&staff).await;
     r.assert_ok()
         .assert_json_count_at("office.people", 0)
@@ -465,12 +511,13 @@ async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Resul
     let delegation = c.board().await["office"]["delegations"][0]["id"].clone();
     c.ok(office(json!({"action":"withdraw","target":uid,"id":delegation})))
         .await;
+    let security = c.board().await["security_revision"].clone();
     app.post(format!("{url}/users/{uid}/password"))
         .acting_as(&c.user)
-        .json(json!({"revision":c.rev,"password":"new-testing-secret123"}))
+        .json(json!({"revision":security,"password":"new-testing-secret123"}))
         .await
         .assert_ok();
-    c.rev += 1;
+    assert_eq!(c.board().await["revision"], c.rev);
     c.ok(office(
         json!({"action":"membership","role":"employee","target":uid,"enabled":false}),
     ))
@@ -500,7 +547,11 @@ async fn personnel_lifecycle_and_timesheet(app: Application) -> laravel::Result<
         422,
     )
     .await;
-    let post=c.ok(office(json!({"action":"position","department":dept,"specialty":"office","title":"Инспектор","hourly":1250,"slots":1,"active":true}))).await["id"].clone();
+    let post = c
+        .ok(
+            office(json!({"action":"position","department":dept,"specialty":"office","title":"Инспектор","hourly":1250,"slots":1,"active":true})),
+        )
+        .await["id"].clone();
     let hire = |n: &str| {
         office(
             json!({"action":"hire","number":n,"surname":"Иванов","given":"Иван","date":"2025-01-15","position":post,"order":n,"basis":"Контракт"}),
@@ -563,11 +614,13 @@ async fn absence_and_certification_affect_dispatch(app: Application) -> laravel:
     assert!(!blocked(&b));
     let req = c
         .ok(office(
-            json!({"action":"leave","employee":e,"kind":"annual","start":day,"end":day,"reason":"График"}),
+            json!({"action":"leave","employee":e,"kind":"unpaid","start":day,"end":day,"reason":"График"}),
         ))
         .await;
     let decide =
         |status: &str| office(json!({"action":"decide","id":req["id"],"employee":e,"status":status,"note":"Приказ"}));
+    c.post(decide("approved"), 422).await;
+    c.reviewer().await?;
     c.ok(decide("approved")).await;
     assert!(blocked(&c.board().await));
     c.ok(decide("cancelled")).await;
@@ -643,8 +696,16 @@ async fn maintenance_requires_inspection_and_available_mechanic(app: Application
         .iter()
         .find(|r| r["specialty"] == "mechanic")
         .unwrap();
-    let hire=c.ok(office(json!({"action":"hire","number":"М-1","surname":"Петров","given":"Василий","position":p["id"],"date":b["date"],"basis":"Договор","order":"1"}))).await;
-    let plan=c.ok(json!({"type":"service_plan","bus":b["crews"][2]["bus_id"],"title":"ТО-1","due_date":b["date"],"due_km":999999,"every_days":90,"every_km":5000})).await;
+    let hire = c
+        .ok(
+            office(json!({"action":"hire","number":"М-1","surname":"Петров","given":"Василий","position":p["id"],"date":b["date"],"basis":"Договор","order":"1"})),
+        )
+        .await;
+    let plan = c
+        .ok(
+            json!({"type":"service_plan","bus":b["crews"][2]["bus_id"],"title":"ТО-1","due_date":b["date"],"due_km":999999,"every_days":90,"every_km":5000}),
+        )
+        .await;
     assert_eq!(c.board().await["crews"][2]["service_issue"], "требуется ТО · ТО-1");
     c.post(json!({"type":"sell","channel":"qr","trip":b["trips"][0]["id"]}), 422)
         .await;
@@ -678,7 +739,11 @@ async fn maintenance_requires_inspection_and_available_mechanic(app: Application
 async fn sale_snapshots_tariff_and_refunds_once(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;
     let b = c.board().await;
-    let tariff=c.ok(json!({"type":"tariff","title":"Студенческий","price":80,"start":b["date"],"end":b["date"],"line":b["trips"][0]["line_id"]})).await;
+    let tariff = c
+        .ok(
+            json!({"type":"tariff","title":"Студенческий","price":80,"start":b["date"],"end":b["date"],"line":b["trips"][0]["line_id"]}),
+        )
+        .await;
     let sell = |i: usize| json!({"type":"sell","channel":"cashdesk","trip":b["trips"][i]["id"],"method":"card","tariff":tariff["id"]});
     c.post(sell(1), 422).await;
     let t = c.ok(sell(0)).await;
@@ -704,11 +769,18 @@ async fn annual_allowance_is_split_by_year_and_released_on_cancellation(app: App
         office(json!({"action":"entitlement","employee":emp,"year":year,"allotted":days,"carry":0,"basis":"График"}))
     };
     c.ok(budget(2032, 2)).await;
-    c.ok(budget(2033, 1)).await;
-    let req=c.ok(office(json!({"action":"leave","employee":emp,"kind":"annual","start":"2032-12-30","end":"2033-01-02","reason":"График"}))).await;
+
+    let req = c
+        .ok(
+            office(json!({"action":"leave","employee":emp,"kind":"annual","start":"2032-12-30","end":"2033-01-02","reason":"График"})),
+        )
+        .await;
     let decide = |status: &str| {
         office(json!({"action":"decide","id":req["id"],"employee":emp,"status":status,"note":"Согласовано"}))
     };
+    c.reviewer().await?;
+    c.post(decide("approved"), 422).await;
+    c.ok(budget(2033, 1)).await;
     c.post(decide("approved"), 422).await;
     assert_eq!(c.board().await["office"]["leave"][0]["status"], "pending");
     c.ok(budget(2033, 3)).await;
@@ -742,9 +814,18 @@ async fn course_attendance_and_agreements(app: Application) -> laravel::Result<(
         .scalar::<bool>()
         .await?;
     assert_eq!(valid, Some(false));
-    let course=c.ok(office(json!({"action":"course","kind":"safety","title":"Инструктаж","provider":"Парк","start":dt,"end":dt,"capacity":1}))).await;
+    let course = c
+        .ok(
+            office(json!({"action":"course","kind":"safety","title":"Инструктаж","provider":"Парк","start":dt,"end":dt,"capacity":1})),
+        )
+        .await;
     let assign = |emp: &Value| office(json!({"action":"enroll","employee":emp,"course":course["id"]}));
     let r = c.ok(assign(emp)).await;
+    c.ok(office(
+        json!({"action":"result","employee":emp,"id":r["id"],"status":"cancelled","note":"Перенос"}),
+    ))
+    .await;
+    assert_eq!(c.ok(assign(emp)).await["id"], r["id"]);
     c.post(assign(&b["crews"][1]["employee_id"]), 422).await;
     assert_eq!(c.board().await["crews"][0]["personnel_issue"], "обучение");
     let pass =
@@ -772,6 +853,9 @@ async fn measured_consumption_and_finance_totals(app: Application) -> laravel::R
     let refill = json!({"type":"fuel","crew":crew,"odometer":156820,"ml":10000,"cost":2500});
     c.ok(refill.clone()).await;
     let reading = |after: i64| json!({"type":"meter","crew":crew,"initial":156800,"final_km":156900,"before":55000,"after":after});
+    let mut wrong = reading(32000);
+    wrong["initial"] = json!(150000);
+    c.post(wrong, 422).await;
     c.post(reading(75000), 422).await;
     c.ok(reading(32000)).await;
     c.post(refill, 422).await;
@@ -785,6 +869,10 @@ async fn measured_consumption_and_finance_totals(app: Application) -> laravel::R
     assert_eq!(b["office"]["consumption"][0]["variance"], -400);
     c.ok(json!({"type":"reopen_fuel","crew":crew,"reason":"Уточнение"}))
         .await;
+    let mut high = reading(31500);
+    high["final_km"] = json!(500000);
+    c.ok(high).await;
+    c.ok(json!({"type":"reopen_fuel","crew":crew,"reason":"Пробег"})).await;
     c.ok(reading(31500)).await;
     assert_eq!(c.board().await["office"]["consumption"][0]["variance"], 100);
     Ok(())
@@ -812,5 +900,358 @@ async fn optional_hr_examples_are_repeatable(app: Application) -> laravel::Resul
         1
     );
     assert_eq!(b["trips"][0]["conflict"], Value::Null);
+    Ok(())
+}
+
+#[laravel::test]
+async fn login_logout_and_throttle(app: Application) -> laravel::Result<()> {
+    let (user, _) = setup().await?;
+    let credentials = |password: &str| json!({"email":user.email,"password":password});
+    let good = app.post("/login").json(credentials("test-123456")).await;
+    good.assert_redirect_to("/").assert_authenticated_as(&user);
+    app.post("/logout")
+        .with_cookies_from(&good)
+        .await
+        .assert_redirect_to("/")
+        .assert_guest();
+    let uid = user.id as i64;
+    db::query!("UPDATE depot_access SET enabled=false WHERE user_id={uid}")
+        .update()
+        .await?;
+    let denied = app.post("/login").json(credentials("test-123456")).await;
+    denied.assert_status(422).assert_guest();
+    for _ in 0..4 {
+        let wrong = app.post("/login").json(credentials("bad")).await;
+        wrong.assert_status(422).assert_guest();
+        assert_eq!(wrong.json(), denied.json());
+    }
+    app.post("/login")
+        .json(credentials("bad"))
+        .await
+        .assert_status(429)
+        .assert_guest();
+    Ok(())
+}
+
+#[laravel::test]
+async fn acknowledged_plan_and_full_employee_history(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let first = c.ok(json!({"type":"calculate","reserve":false})).await;
+    let second = c.ok(json!({"type":"calculate","reserve":true})).await;
+    assert_ne!(first["calculation"], second["calculation"]);
+    let url = format!("/api/v1/shifts/{}", c.sid);
+    let b = c.board().await;
+    assert_eq!(b["calculation"]["id"], second["calculation"]);
+    let proposal = app
+        .get(format!("{url}/calculations/{}", first["calculation"]))
+        .acting_as(&c.user)
+        .await;
+    proposal
+        .assert_ok()
+        .assert_json_path("calculation.alternatives.allow_reserve", false);
+    assert_eq!(proposal.json()["calculation"]["id"], first["calculation"]);
+    let emp = b["crews"][0]["employee_id"].as_i64().unwrap();
+    let uid = c.user.id as i64;
+    db::query!("INSERT INTO personnel_events(depot_id,actor,employee_id,action,details)
+        SELECT depot_id,{uid},id,'schedule',jsonb_build_object() FROM employees CROSS JOIN generate_series(1,501) WHERE id={emp}").insert().await?;
+    app.get(format!("{url}/employees/{emp}/history"))
+        .acting_as(&c.user)
+        .await
+        .assert_ok()
+        .assert_json_count(501);
+    Ok(())
+}
+
+#[laravel::test]
+async fn membership_changes_keep_dismissed_links_and_enforce_handover(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let emp = b["crews"][0]["employee_id"].as_i64().unwrap();
+    let url = format!("/api/v1/shifts/{}/users", c.sid);
+    let form = json!({"revision":1,"name":"Сотрудник","email":"Staff@example.test","password":"testing-secret123",
+        "role":"employee","employee":emp});
+    let mut oversized = form.clone();
+    oversized["password"] = json!("я".repeat(37));
+    app.post(&url)
+        .acting_as(&c.user)
+        .json(oversized)
+        .await
+        .assert_status(422);
+    let response = app.post(&url).acting_as(&c.user).json(form).await;
+    response.assert_ok();
+    let target = response.json()["id"].as_i64().unwrap();
+    let board = c.board().await;
+    assert_eq!(
+        board["office"]["security"][0]["details"],
+        json!({"employee":emp,"role":"employee"})
+    );
+    let membership = |role: &str, enabled: bool, employee: Value| {
+        office(json!({"action":"membership","target":target,
+        "role":role,"enabled":enabled,"employee":employee}))
+    };
+    db::query!("UPDATE employees SET dismissed=current_date+1 WHERE id={emp}")
+        .update()
+        .await?;
+    c.post(membership("admin", true, json!(emp)), 422).await;
+    c.ok(membership("viewer", true, json!(emp))).await;
+    db::query!("UPDATE employees SET dismissed=current_date WHERE id={emp}")
+        .update()
+        .await?;
+    c.post(membership("employee", true, Value::Null), 422).await;
+    c.ok(membership("employee", true, json!(emp))).await;
+    assert_eq!(
+        db::query!("SELECT employee_id FROM depot_access WHERE user_id={target}")
+            .scalar::<i64>()
+            .await?,
+        Some(emp)
+    );
+    app.post("/login")
+        .json(json!({"email":"staff@example.test","password":"testing-secret123"}))
+        .await
+        .assert_status(422)
+        .assert_guest();
+    c.ok(membership("employee", false, json!(emp))).await;
+    c.post(
+        office(json!({"action":"delegate","target":target,"capability":"cashier",
+        "start":b["date"],"end":b["date"],"reason":"Тест"})),
+        422,
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn password_rotation_rejects_stale_credentials(app: Application) -> laravel::Result<()> {
+    let (user, _) = setup().await?;
+    let change = |new: &str| json!({"current_password":"test-123456","password":new});
+    app.post("/api/v1/password")
+        .acting_as(&user)
+        .json(change(&"a".repeat(73)))
+        .await
+        .assert_status(422);
+    app.post("/api/v1/password")
+        .acting_as(&user)
+        .json(change("new-12345678"))
+        .await
+        .assert_ok();
+    let fresh = User::find(user.id).await?.unwrap();
+    app.post("/api/v1/password")
+        .acting_as(&fresh)
+        .json(change("later-12345678"))
+        .await
+        .assert_status(422);
+    app.post("/login")
+        .json(json!({"email":user.email,"password":"new-12345678"}))
+        .await
+        .assert_authenticated_as(&fresh);
+    Ok(())
+}
+
+#[laravel::test]
+async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let emp = b["crews"][0]["employee_id"].as_i64().unwrap();
+    let trip = b["trips"][0]["id"].as_i64().unwrap();
+    db::query!("UPDATE trips SET demand=1 WHERE id={trip}").update().await?;
+    for _ in 0..2 {
+        c.ok(json!({"type":"sell","channel":"qr","trip":trip})).await;
+    }
+    c.ok(office(
+        json!({"action":"check","employee":emp,"passed":true,"note":"Допущен"}),
+    ))
+    .await;
+    c.ok(office(
+        json!({"action":"hours","employee":emp,"date":b["date"],"kind":"regular","start":400,"end":500,"pause":0}),
+    ))
+    .await;
+    let full = c.board().await;
+    assert_eq!(full["trips"][0]["required"], 2);
+    assert!(full["office"]["hours"][0]["rate"].is_number());
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    db::query!("INSERT INTO role_capabilities SELECT id,'viewer','approve_time' FROM depots")
+        .insert()
+        .await?;
+    let filtered = c.board().await;
+    assert_eq!(filtered["office"]["drivers"], filtered["drivers"]);
+    assert_eq!(filtered["trips"][0]["required"], 1);
+    assert_eq!(filtered["tickets"], json!([]));
+    let hours = &filtered["office"]["hours"][0];
+    assert_eq!(hours["minutes"], 100);
+    assert!(hours["rate"].is_null() && hours["amount"].is_null());
+    let people = filtered["office"]["people"].as_array().unwrap();
+    assert!(people.iter().any(|e| e["id"] == emp && e["check"].is_null()));
+    app.get(format!("/api/v1/shifts/{}/employees/{emp}/history", c.sid))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn overnight_driving_protects_the_arrival_day(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let trip = &b["trips"][0]["id"];
+    let emp = &b["crews"][2]["employee_id"];
+    let next = db::query!("SELECT (current_date+1)::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    let later = db::query!("SELECT (current_date+2)::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    c.post(
+        json!({"type":"event","kind":"depart","trip":trip,"minute":420,"note":"x\u{0}y"}),
+        422,
+    )
+    .await;
+    c.ok(json!({"type":"event","kind":"depart","trip":trip,"minute":420}))
+        .await;
+    let course = |day: &str| {
+        office(json!({"action":"course","kind":"safety","title":"Инструктаж",
+        "provider":"Парк","start":day,"end":day,"capacity":3}))
+    };
+    let arrival = c.ok(course(&next)).await;
+    let enroll = |course: &Value| office(json!({"action":"enroll","employee":emp,"course":course["id"]}));
+    c.post(enroll(&arrival), 422).await;
+    c.ok(json!({"type":"event","kind":"arrive","trip":trip,"minute":1470}))
+        .await;
+    c.post(enroll(&arrival), 422).await;
+    c.post(
+        office(json!({"action":"dismiss","employee":emp,"date":next,"order":"1","basis":"Заявление"})),
+        422,
+    )
+    .await;
+    let free = c.ok(course(&later)).await;
+    c.ok(enroll(&free)).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn correction_owns_fuel_window_until_replacement(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["crews"][2]["id"];
+    let original = c.sid;
+    let meter =
+        |km: i64| json!({"type":"meter","crew":crew,"initial":102900,"final_km":km,"before":80000,"after":50000});
+    c.ok(meter(500000)).await;
+    c.post(
+        json!({"type":"event","kind":"depart","trip":b["trips"][0]["id"],"minute":420}),
+        422,
+    )
+    .await;
+    c.ok(json!({"type":"reopen_fuel","crew":crew,"reason":"Пробег"})).await;
+    let copy = c.ok(json!({"type":"shift","date":"2032-01-02","copy":true})).await;
+    let later = copy["id"].as_i64().unwrap();
+    c.sid = later;
+    let next = c.board().await;
+    let fuel = json!({"type":"fuel","crew":next["crews"][2]["id"],"odometer":103100,"ml":10000,"cost":2500});
+    c.post(fuel.clone(), 422).await;
+    c.sid = original;
+    c.ok(meter(103000)).await;
+    c.sid = later;
+    c.ok(fuel).await;
+    c.sid = original;
+    c.post(json!({"type":"reopen_fuel","crew":crew,"reason":"Повтор"}), 422)
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn driver_picker_uses_next_day_for_late_duties(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let position = b["office"]["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["specialty"] == "driver")
+        .unwrap();
+    let tomorrow = db::query!("SELECT (current_date+1)::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    let hire = c
+        .ok(office(json!({
+            "action":"hire","number":"N-1","surname":"Сменщик","given":"Антон",
+            "date":tomorrow,"position":position["id"],"order":"N-1","basis":"Договор"
+        })))
+        .await;
+    let emp = hire["id"].as_i64().unwrap();
+    c.ok(office(json!({
+        "action":"credential","kind":"license","employee":emp,"title":"Категория D",
+        "issued":tomorrow,"expires":"2035-01-01","issuer":"Парк","serial":"ND-1","mandatory":true
+    })))
+    .await;
+    let late = b["crews"][0]["id"].as_i64().unwrap();
+    db::query!("UPDATE crews SET available=1500,until_min=1740 WHERE id={late}")
+        .update()
+        .await?;
+    let next = c.board().await;
+    let candidate = next["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["employee_id"] == emp)
+        .unwrap();
+    assert_eq!(candidate["windows"], json!([{"first":1,"last":1}]));
+    assert_eq!(candidate["replacement_for"], json!([late]));
+    c.ok(json!({"type":"substitute","crew":late,"driver":candidate["id"],"reason":"Ночная смена"}))
+        .await;
+    assert_eq!(c.board().await["crews"][0]["employee_id"], emp);
+    Ok(())
+}
+
+#[laravel::test]
+async fn personnel_dates_and_reserved_numbers(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let emp = b["crews"][0]["employee_id"].as_i64().unwrap();
+    c.post(
+        office(json!({"action":"profile","employee":emp,"number":"DRV-999999",
+        "surname":"Водитель","given":"Иван"})),
+        422,
+    )
+    .await;
+    c.ok(office(json!({"action":"schedule","employee":emp,"scheduled":true})))
+        .await;
+    let board = c.board().await;
+    assert!(
+        board["office"]["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == emp && e["scheduled"] == true)
+    );
+    c.ok(office(
+        json!({"action":"agreement","employee":emp,"number":"С-7","start":"2030-01-10",
+        "end":"2030-12-30","terms":"Срочный","probation":"2030-03-01"}),
+    ))
+    .await;
+    assert_eq!(
+        db::query!("SELECT contracted({emp},'2030-01-09')")
+            .scalar::<bool>()
+            .await?,
+        Some(false)
+    );
+    assert_eq!(
+        db::query!("SELECT contracted({emp},'2030-01-10')")
+            .scalar::<bool>()
+            .await?,
+        Some(true)
+    );
+    c.ok(office(
+        json!({"action":"dismiss","employee":emp,"date":"2030-02-01","order":"O-3","basis":"Заявление"}),
+    ))
+    .await;
+    assert_eq!(
+        db::query!("SELECT ends=probation_until AND ends=date '2030-01-31' FROM agreements WHERE employee_id={emp}")
+            .scalar::<bool>()
+            .await?,
+        Some(true)
+    );
     Ok(())
 }

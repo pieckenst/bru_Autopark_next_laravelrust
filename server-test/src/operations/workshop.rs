@@ -15,8 +15,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             .await?;
             if let Some(i) = incident {
                 db::query!(
-                    "INSERT INTO affected_trips(incident_id,trip_id)
-                    SELECT {i},t.id FROM trip_status t JOIN crews c ON c.id=t.crew_id
+                    "INSERT INTO affected_trips(depot_id,incident_id,trip_id)
+                    SELECT {d},{i},t.id FROM trip_status t JOIN crews c ON c.id=t.crew_id
                     WHERE c.bus_id={bus} AND t.cancelled IS NULL AND t.arrived IS NULL"
                 )
                 .insert()
@@ -49,7 +49,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             db::query!(
                 "UPDATE work_orders SET work={work},labor_cost={labor},finished_at=now()
                 WHERE depot_id={d} AND id={order} AND finished_at IS NULL
-                AND technician_issue(technician,starts,ends) IS NULL
+                AND technician IS NOT NULL AND technician_issue(technician,starts,ends) IS NULL
                 AND NOT EXISTS(SELECT 1 FROM part_balances WHERE order_id={order} AND (reserved>0 OR requested>0))
                 RETURNING id"
             )
@@ -103,6 +103,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             let valid = db::query!(
                 "SELECT CASE {kind}::text
                 WHEN 'receive' THEN true WHEN 'request' THEN true
+                WHEN 'withdraw' THEN coalesce(b.requested,0)>={qty}
                 WHEN 'fulfill' THEN coalesce(b.requested,0)>={qty}
                 WHEN 'reserve' THEN i.free>={qty}
                 WHEN 'consume' THEN coalesce(b.reserved,0)>={qty}

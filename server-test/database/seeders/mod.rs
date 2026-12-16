@@ -2,9 +2,10 @@ use crate::models::User;
 use laravel::db;
 use laravel::model::create;
 
-/// No default password and no implicit data on migrate.
+/// Создать учебный парк и его администратора с переданными учётными данными.
 pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
     db::transaction(async |tx| {
+        crate::models::reserve_email(email).await?;
         let user = create!(User {
             name: "Диспетчер",
             email: email,

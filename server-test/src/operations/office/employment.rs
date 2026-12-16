@@ -22,8 +22,7 @@ async fn assign(
     ensure(role.is_some(), "Нет свободной ставки или должность закрыта")?;
     if role.as_deref() == Some("driver") {
         db::query!("INSERT INTO drivers(depot_id,name,license_until,employee_id)
-            SELECT {d},e.name,coalesce((SELECT max(expires) FROM credentials WHERE employee_id={employee} AND kind='license'
-            AND revoked_at IS NULL),date '1900-01-01'),e.id FROM employee_directory e WHERE e.id={employee}
+            SELECT {d},e.name,category_d_until({employee},{date}::text::date),e.id FROM employee_directory e WHERE e.id={employee}
             ON CONFLICT(employee_id) DO NOTHING").insert().await?;
     }
     Ok(())
@@ -40,9 +39,7 @@ fn credential_kind(kind: &str) -> laravel::Result<()> {
 
 async fn sync_license(employee: i64) -> laravel::Result<()> {
     db::query!(
-        "UPDATE drivers SET license_until=coalesce((SELECT max(expires) FROM credentials WHERE employee_id={employee}
-      AND kind='license' AND lower(title)=lower('Категория D') AND revoked_at IS NULL),date '1900-01-01')
-      WHERE employee_id={employee}"
+        "UPDATE drivers SET license_until=category_d_until({employee},current_date) WHERE employee_id={employee}"
     )
     .update()
     .await?;
@@ -56,10 +53,12 @@ async fn unique_no(d: i64, number: &str, except: Option<i64>) -> laravel::Result
     .scalar::<bool>()
     .await?
     .unwrap_or(true);
-    ensure(
-        !busy && (!number.to_uppercase().starts_with("DRV-") || except.is_some()),
-        "Табельный номер занят или зарезервирован",
-    )
+    let reserved = number.to_uppercase().starts_with("DRV-")
+        && db::query!("SELECT id FROM employees WHERE depot_id={d} AND id={except} AND personnel_no={number}")
+            .scalar::<i64>()
+            .await?
+            .is_none();
+    ensure(!busy && !reserved, "Табельный номер занят или зарезервирован")
 }
 pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i64> {
     use Change::*;
@@ -75,7 +74,8 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             if let Some(p) = parent {
                 let ok = db::query!(
                     "WITH RECURSIVE tree AS (
-                    SELECT id,parent_id FROM departments WHERE id={p} AND depot_id={d} AND active
+                    SELECT id,parent_id FROM departments WHERE id={p} AND depot_id={d} AND (active OR (NOT {active} AND EXISTS(
+                         SELECT 1 FROM departments child WHERE child.id={id} AND child.parent_id={p})))
                     UNION SELECT x.id,x.parent_id FROM departments x JOIN tree t ON t.parent_id=x.id)
                     SELECT count(*)>0 AND NOT EXISTS(SELECT 1 FROM tree WHERE id={id}) FROM tree"
                 )
@@ -195,15 +195,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             basis,
         } => {
             catalog::date_ok(date).await?;
-            let n=db::query!("UPDATE employment SET ends={date}::text::date WHERE employee_id={employee} AND starts<{date}::text::date AND ends IS NULL
-              AND NOT EXISTS(SELECT 1 FROM work_time WHERE employee_id={employee} AND work_date+(end_min-1)/1440>={date}::text::date)
-              AND NOT EXISTS(SELECT 1 FROM trip_events te JOIN crews c ON c.id=te.crew_id JOIN drivers r ON r.id=c.driver_id
-                JOIN shifts s ON s.id=te.shift_id WHERE r.employee_id={employee} AND te.kind='depart'
-                AND s.service_date+te.minute/1440>={date}::text::date)").update().await?;
-            ensure(
-                n == 1,
-                "Дата перевода должна быть позже последнего назначения, выезда и записей табеля",
-            )?;
+            close_post(*employee, date).await?;
             assign(ctx, *employee, *position, date, order, basis).await?;
             Some(*employee)
         }
@@ -213,7 +205,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 "SELECT NOT EXISTS(SELECT 1 FROM depot_access WHERE depot_id={d}
                 AND employee_id={employee} AND enabled AND (role='admin' OR user_id={uid}))
                 AND NOT EXISTS(SELECT 1 FROM agreements WHERE employee_id={employee} AND starts>={date}::text::date)
-                AND NOT EXISTS(SELECT 1 FROM work_time WHERE employee_id={employee} AND work_date+(end_min-1)/1440>={date}::text::date)"
+                "
             )
             .scalar::<bool>()
             .await?;
@@ -221,14 +213,10 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 can_dismiss == Some(true),
                 "Закрой табельные конфликты и передай полномочия администратора",
             )?;
-            let n=db::query!("UPDATE employment SET ends={date}::text::date WHERE employee_id={employee} AND starts<{date}::text::date AND ends IS NULL
-              AND NOT EXISTS(SELECT 1 FROM work_time WHERE employee_id={employee} AND work_date+(end_min-1)/1440>={date}::text::date)
-              AND NOT EXISTS(SELECT 1 FROM trip_events te JOIN crews c ON c.id=te.crew_id JOIN drivers r ON r.id=c.driver_id
-                JOIN shifts s ON s.id=te.shift_id WHERE r.employee_id={employee} AND te.kind='depart'
-                AND s.service_date+te.minute/1440>={date}::text::date)").update().await?;
-            ensure(n == 1, "Проверь дату прекращения работы и последнее назначение")?;
+            close_post(*employee, date).await?;
             db::query!(
-                "UPDATE agreements SET ends={date}::text::date-1,end_reason='Увольнение' WHERE employee_id={employee}
+                "UPDATE agreements SET ends={date}::text::date-1,
+                 probation_until=CASE WHEN probation_until>{date}::text::date-1 THEN {date}::text::date-1 ELSE probation_until END,end_reason='Увольнение' WHERE employee_id={employee}
                  AND starts<{date}::text::date AND (ends IS NULL OR ends>={date}::text::date)"
             )
             .update()
@@ -238,7 +226,8 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 .await?;
             db::query!(
                 "DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM depot_access WHERE employee_id={employee})
-              AND current_date>={date}::text::date"
+              AND current_date>={date}::text::date AND NOT EXISTS(
+                  SELECT 1 FROM live_access a WHERE a.user_id=sessions.user_id AND a.depot_id<>{d})"
             )
             .delete()
             .await?;
@@ -311,4 +300,16 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
         "Проверь уникальность реквизитов, даты, занятые ставки и активные подчинённые записи",
     )?;
     id.or_abort(422)
+}
+
+async fn close_post(employee: i64, date: &str) -> laravel::Result<()> {
+    let n=db::query!("UPDATE employment SET ends={date}::text::date
+         WHERE employee_id={employee} AND starts<{date}::text::date AND ends IS NULL
+           AND NOT EXISTS(SELECT 1 FROM work_time WHERE employee_id={employee} AND work_date+(end_min-1)/1440>={date}::text::date)
+           AND NOT driving_overlaps({employee},{date}::text::date,NULL)
+           AND NOT repair_overlaps({employee},{date}::text::date,NULL)").update().await?;
+    ensure(
+        n == 1,
+        "Проверь дату назначения, табель, незавершённые наряды и интервалы рейсов",
+    )
 }

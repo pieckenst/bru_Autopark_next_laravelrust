@@ -1,5 +1,6 @@
 //! One duty pairs a driver and a bus. A chain consists of directed transfers and service trips.
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Deserialize, Debug)]
@@ -9,7 +10,8 @@ pub struct Input {
     pub prep: i64,
     pub crews: Vec<Crew>,
     pub trips: Vec<Trip>,
-    pub transfers: Vec<Transfer>,
+    #[serde(deserialize_with = "transfer_index")]
+    pub transfers: HashMap<(i64, i64), Transfer>,
 }
 #[derive(Clone, Deserialize, Debug)]
 pub struct Crew {
@@ -50,6 +52,15 @@ pub struct Transfer {
     pub minutes: i64,
     pub meters: i64,
 }
+
+fn transfer_index<'de, D: serde::Deserializer<'de>>(data: D) -> Result<HashMap<(i64, i64), Transfer>, D::Error> {
+    Ok(Vec::<Transfer>::deserialize(data)?
+        .into_iter()
+        .map(|t| ((t.origin, t.destination), t))
+        .collect())
+}
+
+const SOLVE_TIME: Duration = Duration::from_millis(650);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Score {
@@ -144,11 +155,7 @@ impl Input {
         let (minutes, meters) = if p.stop == t.origin {
             (0, 0)
         } else {
-            let x = self
-                .transfers
-                .iter()
-                .find(|x| x.origin == p.stop && x.destination == t.origin)
-                .ok_or("нет пути подачи")?;
+            let x = self.transfers.get(&(p.stop, t.origin)).ok_or("нет пути подачи")?;
             (x.minutes, x.meters)
         };
         let latest = t.start_min - self.prep;
@@ -273,10 +280,13 @@ impl Input {
             score.missed += 1
         }
     }
-    fn first_fit(&self, base: bool, allow: bool) -> Option<Plan> {
+    fn first_fit(&self, base: bool, allow: bool, started: Instant) -> Option<Plan> {
         let mut rows = vec![];
         let mut pos = self.positions();
         for t in &self.trips {
+            if started.elapsed() >= SOLVE_TIME {
+                return None;
+            }
             let (i, r) = self
                 .options(t, base)
                 .find_map(|i| self.row(t, i, &pos, allow).map(|r| (i, r)))?;
@@ -286,19 +296,20 @@ impl Input {
         self.validate(&rows, allow)
     }
     pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
+        let started = Instant::now();
         let baseline = if self.requested.is_some() {
             let mut original = self.clone();
             original.requested = None;
-            original.first_fit(true, allow)
+            original.first_fit(true, allow, started)
         } else {
-            self.first_fit(true, allow)
+            self.first_fit(true, allow, started)
         };
-        let greedy = self.first_fit(false, allow);
+        let greedy = self.first_fit(false, allow, started);
         let mut search = Search {
             input: self,
             allow,
             budget,
-            started: Instant::now(),
+            started,
             visited: 0,
             limited: false,
             best: greedy
@@ -331,7 +342,7 @@ struct Search<'a> {
 }
 impl Search<'_> {
     fn visit(&mut self, pos: &mut [Position], rows: &mut Vec<Row>, score: Score) {
-        if self.visited >= self.budget || self.started.elapsed() >= Duration::from_millis(650) {
+        if self.visited >= self.budget || self.started.elapsed() >= SOLVE_TIME {
             self.limited = true;
             return;
         }

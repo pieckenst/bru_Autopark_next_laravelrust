@@ -37,22 +37,21 @@ pub struct Login {
 pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let key = format!("login:{}|{}", login.email, login.request().ip());
     let limit = Limit::per_minute(5);
-    rate_limit::check(&key, limit).await??;
-    if let Err(e) = auth.attempt(&login.email, &login.password).await {
-        rate_limit::hit(&key, limit).await?;
-        return Err(e);
-    }
-    let uid = auth.user().await?.or_abort(401)?.id as i64;
+    rate_limit::attempt(&key, limit).await??;
+    let denied = || laravel::validation::InvalidInput::new().with("email", "Проверь почту и пароль");
+    let user = auth.validate(&login.email, &login.password).await?.ok_or_else(denied)?;
+    let uid = user.id as i64;
+    let digest = user.password.as_str();
     let n = db::query!(
-        "UPDATE users SET last_login_at=now() WHERE id={uid} AND EXISTS(SELECT 1 FROM live_access WHERE user_id={uid})"
+        "UPDATE users SET last_login_at=now() WHERE id={uid} AND password={digest}
+         AND EXISTS(SELECT 1 FROM live_access WHERE user_id={uid})"
     )
     .update()
     .await?;
     if n == 0 {
-        auth.logout().await?;
-        rate_limit::hit(&key, limit).await?;
-        laravel::abort!(403, "Нет активного доступа к парку")
+        return Err(denied().into());
     }
+    auth.login(&user).await?;
     rate_limit::clear(&key).await?;
     Ok(Redirect::to("/"))
 }

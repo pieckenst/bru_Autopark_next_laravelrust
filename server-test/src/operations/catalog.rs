@@ -51,9 +51,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             date_ok(license_until).await?;
             db::query!(
                 "INSERT INTO drivers(depot_id,name,license_until)
-                SELECT {d},{name},{license_until}::text::date FROM positions p WHERE p.id=(
-                  SELECT id FROM positions WHERE depot_id={d} AND specialty='driver' AND active ORDER BY id LIMIT 1)
-                  AND (SELECT count(*) FROM employment WHERE position_id=p.id)<p.slots RETURNING id"
+                VALUES({d},{name},{license_until}::text::date) RETURNING id"
             )
             .scalar::<i64>()
             .await?
@@ -73,14 +71,16 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             positive(*minutes)?;
             positive(*meters)?;
             ensure(origin != destination, "Нужны разные остановки")?;
-            db::query!(
+            let pair = db::query!(
                 "INSERT INTO transfers SELECT {d},a.id,b.id,{minutes},{meters} FROM stops a,stops b
                 WHERE a.id={origin} AND b.id={destination} AND a.depot_id={d} AND b.depot_id={d}
                 ON CONFLICT(depot_id,origin,destination) DO UPDATE SET minutes=excluded.minutes,meters=excluded.meters
-                RETURNING origin"
+                RETURNING jsonb_build_object('origin',origin,'destination',destination)"
             )
-            .scalar::<i64>()
+            .scalar::<Value>()
             .await?
+            .or_abort(422)?;
+            return Ok(json!({"transfer":pair}));
         }
         Line { code, path, meters } => {
             text(code)?;
@@ -92,7 +92,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             let line = db::query!(
                 "INSERT INTO lines(depot_id,code,variant,meters)
                 SELECT {d},{code},coalesce(max(variant),0)+1,{meters} FROM lines WHERE depot_id={d} AND code={code}
-                RETURNING id"
+                ON CONFLICT DO NOTHING RETURNING id"
             )
             .scalar::<i64>()
             .await?
@@ -122,7 +122,12 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 "INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve)
                 SELECT {d},{sid},b.id,r.id,s.id,{available},{until},{reserve} FROM buses b,drivers r,stops s
                 WHERE b.id={bus} AND r.id={driver} AND s.id={location}
-                AND b.depot_id={d} AND r.depot_id={d} AND s.depot_id={d} ON CONFLICT DO NOTHING RETURNING id"
+                AND b.depot_id={d} AND r.depot_id={d} AND s.depot_id={d}
+                AND EXISTS(SELECT 1 FROM employment j JOIN positions p ON p.id=j.position_id JOIN shifts sh ON sh.id={sid}
+                  WHERE j.employee_id=r.employee_id AND p.specialty='driver'
+                  AND j.starts<=sh.service_date+({available}::bigint/1440)::int
+                  AND (j.ends IS NULL OR j.ends>sh.service_date+(({until}::bigint-1)/1440)::int))
+                ON CONFLICT DO NOTHING RETURNING id"
             )
             .scalar::<i64>()
             .await?;

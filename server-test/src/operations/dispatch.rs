@@ -26,7 +26,12 @@ pub(super) async fn calculate(ctx: &Context, allow: bool, requested: Option<Requ
         input.trips.len() <= 180 && input.crews.len() <= 150,
         "Превышен размер задачи для интерактивного расчёта",
     )?;
-    let solution = tokio::task::spawn_blocking(move || input.solve(allow, 120_000)).await?;
+    let solution = tokio::time::timeout(
+        std::time::Duration::from_millis(800),
+        tokio::task::spawn_blocking(move || input.solve(allow, 120_000)),
+    )
+    .await
+    .map_err(|_| laravel::abort(503))??;
     let output = serde_json::to_value(solution)?;
     let id = db::query!(
         "INSERT INTO calculations(shift_id,actor,revision,snapshot,alternatives)
@@ -98,7 +103,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
         }
         Event{trip,kind,minute,note}=>{
             let note=note.as_deref().unwrap_or_default();
-            ensure((0..=2880).contains(minute) && note.len()<=500,"Проверь время и примечание")?;
+            ensure((0..=2880).contains(minute) && note.len()<=500 && !note.contains('\0'),"Проверь время и примечание")?;
             let input:Input=serde_json::from_value(snapshot(sid).await?)?;
             let t=input.trips.iter().find(|t|t.id==*trip).or_abort(404)?;
             ensure(t.arrived.is_none() && t.cancelled.is_none(),"Рейс уже закрыт")?;
@@ -107,6 +112,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 "cancel"=>{text(note)?;ensure(t.departed.is_none(),"Рейс уже отправлен")?;}
                 "depart"=>{
                     ensure(t.departed.is_none(),"Отправление уже отмечено")?;
+                    ensure(db::query!("SELECT NOT EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id={crew})")
+                        .scalar::<bool>().await?==Some(true),"Ведомость ГСМ уже закрыта. Сначала открой её для исправления")?;
                     ensure(input.can_depart(t,*minute),"Недопустимый выпуск. Проверь допуск, подачу и предыдущий рейс")?;
                 }
                 "arrive"=>ensure(t.departed.is_some_and(|start|start<*minute),"Необходимо более раннее отправление")?,
@@ -122,6 +129,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 SELECT {sid},{crew},{odometer},{odometer}::bigint-c.odometer,{ml},{cost},{uid} FROM crew_status c
                 WHERE c.id={crew} AND shift_id={sid} AND c.odometer<={odometer}
                 AND NOT EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id={crew})
+                AND NOT EXISTS(SELECT 1 FROM fuel_corrections WHERE bus_id=c.bus_id AND crew_id<>c.id)
                 AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id
                     WHERE x.bus_id=c.bus_id AND y.service_date>(SELECT service_date FROM shifts WHERE id={sid})
                     AND (EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id)))

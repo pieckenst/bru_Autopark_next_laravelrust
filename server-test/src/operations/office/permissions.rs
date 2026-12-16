@@ -24,7 +24,10 @@ pub(crate) async fn validate_membership(
     )?;
     if let Some(e) = employee {
         db::query!(
-            "SELECT id FROM employees WHERE depot_id={d} AND id={e} AND (dismissed IS NULL OR dismissed>current_date)"
+            "SELECT id FROM employees WHERE depot_id={d} AND id={e} AND (
+                (dismissed IS NULL AND (hired<=current_date OR {role}::text<>'admin'))
+                OR ({role}::text<>'admin' AND (dismissed>current_date OR EXISTS(
+                  SELECT 1 FROM depot_access a WHERE a.depot_id={d} AND a.user_id={except} AND a.employee_id={e}))))"
         )
         .scalar::<i64>()
         .await?
@@ -90,7 +93,20 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
             employee,
             role,
             enabled,
+            unlink,
         } => {
+            if employee.is_none() && !unlink {
+                db::query!(
+                    "SELECT user_id FROM depot_access WHERE depot_id={d} AND user_id={target} AND employee_id IS NULL"
+                )
+                .scalar::<i64>()
+                .await?
+                .or_abort(422)?;
+            }
+            ensure(
+                !unlink || (employee.is_none() && !enabled),
+                "Проверь отвязку личного дела",
+            )?;
             validate_membership(d, *employee, role, subject).await?;
             db::query!(
                 "UPDATE depot_access SET role={role},enabled={enabled},employee_id={employee}
@@ -118,19 +134,14 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
             local_account(d, *target).await?;
             let email = email.trim().to_lowercase();
             ensure(
-                email.len() <= 200
-                    && name.len() <= 200
-                    && email
-                        .split_once('@')
-                        .is_some_and(|(l, r)| !l.is_empty() && r.contains('.') && !r.contains('@'))
-                    && !email.chars().any(char::is_whitespace),
+                name.len() <= 200 && crate::models::valid_address(&email),
                 "Проверь имя и адрес почты",
             )?;
             db::query!("SELECT pg_advisory_xact_lock(hashtextextended({email},0))")
                 .select()
                 .await?;
             let n = db::query!(
-                "UPDATE users SET name={name},email={email},email_verified_at=NULL,updated_at=now()
+                "UPDATE users SET name={name},email={email},email_verified_at=CASE WHEN lower(email)={email} THEN email_verified_at END,updated_at=now()
                 WHERE id={target} AND NOT EXISTS(SELECT 1 FROM users WHERE lower(email)={email} AND id<>{target})"
             )
             .update()
@@ -179,7 +190,7 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
             calendar(start, end).await?;
             db::query!("INSERT INTO delegated_access(depot_id,user_id,capability,starts,ends,reason,grantor)
                 SELECT {d},{target},code,{start}::text::date,{end}::text::date,{reason},{uid} FROM capability_catalog
-                WHERE code={capability} AND NOT EXISTS(SELECT 1 FROM delegated_access WHERE user_id={target} AND depot_id={d}
+                WHERE code={capability} AND EXISTS(SELECT 1 FROM depot_access WHERE depot_id={d} AND user_id={target} AND enabled) AND NOT EXISTS(SELECT 1 FROM delegated_access WHERE user_id={target} AND depot_id={d}
                 AND capability={capability} AND revoked_at IS NULL AND starts<={end}::text::date AND ends>={start}::text::date)
                 RETURNING id").scalar::<i64>().await?.or_abort(422)?;
         }

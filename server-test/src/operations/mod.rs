@@ -290,7 +290,15 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         };
         use Command::*;
         let result = match &command {
-            Office { change } => office::record(&ctx, change).await?,
+            Office { change } => {
+                let result = office::record(&ctx, change).await?;
+                if change.permission() == "admin" {
+                    db::query!("UPDATE depots SET security_revision=security_revision+1 WHERE id={depot}")
+                        .update()
+                        .await?;
+                }
+                result
+            }
             Meter { .. }
             | ReopenFuel { .. }
             | Substitute { .. }

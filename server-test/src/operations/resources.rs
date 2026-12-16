@@ -19,11 +19,13 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                     && (0..=2_000_000).contains(after),
                 "Проверь показания приборов",
             )?;
-            let result=db::query!("INSERT INTO fuel_statements(shift_id,crew_id,before_ml,after_ml,initial_km,final_km,bought_ml,norm_ml_km,actor)
+            let result = db::query!("INSERT INTO fuel_statements(shift_id,crew_id,before_ml,after_ml,initial_km,final_km,bought_ml,norm_ml_km,actor)
                 SELECT {sid},{crew},{before},{after},{initial},{final_km},f.total,b.norm_ml_km,{uid}
                 FROM crews c JOIN buses b ON b.id=c.bus_id JOIN shifts s ON c.shift_id=s.id
-                CROSS JOIN LATERAL(SELECT coalesce(sum(ml),0) AS total,min(odometer) AS first FROM fuel_entries WHERE crew_id=c.id) f
-                WHERE c.id={crew} AND s.id={sid} AND b.odometer<={final_km} AND {initial}::bigint<=coalesce(f.first,b.odometer)
+                CROSS JOIN LATERAL(SELECT coalesce(sum(ml),0) AS total,min(odometer-km) AS baseline FROM fuel_entries WHERE crew_id=c.id) f
+                WHERE c.id={crew} AND s.id={sid} AND b.odometer<={final_km}
+                AND {initial}::bigint=coalesce(f.baseline,(SELECT initial_km FROM fuel_corrections WHERE crew_id=c.id),b.odometer)
+                AND NOT EXISTS(SELECT 1 FROM fuel_corrections WHERE bus_id=b.id AND crew_id<>c.id)
                 AND {before}::bigint+f.total>={after}::bigint
                 AND NOT EXISTS(SELECT 1 FROM trip_status t WHERE t.crew_id=c.id AND t.departed IS NOT NULL AND t.arrived IS NULL)
                 AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id
@@ -39,18 +41,38 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             db::query!("UPDATE buses SET odometer={final_km} WHERE id=(SELECT bus_id FROM crews WHERE id={crew})")
                 .update()
                 .await?;
+            db::query!("DELETE FROM fuel_corrections WHERE crew_id={crew}")
+                .delete()
+                .await?;
             result
         }
         ReopenFuel { crew, reason } => {
             text(reason)?;
-            db::query!("UPDATE fuel_statements f SET reopened_by={uid},correction={reason}
-             FROM crews c, shifts s WHERE f.crew_id={crew} AND f.shift_id={sid} AND f.reopened_by IS NULL AND c.id=f.crew_id AND s.id={sid}
-             AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id WHERE x.bus_id=c.bus_id AND y.service_date>s.service_date
-             AND (EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id))) RETURNING f.id").scalar::<i64>().await?
+            let reopened = db::query!("WITH changed AS (
+              UPDATE fuel_statements f SET reopened_by={uid},correction={reason}
+              FROM crews c, shifts s WHERE f.crew_id={crew} AND f.shift_id={sid} AND f.reopened_by IS NULL AND c.id=f.crew_id AND s.id={sid}
+              AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id WHERE x.bus_id=c.bus_id AND y.service_date>s.service_date
+                AND (EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id)))
+              AND NOT EXISTS(SELECT 1 FROM fuel_corrections WHERE bus_id=c.bus_id)
+              RETURNING c.bus_id,f.id,f.initial_km)
+              INSERT INTO fuel_corrections(bus_id,crew_id,statement_id,initial_km)
+              SELECT bus_id,{crew},id,initial_km FROM changed RETURNING statement_id").scalar::<i64>().await?;
+            if reopened.is_some() {
+                db::query!(
+                    "UPDATE buses b SET odometer=greatest(r.initial_km,
+                    (SELECT max(odometer) FROM fuel_entries WHERE crew_id=r.crew_id),
+                    (SELECT max(i.serviced_km) FROM incidents i WHERE i.bus_id=b.id),
+                    (SELECT max(z.final_km) FROM fuel_usage z JOIN crews k ON k.id=z.crew_id WHERE k.bus_id=b.id))
+                    FROM fuel_corrections r WHERE r.crew_id={crew} AND b.id=r.bus_id"
+                )
+                .update()
+                .await?;
+            }
+            reopened
         }
         Substitute { crew, driver, reason } => {
             text(reason)?;
-            let previous=db::query!("SELECT c.driver_id FROM crews c JOIN drivers r ON r.depot_id=c.depot_id
+            let previous = db::query!("SELECT c.driver_id FROM crews c JOIN drivers r ON r.depot_id=c.depot_id
                 WHERE c.id={crew} AND r.id={driver} AND c.shift_id={sid}
                 AND NOT EXISTS(SELECT 1 FROM crews WHERE shift_id={sid} AND driver_id={driver})
                 AND NOT EXISTS(SELECT 1 FROM trip_events WHERE crew_id=c.id AND kind='depart')
@@ -81,8 +103,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             )
             .await?;
             db::query!(
-                "INSERT INTO driver_changes(shift_id,crew_id,previous,replacement,reason,actor)
-                VALUES({sid},{crew},{previous},{driver},{reason},{uid}) RETURNING id"
+                "INSERT INTO driver_changes(depot_id,shift_id,crew_id,previous,replacement,reason,actor)
+                VALUES({d},{sid},{crew},{previous},{driver},{reason},{uid}) RETURNING id"
             )
             .scalar::<i64>()
             .await?
@@ -116,8 +138,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             .scalar::<i64>()
             .await?;
             if let Some(i) = id {
-                db::query!("INSERT INTO affected_trips(incident_id,trip_id)
-                    SELECT {i},t.id FROM trip_status t JOIN crews c ON c.id=t.crew_id JOIN incidents f ON f.bus_id=c.bus_id
+                db::query!("INSERT INTO affected_trips(depot_id,incident_id,trip_id)
+                    SELECT {d},{i},t.id FROM trip_status t JOIN crews c ON c.id=t.crew_id JOIN incidents f ON f.bus_id=c.bus_id
                     WHERE f.id={i} AND t.cancelled IS NULL AND t.arrived IS NULL").insert().await?;
             }
             id

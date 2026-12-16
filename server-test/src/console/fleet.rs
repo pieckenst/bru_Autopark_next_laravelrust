@@ -7,7 +7,7 @@ async fn credentials(console: &mut Console) -> laravel::Result<(String, String)>
         .ask("Email")
         .required(true)
         .validate(|s: &String| {
-            if s.contains('@') && s.len() <= 200 {
+            if crate::models::valid_address(&s.trim().to_lowercase()) {
                 Ok(())
             } else {
                 Err("Укажи адрес почты")
@@ -20,10 +20,10 @@ async fn credentials(console: &mut Console) -> laravel::Result<(String, String)>
         .password("Пароль")
         .required(true)
         .validate(|s: &String| {
-            if (10..=72).contains(&s.len()) {
+            if crate::models::valid_secret(s) {
                 Ok(())
             } else {
-                Err("От 10 до 72 байт")
+                Err("Минимум 10 символов, максимум 72 байта")
             }
         })
         .await?;
@@ -43,6 +43,10 @@ pub async fn demo(console: &mut Console) -> laravel::Result<()> {
 #[command("fleet:user")]
 pub async fn user(console: &mut Console) -> laravel::Result<()> {
     let depot = console.ask("Название парка").required(true).await?;
+    let d = db::query!("SELECT id FROM depots WHERE name={depot}")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| std::io::Error::other("Парк не найден"))?;
     let name = console.ask("Имя сотрудника").required(true).await?;
     let role = console
         .choice(
@@ -63,10 +67,7 @@ pub async fn user(console: &mut Console) -> laravel::Result<()> {
         .await?;
     let (email, password) = credentials(console).await?;
     db::transaction(async |_| {
-        let d = db::query!("SELECT id FROM depots WHERE name={depot}")
-            .scalar::<i64>()
-            .await?
-            .ok_or_else(|| std::io::Error::other("Парк не найден"))?;
+        crate::models::reserve_email(&email).await?;
         let user = create!(User {
             name: &name,
             email: &email,
@@ -91,6 +92,7 @@ pub async fn init(console: &mut Console) -> laravel::Result<()> {
     let name = console.ask("Имя администратора").required(true).await?;
     let (email, password) = credentials(console).await?;
     db::transaction(async |_| {
+        crate::models::reserve_email(&email).await?;
         let user = create!(User {
             name: &name,
             email: &email,

@@ -13,14 +13,14 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             }
             db::query!("INSERT INTO agreements(depot_id,employee_id,number,starts,ends,probation_until,terms,actor)
                 SELECT {d},id,{number},{start}::text::date,{end}::text::date,{probation}::text::date,{terms},{uid}
-                FROM employees WHERE id={employee} AND hired<={start}::text::date AND dismissed IS NULL
+                FROM employees WHERE id={employee} AND hired<={start}::text::date AND (dismissed IS NULL OR {end}::text::date<dismissed)
                 AND NOT EXISTS(SELECT 1 FROM agreements WHERE employee_id={employee}
                     AND daterange(starts,ends,'[]') && daterange({start}::text::date,{end}::text::date,'[]'))
                 ON CONFLICT DO NOTHING RETURNING id").scalar::<i64>().await?
         }
         EndAgreement{employee,id,date,reason}=>{
             catalog::date_ok(date).await?;
-            db::query!("UPDATE agreements SET ends={date}::text::date,end_reason={reason}
+            db::query!("UPDATE agreements SET ends={date}::text::date,probation_until=CASE WHEN probation_until>{date}::text::date THEN {date}::text::date ELSE probation_until END,end_reason={reason}
                 WHERE id={id} AND employee_id={employee} AND starts<={date}::text::date
                 AND (ends IS NULL OR ends>{date}::text::date) AND end_reason IS NULL RETURNING id").scalar::<i64>().await?
         }
@@ -46,9 +46,10 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 AND NOT EXISTS(SELECT 1 FROM enrollment n JOIN training_sessions t ON t.id=n.course_id WHERE n.employee_id={employee}
                     AND n.status<>'cancelled' AND c.starts<=t.ends AND c.ends>=t.starts)
                 AND NOT EXISTS(SELECT 1 FROM leave_requests l WHERE l.employee_id={employee} AND l.status='approved' AND l.starts<=c.ends AND l.ends>=c.starts)
-                AND NOT EXISTS(SELECT 1 FROM trip_events te JOIN crews k ON k.id=te.crew_id JOIN drivers r ON r.id=k.driver_id
-                    JOIN shifts s ON s.id=te.shift_id WHERE r.employee_id={employee} AND te.kind='depart' AND s.service_date+te.minute/1440 BETWEEN c.starts AND c.ends)
-                ON CONFLICT DO NOTHING RETURNING id").scalar::<i64>().await?
+                AND NOT driving_overlaps({employee},c.starts,c.ends+1)
+                AND NOT repair_overlaps({employee},c.starts,c.ends+1)
+                ON CONFLICT(employee_id,course_id) DO UPDATE SET status='planned',note=NULL,credential_id=NULL,recorded_by=NULL
+                WHERE enrollment.status='cancelled'  RETURNING id").scalar::<i64>().await?
         }
         Result{employee,id,status,note,serial,expires}=>{
             ensure(matches!(status.as_str(),"passed"|"failed"|"cancelled"),"Проверь результат")?;

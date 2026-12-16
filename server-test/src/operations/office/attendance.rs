@@ -22,16 +22,18 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
             let own=db::query!("SELECT coalesce(employee_id={employee},false) FROM live_access WHERE depot_id={d} AND user_id={uid}").scalar::<bool>().await?;
             ensure(own==Some(false),"Собственное заявление должен рассмотреть другой сотрудник")?;
             db::query!("UPDATE leave_requests l SET status={status},decision={note},decided_at=now(),approver={uid}
-                WHERE id={id} AND employee_id={employee} AND (status='pending' OR (status='approved' AND {status}::text='cancelled'))
+                WHERE id={id} AND employee_id={employee} AND applicant<>{uid} AND (status='pending' OR (status='approved' AND {status}::text='cancelled'))
                 AND ({status}::text<>'approved' OR (
                     EXISTS(SELECT 1 FROM employees e WHERE e.id={employee} AND (e.dismissed IS NULL OR e.dismissed>l.ends))
                     AND NOT EXISTS(SELECT 1 FROM enrollment n JOIN training_sessions t ON t.id=n.course_id
                       WHERE n.employee_id={employee} AND n.status<>'cancelled' AND t.starts<=l.ends AND t.ends>=l.starts)
                     AND NOT EXISTS(SELECT 1 FROM work_time w WHERE w.employee_id={employee}
                       AND w.work_date<=l.ends AND w.work_date+(w.end_min-1)/1440>=l.starts)
-                    AND NOT EXISTS(SELECT 1 FROM trip_events te JOIN crews c ON c.id=te.crew_id JOIN drivers r ON r.id=c.driver_id
-                       JOIN shifts s ON s.id=te.shift_id WHERE r.employee_id={employee} AND te.kind='depart'
-                       AND s.service_date+te.minute/1440 BETWEEN l.starts AND l.ends)
+                    AND NOT driving_overlaps({employee},l.starts,l.ends+1)
+                    AND NOT repair_overlaps({employee},l.starts,l.ends+1)
+                    AND (l.kind<>'annual' OR NOT EXISTS(
+                        SELECT 1 FROM generate_series(extract(year FROM l.starts)::int,extract(year FROM l.ends)::int) AS y(yr)
+                        WHERE NOT EXISTS(SELECT 1 FROM annual_entitlements q WHERE q.employee_id={employee} AND q.year=y.yr)))
                 )) RETURNING id").scalar::<i64>().await?
         }
         Schedule{employee,scheduled}=>db::query!("UPDATE employees SET scheduled={scheduled} WHERE id={employee} RETURNING id").scalar::<i64>().await?,
