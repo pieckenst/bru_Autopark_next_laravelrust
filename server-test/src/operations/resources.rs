@@ -4,6 +4,50 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
     use Command::*;
     let Context { depot: d, sid, uid, .. } = *ctx;
     let id = match command {
+        Meter {
+            crew,
+            initial,
+            final_km,
+            before,
+            after,
+        } => {
+            ensure(
+                (0..=10_000_000).contains(initial)
+                    && final_km >= initial
+                    && *final_km <= 10_000_000
+                    && (0..=2_000_000).contains(before)
+                    && (0..=2_000_000).contains(after),
+                "Проверь показания приборов",
+            )?;
+            let result=db::query!("INSERT INTO fuel_statements(shift_id,crew_id,before_ml,after_ml,initial_km,final_km,bought_ml,norm_ml_km,actor)
+                SELECT {sid},{crew},{before},{after},{initial},{final_km},f.total,b.norm_ml_km,{uid}
+                FROM crews c JOIN buses b ON b.id=c.bus_id JOIN shifts s ON c.shift_id=s.id
+                CROSS JOIN LATERAL(SELECT coalesce(sum(ml),0) AS total,min(odometer) AS first FROM fuel_entries WHERE crew_id=c.id) f
+                WHERE c.id={crew} AND s.id={sid} AND b.odometer<={final_km} AND {initial}::bigint<=coalesce(f.first,b.odometer)
+                AND {before}::bigint+f.total>={after}::bigint
+                AND NOT EXISTS(SELECT 1 FROM trip_status t WHERE t.crew_id=c.id AND t.departed IS NOT NULL AND t.arrived IS NULL)
+                AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id
+                    WHERE x.bus_id=b.id AND y.service_date>s.service_date AND
+                    (EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id)))
+                AND NOT EXISTS(SELECT 1 FROM crews x JOIN fuel_usage z ON z.crew_id=x.id
+                    WHERE x.bus_id=b.id AND z.final_km>{initial})
+                ON CONFLICT DO NOTHING RETURNING id").scalar::<i64>().await?;
+            ensure(
+                result.is_some(),
+                "Проверь одометр, остатки, более поздние записи, открытые рейсы и закрытие ведомости",
+            )?;
+            db::query!("UPDATE buses SET odometer={final_km} WHERE id=(SELECT bus_id FROM crews WHERE id={crew})")
+                .update()
+                .await?;
+            result
+        }
+        ReopenFuel { crew, reason } => {
+            text(reason)?;
+            db::query!("UPDATE fuel_statements f SET reopened_by={uid},correction={reason}
+             FROM crews c, shifts s WHERE f.crew_id={crew} AND f.shift_id={sid} AND f.reopened_by IS NULL AND c.id=f.crew_id AND s.id={sid}
+             AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id WHERE x.bus_id=c.bus_id AND y.service_date>s.service_date
+             AND (EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id))) RETURNING f.id").scalar::<i64>().await?
+        }
         Substitute { crew, driver, reason } => {
             text(reason)?;
             let previous=db::query!("SELECT c.driver_id FROM crews c JOIN drivers r ON r.depot_id=c.depot_id

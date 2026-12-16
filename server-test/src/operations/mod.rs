@@ -109,6 +109,17 @@ pub enum Command {
     Bay {
         name: String,
     },
+    Meter {
+        crew: i64,
+        initial: i64,
+        final_km: i64,
+        before: i64,
+        after: i64,
+    },
+    ReopenFuel {
+        crew: i64,
+        reason: String,
+    },
     Fuel {
         crew: i64,
         odometer: i64,
@@ -280,7 +291,9 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         use Command::*;
         let result = match &command {
             Office { change } => office::record(&ctx, change).await?,
-            Substitute { .. }
+            Meter { .. }
+            | ReopenFuel { .. }
+            | Substitute { .. }
             | ServicePlan { .. }
             | ServiceStart { .. }
             | Technician { .. }

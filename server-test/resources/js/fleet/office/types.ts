@@ -45,6 +45,29 @@ export type Account = Row & {
 };
 type Log = Row & { action: string; author: string; details: Record<string, string | number | boolean | null> };
 export type Office = {
+    consumption: {
+        crew_id: number;
+        before_ml: number;
+        after_ml: number;
+        distance: number;
+        used_ml: number;
+        expected_ml: number;
+        variance: number;
+        bought_ml: number;
+    }[];
+    month: {
+        day: string;
+        planned: number;
+        completed: number;
+        cancelled: number;
+        tickets: number;
+        revenue: number;
+        fuel: number;
+        labor: number;
+        materials: number;
+        payroll: number;
+        meters: number;
+    }[];
     secondary: { role: string; user_id: number }[];
     agreements: (Link & {
         number: string;

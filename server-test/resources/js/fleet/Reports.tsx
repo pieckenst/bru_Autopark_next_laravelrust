@@ -20,6 +20,82 @@ type Report = { title: string; headers: string[]; rows: Cell[][]; totals: Cell[]
 function report(b: Tools['b'], mode: string, filter: number): Report {
     const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
     const sum = (values: number[]) => values.reduce((a, n) => a + n, 0);
+    if (mode === 'consumption') {
+        const rows = b.office.consumption.filter((x) => !filter || x.crew_id === filter);
+        const liters = (ml: number) => String(ml / 1000).replace('.', ',');
+        return {
+            title: 'Расход по закрытым ведомостям',
+            headers: [
+                'Борт',
+                'Пробег, км',
+                'Выезд, л',
+                'Залито, л',
+                'Возврат, л',
+                'Норма, л',
+                'Расход, л',
+                'Отклонение, л',
+            ],
+            rows: rows.map((x) => [
+                bus(b, x.crew_id),
+                x.distance,
+                liters(x.before_ml),
+                liters(x.bought_ml),
+                liters(x.after_ml),
+                liters(x.expected_ml),
+                liters(x.used_ml),
+                liters(x.variance),
+            ]),
+            totals: [
+                'Итого',
+                sum(rows.map((x) => x.distance)),
+                liters(sum(rows.map((x) => x.before_ml))),
+                liters(sum(rows.map((x) => x.bought_ml))),
+                liters(sum(rows.map((x) => x.after_ml))),
+                liters(sum(rows.map((x) => x.expected_ml))),
+                liters(sum(rows.map((x) => x.used_ml))),
+                liters(sum(rows.map((x) => x.variance))),
+            ],
+            note: 'Расход равен начальному остатку плюс заправки за вычетом конечного остатка. Положительное отклонение означает превышение нормы.',
+        };
+    }
+    if (mode === 'month') {
+        const records = b.office.month;
+        const columns = [
+            'planned',
+            'completed',
+            'cancelled',
+            'tickets',
+            'revenue',
+            'fuel',
+            'labor',
+            'materials',
+            'payroll',
+        ] as const;
+        const amounts = (xs: typeof records) =>
+            columns.map((col, i) => {
+                const total = sum(xs.map((x) => x[col]));
+                return i >= 4 ? money(total) : total;
+            });
+        return {
+            title: 'Экономика парка · ' + b.date.slice(0, 7),
+            headers: [
+                'Дата',
+                'План',
+                'Выполнено',
+                'Отмены',
+                'Билеты',
+                'Выручка',
+                'Заправки',
+                'Работы',
+                'Детали',
+                'Табель',
+            ],
+            rows: records.map((x) => [date(x.day), ...amounts([x])]),
+            totals: ['Итого', ...amounts(records)],
+            note: 'Суммы в BYN. Билеты и выручка учтены за вычетом возвратов по дате рейса. Заправки относятся к смене, ремонт к началу наряда. Табель показан справочно по подтверждённым часам. Стоимость работ может включать оплату механиков.',
+        };
+    }
+
     if (mode === 'sales') {
         const tickets = b.tickets.filter((t) => trips.some((trip) => trip.id === t.trip_id));
         const counts = (label: string, items: typeof tickets) => {
@@ -160,6 +236,7 @@ export function Reports({ b }: Tools) {
     const sales = can(b, 'finance') || can(b, 'cashier'),
         fuel = can(b, 'finance') || can(b, 'dispatcher'),
         repair = can(b, 'finance') || can(b, 'mechanic');
+    const all = mode === 'repair' || mode === 'month';
     const data = report(b, mode, filter);
     if (!sales && mode === 'trips') {
         data.headers.splice(-3);
@@ -175,7 +252,7 @@ export function Reports({ b }: Tools) {
         ' · версия ' +
         (b.plans[0]?.version ?? 0) +
         ' · ' +
-        (filter && mode !== 'repair' ? bus(b, filter) : 'все автобусы');
+        (filter && !all ? bus(b, filter) : 'все автобусы');
     return (
         <>
             <div className="row between heading no-print">
@@ -195,13 +272,15 @@ export function Reports({ b }: Tools) {
                 <select aria-label="Вид отчёта" value={mode} onChange={(e) => setMode(e.target.value)}>
                     <option value="trips">Рейсы</option>
                     {fuel && <option value="fuel">Заправки</option>}
+                    {fuel && <option value="consumption">Расход топлива</option>}
+                    {can(b, 'finance') && <option value="month">Экономика за месяц</option>}
                     {repair && <option value="repair">Ремонт</option>}
                     {sales && <option value="sales">Продажи по каналам</option>}
                 </select>
                 <select
-                    disabled={mode === 'repair'}
+                    disabled={all}
                     aria-label="Экипаж"
-                    value={mode === 'repair' ? 0 : filter}
+                    value={all ? 0 : filter}
                     onChange={(e) => setFilter(Number(e.target.value))}
                 >
                     <option value={0}>Все автобусы</option>
@@ -267,6 +346,8 @@ const actions: Record<string, string> = {
     movement: 'Движение на складе',
     part: 'Запчасть',
     bay: 'Ремонтный пост',
+    meter: 'Ведомость топлива',
+    reopen_fuel: 'Уточнение остатков',
     fuel: 'Заправка',
     sell: 'Продажа',
     refund: 'Возврат',

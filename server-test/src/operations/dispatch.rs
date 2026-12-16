@@ -120,7 +120,12 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             ensure((0..=10_000_000).contains(odometer),"Проверь показания одометра")?;
             let result=db::query!("INSERT INTO fuel_entries(shift_id,crew_id,odometer,km,ml,cost,actor)
                 SELECT {sid},{crew},{odometer},{odometer}::bigint-c.odometer,{ml},{cost},{uid} FROM crew_status c
-                WHERE c.id={crew} AND shift_id={sid} AND c.odometer<={odometer} RETURNING id").scalar::<i64>().await?;
+                WHERE c.id={crew} AND shift_id={sid} AND c.odometer<={odometer}
+                AND NOT EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id={crew})
+                AND NOT EXISTS(SELECT 1 FROM crews x JOIN shifts y ON x.shift_id=y.id
+                    WHERE x.bus_id=c.bus_id AND y.service_date>(SELECT service_date FROM shifts WHERE id={sid})
+                    AND (EXISTS(SELECT 1 FROM fuel_entries WHERE crew_id=x.id) OR EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id=x.id)))
+                RETURNING id").scalar::<i64>().await?;
             if result.is_some(){
                 db::query!("UPDATE buses SET odometer={odometer} WHERE id=(SELECT bus_id FROM crews WHERE id={crew} AND shift_id={sid})").update().await?;
             }

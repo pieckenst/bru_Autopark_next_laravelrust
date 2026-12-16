@@ -764,3 +764,28 @@ async fn course_attendance_and_agreements(app: Application) -> laravel::Result<(
     );
     Ok(())
 }
+#[laravel::test]
+async fn measured_consumption_and_finance_totals(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["crews"][0]["id"];
+    let refill = json!({"type":"fuel","crew":crew,"odometer":156820,"ml":10000,"cost":2500});
+    c.ok(refill.clone()).await;
+    let reading = |after: i64| json!({"type":"meter","crew":crew,"initial":156800,"final_km":156900,"before":55000,"after":after});
+    c.post(reading(75000), 422).await;
+    c.ok(reading(32000)).await;
+    c.post(refill, 422).await;
+    let ticket = json!({"type":"sell","channel":"qr","trip":b["trips"][0]["id"]});
+    c.ok(ticket.clone()).await;
+    c.ok(ticket).await;
+    let b = c.board().await;
+    assert_eq!(b["office"]["month"][0]["revenue"], 200);
+    assert_eq!(b["office"]["month"][0]["fuel"], 2500);
+    assert_eq!(b["office"]["consumption"][0]["used_ml"], 33000);
+    assert_eq!(b["office"]["consumption"][0]["variance"], -400);
+    c.ok(json!({"type":"reopen_fuel","crew":crew,"reason":"Уточнение"}))
+        .await;
+    c.ok(reading(31500)).await;
+    assert_eq!(c.board().await["office"]["consumption"][0]["variance"], 100);
+    Ok(())
+}

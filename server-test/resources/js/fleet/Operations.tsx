@@ -1,4 +1,14 @@
-import { Substitute, Changes, Preventive, Technician, Supplies, Settlements, payments, tariffLabel } from './Registers';
+import {
+    Consumption,
+    Substitute,
+    Changes,
+    Preventive,
+    Technician,
+    Supplies,
+    Settlements,
+    payments,
+    tariffLabel,
+} from './Registers';
 import { optional } from './office/shared';
 import { Plus, ShieldAlert } from 'lucide-react';
 import {
@@ -174,6 +184,9 @@ export function Catalog({ b, open }: Tools) {
                                                         </button>
                                                         <Substitute b={b} open={open} crew={c} />
                                                         <button
+                                                            disabled={b.office.consumption.some(
+                                                                (x) => x.crew_id === c.id,
+                                                            )}
                                                             onClick={() =>
                                                                 open(
                                                                     'Топливо · №' + x.number,
@@ -216,6 +229,7 @@ export function Catalog({ b, open }: Tools) {
                 </div>
             </section>
             <Changes b={b} />
+            <Consumption b={b} open={open} />
             <div className="split">
                 <section className="panel">
                     <h2>Водители</h2>

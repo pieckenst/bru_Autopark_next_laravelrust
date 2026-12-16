@@ -321,3 +321,85 @@ export function Settlements({ b, open }: Tools) {
         </>
     );
 }
+
+export function Consumption({ b, open }: Tools) {
+    const edit = can(b, 'dispatcher');
+    if (!edit && !can(b, 'finance')) return null;
+    const volume = (ml: number) => String(ml / 1000).replace('.', ',');
+    return (
+        <section className="panel">
+            <div className="row between">
+                <h2>Остатки и расход топлива</h2>
+                <small>За смену · {date(b.date)}</small>
+            </div>
+            <Grid
+                head={[
+                    'Борт',
+                    'Пробег, км',
+                    'Залито, л',
+                    'Остаток, л',
+                    'Норма, л',
+                    'Расход, л',
+                    'Отклонение, л',
+                    'Ведомость',
+                ]}
+                rows={b.crews.map((c) => {
+                    const x = b.office.consumption.find((v) => v.crew_id === c.id);
+                    const purchases = b.fuel.filter((f) => f.crew_id === c.id);
+                    const first = purchases.at(-1);
+                    const start = first ? first.odometer - first.km : c.odometer;
+                    const bought = purchases.reduce((n, f) => n + f.ml, 0);
+                    return [
+                        '№' + c.number,
+                        x?.distance ?? '—',
+                        volume(bought),
+                        x ? volume(x.before_ml) + ' → ' + volume(x.after_ml) : '—',
+                        x ? volume(x.expected_ml) : '—',
+                        x ? volume(x.used_ml) : '—',
+                        x ? <span className={x.variance > 0 ? 'danger' : ''}>{volume(x.variance)}</span> : '—',
+                        edit ? (
+                            x ? (
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Открыть ведомость повторно',
+                                            { type: 'reopen_fuel', crew: c.id },
+                                            [field('reason', 'Основание')],
+                                            'Предыдущая запись сохранится для аудита. Показание одометра останется в карточке автобуса.',
+                                        )
+                                    }
+                                >
+                                    Уточнить
+                                </button>
+                            ) : (
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Закрыть ведомость · №' + c.number,
+                                            { type: 'meter', crew: c.id },
+                                            [
+                                                num('initial', 'Одометр в начале, км', start),
+                                                num('final_km', 'Одометр в конце, км', c.odometer),
+                                                num('before', 'Остаток при выезде, мл'),
+                                                num('after', 'Остаток при возврате, мл'),
+                                            ],
+                                            'Проверь показания. В смене заправлено ' +
+                                                volume(bought) +
+                                                ' л. После закрытия заправки блокируются до уточнения.',
+                                        )
+                                    }
+                                >
+                                    Внести замеры
+                                </button>
+                            )
+                        ) : x ? (
+                            'Закрыта'
+                        ) : (
+                            'Открыта'
+                        ),
+                    ];
+                })}
+            />
+        </section>
+    );
+}
