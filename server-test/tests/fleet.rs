@@ -350,6 +350,9 @@ async fn optimizer_preserves_pins_and_checks_missing_transfers_and_limits(app: A
     )
     .await;
     let mut input: Input = serde_json::from_value(c.board().await)?;
+    let expired = input.solve_until(false, 120_000, std::time::Instant::now());
+    assert!(expired.limited && expired.visited == 0);
+    assert!(expired.baseline.is_none() && expired.greedy.is_none() && expired.best.is_none());
     let blocked = input.solve(false, 10000);
     assert!(!blocked.limited && blocked.best.is_none());
     input.trips[0].pinned = false;
@@ -1017,6 +1020,37 @@ async fn membership_changes_keep_dismissed_links_and_enforce_handover(app: Appli
         422,
     )
     .await;
+    let unlink = |enabled: bool, employee: Value| {
+        office(json!({"action":"membership","target":target,"role":"employee",
+            "enabled":enabled,"employee":employee,"unlink":true}))
+    };
+    c.post(unlink(true, Value::Null), 422).await;
+    c.post(unlink(false, json!(emp)), 422).await;
+    assert_eq!(
+        db::query!("SELECT employee_id FROM depot_access WHERE user_id={target}")
+            .scalar::<i64>()
+            .await?,
+        Some(emp)
+    );
+    c.ok(unlink(false, Value::Null)).await;
+    let state = db::query!(
+        "SELECT jsonb_build_object('employee',employee_id,'enabled',enabled)
+        FROM depot_access WHERE user_id={target}"
+    )
+    .scalar::<Value>()
+    .await?
+    .unwrap();
+    assert_eq!(state, json!({"employee":null,"enabled":false}));
+    let details = &c.board().await["office"]["security"][0]["details"];
+    assert_eq!(details["previous_employee_id"], emp);
+    assert_eq!(details["unlink"], true);
+    assert!(details["employee"].is_null());
+    app.post("/login")
+        .json(json!({"email":"staff@example.test","password":"testing-secret123"}))
+        .await
+        .assert_status(422)
+        .assert_guest();
+    c.post(unlink(false, Value::Null), 422).await;
     Ok(())
 }
 
@@ -1253,5 +1287,44 @@ async fn personnel_dates_and_reserved_numbers(app: Application) -> laravel::Resu
             .await?,
         Some(true)
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn copies_and_direct_crews_require_assignment_for_entire_duty(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let sid = c.sid;
+    let crew = &b["crews"][0];
+    let emp = crew["employee_id"].as_i64().unwrap();
+    let dates = db::query!("SELECT jsonb_build_array(service_date+1,service_date+2) FROM shifts WHERE id={sid}")
+        .scalar::<Value>()
+        .await?
+        .unwrap();
+    let end = dates[1].as_str().unwrap();
+    db::query!("UPDATE employment SET ends={end}::text::date WHERE employee_id={emp} AND ends IS NULL")
+        .update()
+        .await?;
+    // An unavailable copied driver rejects the whole operation, including the new shift and trips.
+    c.post(json!({"type":"shift","date":end,"copy":true}), 422).await;
+    let depot = db::query!("SELECT depot_id FROM shifts WHERE id={sid}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    assert_eq!(
+        db::query!("SELECT count(*) FROM shifts WHERE depot_id={depot} AND service_date={end}::text::date")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    let new = c.ok(json!({"type":"shift","date":dates[0],"copy":false})).await;
+    c.sid = new["id"].as_i64().unwrap();
+    let command = |until: i64| {
+        json!({"type":"crew","bus":crew["bus_id"],"driver":crew["driver_id"],
+        "location":crew["location"],"available":1380,"until":until,"reserve":false})
+    };
+    c.post(command(1500), 422).await;
+    c.ok(command(1440)).await;
+    assert_eq!(c.board().await["crews"].as_array().unwrap().len(), 1);
     Ok(())
 }

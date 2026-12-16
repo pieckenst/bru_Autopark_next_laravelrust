@@ -182,8 +182,15 @@ impl Input {
         let other = (0..self.crews.len()).filter(move |&i| Some(i) != old && !locked && !base);
         old.into_iter().chain(other).map(Some).chain((!locked).then_some(None))
     }
-    fn row(&self, t: &Trip, idx: Option<usize>, pos: &[Position], allow: bool) -> Option<Row> {
-        if let Some(r) = self.requested
+    fn row(
+        &self,
+        t: &Trip,
+        idx: Option<usize>,
+        pos: &[Position],
+        allow: bool,
+        requested: Option<RequestCrew>,
+    ) -> Option<Row> {
+        if let Some(r) = requested
             && r.trip == t.id
             && idx.map(|i| self.crews[i].id) != Some(r.crew)
         {
@@ -215,12 +222,24 @@ impl Input {
     }
     // Replay the submitted assignment list independently of the search, recomputing cost and feasibility.
     pub fn validate(&self, rows: &[Row], allow: bool) -> Option<Plan> {
+        self.validate_plan(rows, allow, self.requested, None)
+    }
+    fn validate_plan(
+        &self,
+        rows: &[Row],
+        allow: bool,
+        requested: Option<RequestCrew>,
+        deadline: Option<Instant>,
+    ) -> Option<Plan> {
         if rows.len() != self.trips.len() {
             return None;
         }
         let mut pos = self.positions();
         let mut plan = Plan::default();
         for (t, r) in self.trips.iter().zip(rows) {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return None;
+            }
             if r.trip_id != t.id || ((self.fixed(t) || t.cancelled.is_some()) && r.crew_id != t.crew_id) {
                 return None;
             }
@@ -228,24 +247,23 @@ impl Input {
                 Some(id) => Some(self.crews.iter().position(|c| c.id == id)?),
                 None => None,
             };
-            let mut row = self.row(t, i, &pos, allow)?;
+            let mut row = self.row(t, i, &pos, allow, requested)?;
             if row.deadhead != r.deadhead {
                 return None;
             }
             if i.is_none() && t.cancelled.is_none() {
-                let reasons = self
-                    .crews
-                    .iter()
-                    .zip(&pos)
-                    .map(|(c, p)| {
-                        format!(
-                            "№{} — {}",
-                            c.number,
-                            self.leg(c, *p, t, allow).err().unwrap_or("доступен, не назначен")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let mut reasons = Vec::with_capacity(self.crews.len());
+                for (c, p) in self.crews.iter().zip(&pos) {
+                    if deadline.is_some_and(|d| Instant::now() >= d) {
+                        return None;
+                    }
+                    reasons.push(format!(
+                        "№{} — {}",
+                        c.number,
+                        self.leg(c, *p, t, allow).err().unwrap_or("доступен, не назначен")
+                    ));
+                }
+                let reasons = reasons.join(", ");
                 row.reason = if reasons.is_empty() {
                     "Нет экипажей".into()
                 } else {
@@ -280,36 +298,37 @@ impl Input {
             score.missed += 1
         }
     }
-    fn first_fit(&self, base: bool, allow: bool, started: Instant) -> Option<Plan> {
+    fn first_fit(&self, base: bool, allow: bool, deadline: Instant) -> Option<Plan> {
+        let requested = if base { None } else { self.requested };
         let mut rows = vec![];
         let mut pos = self.positions();
         for t in &self.trips {
-            if started.elapsed() >= SOLVE_TIME {
+            if Instant::now() >= deadline {
                 return None;
             }
             let (i, r) = self
                 .options(t, base)
-                .find_map(|i| self.row(t, i, &pos, allow).map(|r| (i, r)))?;
+                .take_while(|_| Instant::now() < deadline)
+                .find_map(|i| self.row(t, i, &pos, allow, requested).map(|r| (i, r)))?;
             self.advance(t, &r, i, &mut pos, &mut Score::default());
             rows.push(r);
         }
-        self.validate(&rows, allow)
+        self.validate_plan(&rows, allow, requested, Some(deadline))
     }
     pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
-        let started = Instant::now();
-        let baseline = if self.requested.is_some() {
-            let mut original = self.clone();
-            original.requested = None;
-            original.first_fit(true, allow, started)
-        } else {
-            self.first_fit(true, allow, started)
-        };
-        let greedy = self.first_fit(false, allow, started);
+        self.solve_until(allow, budget, Self::deadline())
+    }
+    pub(crate) fn deadline() -> Instant {
+        Instant::now() + SOLVE_TIME
+    }
+    pub fn solve_until(&self, allow: bool, budget: usize, deadline: Instant) -> Alternatives {
+        let baseline = self.first_fit(true, allow, deadline);
+        let greedy = self.first_fit(false, allow, deadline);
         let mut search = Search {
             input: self,
             allow,
             budget,
-            started,
+            deadline,
             visited: 0,
             limited: false,
             best: greedy
@@ -335,14 +354,14 @@ struct Search<'a> {
     input: &'a Input,
     allow: bool,
     budget: usize,
-    started: Instant,
+    deadline: Instant,
     visited: usize,
     limited: bool,
     best: Option<Plan>,
 }
 impl Search<'_> {
     fn visit(&mut self, pos: &mut [Position], rows: &mut Vec<Row>, score: Score) {
-        if self.visited >= self.budget || self.started.elapsed() >= SOLVE_TIME {
+        if self.visited >= self.budget || Instant::now() >= self.deadline {
             self.limited = true;
             return;
         }
@@ -351,14 +370,22 @@ impl Search<'_> {
             return;
         }
         let Some(t) = self.input.trips.get(rows.len()) else {
-            if let Some(p) = self.input.validate(rows, self.allow) {
+            if let Some(p) = self
+                .input
+                .validate_plan(rows, self.allow, self.input.requested, Some(self.deadline))
+            {
                 self.best = Some(p)
             }
+            self.limited |= Instant::now() >= self.deadline;
             return;
         };
         let input = self.input;
         for i in input.options(t, false) {
-            let Some(r) = input.row(t, i, pos, self.allow) else {
+            if Instant::now() >= self.deadline {
+                self.limited = true;
+                break;
+            }
+            let Some(r) = input.row(t, i, pos, self.allow, input.requested) else {
                 continue;
             };
             let previous = i.map(|i| pos[i]);

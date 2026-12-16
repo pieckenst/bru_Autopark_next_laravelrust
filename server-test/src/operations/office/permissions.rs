@@ -57,6 +57,7 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
     use Change::*;
     let Context { depot: d, uid, .. } = *ctx;
     let subject = payload["target"].as_i64();
+    let mut details = payload.clone();
     if let Some(target) = subject {
         ensure(
             target != uid,
@@ -107,6 +108,15 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
                 !unlink || (employee.is_none() && !enabled),
                 "Проверь отвязку личного дела",
             )?;
+            if *unlink {
+                let previous = db::query!(
+                    "SELECT employee_id FROM depot_access WHERE depot_id={d} AND user_id={target} AND employee_id IS NOT NULL"
+                )
+                .scalar::<i64>()
+                .await?
+                .or_abort(422)?;
+                details["previous_employee_id"] = json!(previous);
+            }
             validate_membership(d, *employee, role, subject).await?;
             db::query!(
                 "UPDATE depot_access SET role={role},enabled={enabled},employee_id={employee}
@@ -207,7 +217,7 @@ pub(super) async fn record(ctx: &Context, change: &Change, action: &str, payload
     }
     let id = db::query!(
         "INSERT INTO security_events(depot_id,actor,target,action,details)
-        VALUES({d},{uid},{subject},{action},{payload}) RETURNING id"
+        VALUES({d},{uid},{subject},{action},{details}) RETURNING id"
     )
     .scalar::<i64>()
     .await?

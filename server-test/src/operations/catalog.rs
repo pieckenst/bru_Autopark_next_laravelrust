@@ -123,10 +123,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 SELECT {d},{sid},b.id,r.id,s.id,{available},{until},{reserve} FROM buses b,drivers r,stops s
                 WHERE b.id={bus} AND r.id={driver} AND s.id={location}
                 AND b.depot_id={d} AND r.depot_id={d} AND s.depot_id={d}
-                AND EXISTS(SELECT 1 FROM employment j JOIN positions p ON p.id=j.position_id JOIN shifts sh ON sh.id={sid}
-                  WHERE j.employee_id=r.employee_id AND p.specialty='driver'
-                  AND j.starts<=sh.service_date+({available}::bigint/1440)::int
-                  AND (j.ends IS NULL OR j.ends>sh.service_date+(({until}::bigint-1)/1440)::int))
+                AND driver_assigned(r.employee_id,{sid},{available}::int,{until}::int)
                 ON CONFLICT DO NOTHING RETURNING id"
             )
             .scalar::<i64>()
@@ -167,6 +164,14 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             if let Some(n) = new
                 && *copy
             {
+                let unavailable = db::query!(
+                    "SELECT EXISTS(SELECT 1 FROM crews c JOIN drivers r ON r.id=c.driver_id
+                    WHERE c.shift_id={sid} AND NOT driver_assigned(r.employee_id,{n},c.available,c.until_min))"
+                )
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(true);
+                ensure(!unavailable, "Есть водители без назначения на дату копируемой смены")?;
                 db::query!("INSERT INTO trips(depot_id,shift_id,label,line_id,start_min,end_min,demand,fare)
                     SELECT {d},{n},label,line_id,start_min,end_min,demand,fare FROM trips WHERE shift_id={sid} ORDER BY id").insert().await?;
                 db::query!("INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve,break_start,break_end)

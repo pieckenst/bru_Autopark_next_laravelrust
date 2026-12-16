@@ -1,6 +1,9 @@
 use super::*;
 use crate::planning::{Alternatives, Input, RequestCrew};
 
+static SOLVER_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const CALCULATION_BUSY: &str = "Расчёт не сохранён. Повтори попытку позже.";
+
 async fn snapshot(sid: i64) -> laravel::Result<Value> {
     db::query!("SELECT planning_input({sid})")
         .scalar::<Value>()
@@ -26,12 +29,20 @@ pub(super) async fn calculate(ctx: &Context, allow: bool, requested: Option<Requ
         input.trips.len() <= 180 && input.crews.len() <= 150,
         "Превышен размер задачи для интерактивного расчёта",
     )?;
+    // A timed-out job keeps its permit until it actually stops, even if its HTTP request disappears.
+    let slot = SOLVER_SLOTS
+        .try_acquire()
+        .map_err(|_| laravel::abort_with(503, CALCULATION_BUSY))?;
+    let deadline = Input::deadline();
     let solution = tokio::time::timeout(
         std::time::Duration::from_millis(800),
-        tokio::task::spawn_blocking(move || input.solve(allow, 120_000)),
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            input.solve_until(allow, 120_000, deadline)
+        }),
     )
     .await
-    .map_err(|_| laravel::abort(503))??;
+    .map_err(|_| laravel::abort_with(503, CALCULATION_BUSY))??;
     let output = serde_json::to_value(solution)?;
     let id = db::query!(
         "INSERT INTO calculations(shift_id,actor,revision,snapshot,alternatives)
