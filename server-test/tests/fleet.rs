@@ -243,3 +243,106 @@ async fn custom_service_day_and_cross_midnight(app: Application) -> laravel::Res
     c.ok(crew(70, 200)).await;
     Ok(())
 }
+
+#[laravel::test]
+async fn empty_depot_and_staff_are_separate_from_demo(app: Application) -> laravel::Result<()> {
+    let (admin, sid) = setup().await?;
+    app.command("fleet:init")
+        .expects_question("Название парка", "Второй парк")
+        .expects_question("Имя администратора", "Администратор")
+        .expects_question("Email", "other@example.test")
+        .expects_password("Пароль", "example-2026")
+        .await
+        .assert_successful();
+    app.command("fleet:user")
+        .expects_question("Название парка", "Второй парк")
+        .expects_question("Имя сотрудника", "Кассир")
+        .expects_choice("Роль", "cashier")
+        .expects_question("Email", "tickets@example.test")
+        .expects_password("Пароль", "example-2026")
+        .await
+        .assert_successful();
+    let uid = db::query!("SELECT user_id FROM depot_access WHERE role='cashier'")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let staff = User::find(uid as u64).await?.unwrap();
+    let new = db::query!("SELECT id FROM shifts WHERE id<>{sid}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    app.get("/api/v1/shifts")
+        .acting_as(&staff)
+        .await
+        .assert_ok()
+        .assert_json_path("0.id", new);
+    app.get(format!("/api/v1/shifts/{new}"))
+        .acting_as(&staff)
+        .await
+        .assert_ok()
+        .assert_json_count_at("trips", 0);
+    app.get(format!("/api/v1/shifts/{new}"))
+        .acting_as(&admin)
+        .await
+        .assert_status(404);
+    app.post(format!("/api/v1/shifts/{sid}/operations"))
+        .acting_as(&staff)
+        .json(json!({"key":"other","revision":1,"command":{"type":"sell","channel":"qr","trip":1}}))
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn optimizer_preserves_pins_and_checks_missing_transfers_and_limits(app: Application) -> laravel::Result<()> {
+    use app::planning::Input;
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    c.ok(json!({"type":"pin","trip":b["trips"][0]["id"],"pinned":true}))
+        .await;
+    let saved = c.ok(json!({"type":"calculate","reserve":false})).await;
+    c.ban("103").await;
+    c.post(
+        json!({"type":"approve","method":"best","calculation":saved["calculation"],"reason":"Заявка до запрета"}),
+        409,
+    )
+    .await;
+    let mut input: Input = serde_json::from_value(c.board().await)?;
+    let blocked = input.solve(false, 10000);
+    assert!(!blocked.limited && blocked.best.is_none());
+    input.trips[0].pinned = false;
+    let limited = input.solve(false, 0);
+    assert!(limited.limited);
+    assert_eq!(limited.best.unwrap().score.missed, 1);
+    let mut rows = input.solve(false, 10000).best.unwrap().rows;
+    rows[0].deadhead = 0;
+    assert!(input.validate(&rows, false).is_none());
+    input.transfers.clear();
+    assert_eq!(input.solve(false, 10000).best.unwrap().score.missed, 2);
+    Ok(())
+}
+
+#[laravel::test]
+async fn copied_shift_has_no_facts_and_checks_breaks(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    c.ok(json!({"type":"event","trip":b["trips"][0]["id"],"kind":"depart","minute":423}))
+        .await;
+    let new = c.ok(json!({"type":"shift","date":"2027-01-21","copy":true})).await;
+    c.sid = new["id"].as_i64().unwrap();
+    let board = c.board().await;
+    assert!(board["trips"][0]["departed"].is_null());
+    assert!(board["trips"][0]["crew_id"].is_null());
+    assert_eq!(board["crews"].as_array().unwrap().len(), 4);
+    let id = &board["crews"][0]["id"];
+    c.ok(json!({"type":"availability","crew":id,"available":395,"absent":false,"break_start":416,"break_end":480}))
+        .await;
+    let mut input: app::planning::Input = serde_json::from_value(c.board().await)?;
+    for crew in &mut input.crews {
+        crew.licensed = true;
+    }
+    input.crews[2].absent = true;
+    assert_eq!(input.solve(false, 10000).best.unwrap().score.missed, 1);
+    assert_eq!(input.solve(true, 10000).best.unwrap().score.missed, 0);
+    Ok(())
+}

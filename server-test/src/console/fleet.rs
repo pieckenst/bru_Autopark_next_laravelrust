@@ -72,3 +72,31 @@ pub async fn user(console: &mut Console) -> laravel::Result<()> {
     console.success("Сотрудник добавлен");
     Ok(())
 }
+
+/// Создать чистый парк, первую смену и учётную запись администратора
+#[command("fleet:init")]
+pub async fn init(console: &mut Console) -> laravel::Result<()> {
+    let depot = console.ask("Название парка").required(true).await?;
+    let name = console.ask("Имя администратора").required(true).await?;
+    let (email, password) = credentials(console).await?;
+    db::transaction(async |_| {
+        let user = create!(User {
+            name: &name,
+            email: &email,
+            password: &password
+        })
+        .await?;
+        let id = user.id as i64;
+        db::query!(
+            "WITH d AS (INSERT INTO depots(name) VALUES({depot}) RETURNING id),
+          granting AS (INSERT INTO depot_access SELECT id,{id},'admin' FROM d)
+          INSERT INTO shifts(depot_id,service_date) SELECT id,current_date FROM d"
+        )
+        .insert()
+        .await?;
+        Ok(())
+    })
+    .await?;
+    console.success("Парк создан. Добавь остановки, маршруты и экипажи.");
+    Ok(())
+}
