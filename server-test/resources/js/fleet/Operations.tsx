@@ -1,0 +1,662 @@
+import { Plus, ShieldAlert } from 'lucide-react';
+import {
+    type Tools,
+    type Option,
+    can,
+    pick,
+    field,
+    at,
+    num,
+    check,
+    clock,
+    date,
+    bus,
+    km,
+    money,
+    stop,
+    stamp,
+    line,
+    channels,
+} from './model';
+
+export function Catalog({ b, open }: Tools) {
+    const admin = can(b, 'admin'),
+        dispatch = can(b, 'dispatcher'),
+        mechanic = can(b, 'mechanic');
+    const stops: Option[] = b.stops.map((s) => [s.id, s.name]);
+    const addCrew = () =>
+        open('Новый экипаж', { type: 'crew' }, [
+            pick(
+                'bus',
+                'Автобус',
+                b.buses
+                    .filter((x) => !b.crews.some((c) => c.bus_id === x.id))
+                    .map((x) => [x.id, '№' + x.number + ' · ' + x.model]),
+            ),
+            pick(
+                'driver',
+                'Водитель',
+                b.drivers.filter((d) => !b.crews.some((c) => c.driver_id === d.id)).map((d) => [d.id, d.name]),
+            ),
+            pick('location', 'Начальная остановка', stops),
+            at('available', 'Готов с', 395),
+            at('until', 'Окончание смены', 900),
+            check('reserve', 'Резерв'),
+        ]);
+    return (
+        <>
+            <div className="row between heading">
+                <h1>Автопарк</h1>
+                <div className="row">
+                    {admin && (
+                        <>
+                            <button
+                                onClick={() =>
+                                    open('Новый автобус', { type: 'bus' }, [
+                                        field('number', 'Бортовой номер'),
+                                        field('model', 'Модель'),
+                                        num('capacity', 'Вместимость'),
+                                        num('odometer', 'Пробег, км', 0),
+                                        num('norm', 'Норма, мл/км', 320),
+                                    ])
+                                }
+                            >
+                                <Plus />
+                                Автобус
+                            </button>
+                            <button
+                                onClick={() =>
+                                    open('Новый водитель', { type: 'driver' }, [
+                                        field('name', 'ФИО'),
+                                        { name: 'license_until', label: 'Допуск до', kind: 'date' },
+                                    ])
+                                }
+                            >
+                                <Plus />
+                                Водитель
+                            </button>
+                        </>
+                    )}
+                    {dispatch && (
+                        <button className="primary" onClick={addCrew}>
+                            <Plus />
+                            Экипаж
+                        </button>
+                    )}
+                </div>
+            </div>
+            <section className="panel">
+                <h2>Подвижной состав и экипажи</h2>
+                <div className="scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Автобус</th>
+                                <th>Характеристики</th>
+                                <th>Водитель</th>
+                                <th>Окно работы</th>
+                                <th>Выпуск</th>
+                                <th>Операции</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {b.buses.map((x) => {
+                                const c = b.crews.find((c) => c.bus_id === x.id),
+                                    ban = b.incidents.some((i) => i.bus_id === x.id && !i.closed_at);
+                                return (
+                                    <tr key={x.id}>
+                                        <td>
+                                            <b>№{x.number}</b>
+                                            <small>{x.model}</small>
+                                        </td>
+                                        <td>
+                                            {x.capacity} мест · {x.odometer} км<small>{x.norm_ml_km} мл/км</small>
+                                        </td>
+                                        <td>
+                                            {c?.driver ?? '—'}
+                                            {c && (
+                                                <small>
+                                                    {stop(b, c.location)} {c.reserve ? '· резерв' : ''}
+                                                </small>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {c && (
+                                                <>
+                                                    {clock(c.available)} – {clock(c.until_min)}
+                                                    {c.break_start != null && (
+                                                        <small>
+                                                            Перерыв {clock(c.break_start)} – {clock(c.break_end)}
+                                                        </small>
+                                                    )}
+                                                </>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {ban ? (
+                                                <span className="badge warn">Запрет</span>
+                                            ) : !c ? (
+                                                'Нет экипажа'
+                                            ) : !c.licensed ? (
+                                                'Допуск истёк'
+                                            ) : c.absent ? (
+                                                'Отсутствие'
+                                            ) : (
+                                                <span className="badge green">Разрешён</span>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <div className="row">
+                                                {dispatch && c && (
+                                                    <>
+                                                        <button
+                                                            onClick={() =>
+                                                                open(
+                                                                    'Готовность №' + x.number,
+                                                                    { type: 'availability', crew: c.id },
+                                                                    [
+                                                                        at('available', 'Готов с', c.available),
+                                                                        check(
+                                                                            'absent',
+                                                                            'Водитель отсутствует',
+                                                                            c.absent,
+                                                                        ),
+                                                                        at(
+                                                                            'break_start',
+                                                                            'Начало перерыва',
+                                                                            c.break_start,
+                                                                            true,
+                                                                        ),
+                                                                        at(
+                                                                            'break_end',
+                                                                            'Конец перерыва',
+                                                                            c.break_end,
+                                                                            true,
+                                                                        ),
+                                                                    ],
+                                                                )
+                                                            }
+                                                        >
+                                                            Готовность
+                                                        </button>
+                                                        <button
+                                                            onClick={() =>
+                                                                open(
+                                                                    'Топливо · №' + x.number,
+                                                                    { type: 'fuel', crew: c.id },
+                                                                    [
+                                                                        num('odometer', 'Одометр, км', x.odometer),
+                                                                        num('ml', 'Заправлено, мл'),
+                                                                        num('cost', 'Стоимость, коп.'),
+                                                                    ],
+                                                                )
+                                                            }
+                                                        >
+                                                            Заправка
+                                                        </button>
+                                                    </>
+                                                )}
+                                                {mechanic && !ban && (
+                                                    <button
+                                                        className="danger"
+                                                        onClick={() =>
+                                                            open(
+                                                                'Снять №' + x.number + ' с линии',
+                                                                { type: 'defect', bus: x.id },
+                                                                [field('note', 'Неисправность')],
+                                                                'Создаст запрет выпуска до ремонта и повторного контроля.',
+                                                            )
+                                                        }
+                                                    >
+                                                        <ShieldAlert />
+                                                        Снять
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <div className="split">
+                <section className="panel">
+                    <h2>Водители</h2>
+                    {b.drivers.map((d) => (
+                        <article key={d.id} className="row between">
+                            <b>{d.name}</b>
+                            <span className={d.license_until < b.date ? 'danger' : ''}>до {date(d.license_until)}</span>
+                        </article>
+                    ))}
+                </section>
+                <section className="panel">
+                    <div className="row between">
+                        <h2>Маршрутная сеть</h2>
+                        {admin && (
+                            <div className="row">
+                                <button
+                                    onClick={() =>
+                                        open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
+                                    }
+                                >
+                                    <Plus />
+                                    Остановка
+                                </button>
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Направление',
+                                            { type: 'line' },
+                                            [
+                                                field('code', 'Номер маршрута'),
+                                                {
+                                                    kind: 'path',
+                                                    name: 'path',
+                                                    label: 'Остановки по порядку',
+                                                    options: stops,
+                                                },
+                                                num('meters', 'Протяжённость, м'),
+                                            ],
+                                            'Повторный номер создаст следующий вариант маршрута.',
+                                        )
+                                    }
+                                >
+                                    <Plus />
+                                    Вариант
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                    <p>{b.stops.map((s) => s.name).join(' · ')}</p>
+                    {b.lines.map((l) => (
+                        <article key={l.id}>
+                            <b>
+                                №{l.code} · вариант {l.variant} · {km(l.meters)}
+                            </b>
+                            <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>
+                        </article>
+                    ))}
+                </section>
+            </div>
+            <section className="panel">
+                <div className="row between">
+                    <h2>Подача между остановками</h2>
+                    {admin && (
+                        <button
+                            onClick={() =>
+                                open(
+                                    'Задать подачу',
+                                    { type: 'transfer' },
+                                    [
+                                        pick('origin', 'Откуда', stops),
+                                        pick('destination', 'Куда', stops),
+                                        num('minutes', 'Время, мин'),
+                                        num('meters', 'Расстояние, м'),
+                                    ],
+                                    'Обновит только указанное направление. Обратный путь задаётся отдельно.',
+                                )
+                            }
+                        >
+                            <Plus />
+                            Путь
+                        </button>
+                    )}
+                </div>
+                {b.transfers.map((x) => (
+                    <article className="row between" key={x.origin + '-' + x.destination}>
+                        <span>
+                            {stop(b, x.origin)} → {stop(b, x.destination)}
+                        </span>
+                        <b>
+                            {x.minutes} мин · {km(x.meters)}
+                        </b>
+                    </article>
+                ))}
+            </section>
+        </>
+    );
+}
+
+export function Workshop({ b, open }: Tools) {
+    const edit = can(b, 'mechanic');
+    return (
+        <>
+            <div className="row between heading">
+                <h1>Ремонт и допуск</h1>
+                <div className="row">
+                    {edit && (
+                        <>
+                            <button
+                                onClick={() => open('Ремонтный пост', { type: 'bay' }, [field('name', 'Название')])}
+                            >
+                                <Plus />
+                                Пост
+                            </button>
+                            <button
+                                className="primary"
+                                onClick={() =>
+                                    open('Запрет выпуска', { type: 'defect' }, [
+                                        pick(
+                                            'bus',
+                                            'Автобус',
+                                            b.buses
+                                                .filter(
+                                                    (x) => !b.incidents.some((i) => i.bus_id === x.id && !i.closed_at),
+                                                )
+                                                .map((x) => [x.id, '№' + x.number]),
+                                        ),
+                                        field('note', 'Неисправность'),
+                                    ])
+                                }
+                            >
+                                <ShieldAlert />
+                                Снять с линии
+                            </button>
+                        </>
+                    )}
+                </div>
+            </div>
+            <p>Посты · {b.bays.map((x) => x.name).join(', ') || 'ещё не добавлены'}</p>
+            {!b.incidents.length && <section className="panel">Нет зарегистрированных неисправностей.</section>}
+            {b.incidents.map((i) => {
+                const o = b.orders.find((o) => o.incident_id === i.id);
+                const details = b.balances.filter((x) => x.order_id === o?.id);
+                const number = b.buses.find((x) => x.id === i.bus_id)?.number;
+                return (
+                    <section className="panel" key={i.id}>
+                        <div className="row between">
+                            <h2>
+                                №{number} · {i.defect}
+                            </h2>
+                            <span className={'badge ' + (i.closed_at ? 'green' : 'warn')}>
+                                {i.closed_at
+                                    ? 'Допущен'
+                                    : o?.finished_at
+                                      ? 'Ожидает контроля'
+                                      : o
+                                        ? 'Наряд открыт'
+                                        : 'Выпуск запрещён'}
+                            </span>
+                        </div>
+                        <p>
+                            Инцидент №{i.id} · {stamp(i.created_at)} · затронутые рейсы{' '}
+                            {i.affected.map((id) => b.trips.find((t) => t.id === id)?.label ?? '#' + id).join(', ') ||
+                                '—'}
+                        </p>
+                        {o && (
+                            <article>
+                                <b>
+                                    Наряд №{o.id} · {b.bays.find((x) => x.id === o.bay_id)?.name}
+                                </b>
+                                <p>
+                                    {stamp(o.starts)} — {stamp(o.ends)}
+                                </p>
+                                {details.map((r) => (
+                                    <p key={r.part_id}>
+                                        {b.parts.find((p) => p.id === r.part_id)?.name} · заявка {r.requested} · резерв{' '}
+                                        {r.reserved} · списано {r.used}
+                                    </p>
+                                ))}
+                                <p>
+                                    Запчасти {money(details.reduce((s, v) => s + v.cost, 0))} BYN · работы{' '}
+                                    {money(o.labor_cost ?? 0)} BYN
+                                </p>
+                                {o.work && <p>{o.work}</p>}
+                            </article>
+                        )}
+                        {i.closed_at ? (
+                            <p>
+                                Контроль пройден · {stamp(i.closed_at)} · {i.inspection}
+                            </p>
+                        ) : (
+                            edit &&
+                            (!o ? (
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Открыть наряд · №' + number,
+                                            { type: 'order', incident: i.id },
+                                            [
+                                                pick(
+                                                    'bay',
+                                                    'Пост',
+                                                    b.bays.map((x) => [x.id, x.name]),
+                                                ),
+                                                at('start', 'Начало'),
+                                                at('end', 'Конец'),
+                                            ],
+                                            'Дата начала окна — ' + date(b.date),
+                                        )
+                                    }
+                                >
+                                    Открыть наряд
+                                </button>
+                            ) : !o.finished_at ? (
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Завершить наряд',
+                                            { type: 'finish', order: o.id },
+                                            [
+                                                field('work', 'Проведённые работы'),
+                                                num('labor', 'Стоимость работы, коп.'),
+                                            ],
+                                            'Перед завершением закрой заявки и резервы на складе.',
+                                        )
+                                    }
+                                >
+                                    Завершить работы
+                                </button>
+                            ) : (
+                                <button
+                                    className="primary"
+                                    onClick={() =>
+                                        open('Повторный допуск', { type: 'inspect', incident: i.id }, [
+                                            field('note', 'Заключение механика'),
+                                        ])
+                                    }
+                                >
+                                    Подтвердить допуск
+                                </button>
+                            ))
+                        )}
+                    </section>
+                );
+            })}
+        </>
+    );
+}
+const movements: Option[] = [
+    ['reserve', 'Зарезервировать'],
+    ['release', 'Снять резерв'],
+    ['consume', 'Списать из резерва'],
+    ['return', 'Вернуть со списания'],
+    ['request', 'Заявка на поставку'],
+    ['fulfill', 'Принять по заявке'],
+];
+export function Stock({ b, open }: Tools) {
+    const edit = can(b, 'stock');
+    const orders: Option[] = b.orders
+        .filter((o) => !o.finished_at)
+        .map((o) => [o.id, 'Наряд №' + o.id + ' · ' + b.incidents.find((i) => i.id === o.incident_id)?.defect]);
+    return (
+        <>
+            <div className="row between heading">
+                <h1>Склад запчастей</h1>
+                {edit && (
+                    <button
+                        className="primary"
+                        onClick={() =>
+                            open('Новая позиция', { type: 'part' }, [
+                                field('sku', 'Артикул'),
+                                field('name', 'Название'),
+                                num('price', 'Цена за штуку, коп.'),
+                            ])
+                        }
+                    >
+                        <Plus />
+                        Запчасть
+                    </button>
+                )}
+            </div>
+            <section className="panel">
+                <div className="scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Позиция</th>
+                                <th>Цена, BYN</th>
+                                <th>На складе</th>
+                                <th>Резерв</th>
+                                <th>Свободно</th>
+                                <th>Заказано</th>
+                                <th>Движение</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {b.parts.map((p) => (
+                                <tr key={p.id}>
+                                    <td>
+                                        <b>{p.name}</b>
+                                        <small>{p.sku}</small>
+                                    </td>
+                                    <td>{money(p.price)}</td>
+                                    <td>{p.on_hand}</td>
+                                    <td>{p.reserved}</td>
+                                    <td className={!p.free ? 'danger' : ''}>{p.free}</td>
+                                    <td>{p.requested}</td>
+                                    <td>
+                                        {edit && (
+                                            <div className="row">
+                                                <button
+                                                    onClick={() =>
+                                                        open(
+                                                            'Приход · ' + p.name,
+                                                            { type: 'movement', kind: 'receive', part: p.id },
+                                                            [num('qty', 'Количество', 1)],
+                                                        )
+                                                    }
+                                                >
+                                                    Приход
+                                                </button>
+                                                <button
+                                                    disabled={!orders.length}
+                                                    onClick={() =>
+                                                        open(p.name, { type: 'movement', part: p.id }, [
+                                                            pick('order', 'Открытый наряд', orders),
+                                                            pick('kind', 'Операция', movements),
+                                                            num('qty', 'Количество', 1),
+                                                        ])
+                                                    }
+                                                >
+                                                    По наряду
+                                                </button>
+                                            </div>
+                                        )}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <section className="panel">
+                <h2>Запчасти по нарядам</h2>
+                {!b.balances.length && (
+                    <p>Для резервирования или заявки на поставку открой наряд в разделе «Ремонт».</p>
+                )}
+                {b.balances.map((x) => (
+                    <article key={x.order_id + '-' + x.part_id}>
+                        <b>
+                            Наряд №{x.order_id} · {b.parts.find((p) => p.id === x.part_id)?.name}
+                        </b>
+                        <p>
+                            Заявка {x.requested} · резерв {x.reserved} · списано {x.used} · стоимость {money(x.cost)}{' '}
+                            BYN
+                        </p>
+                    </article>
+                ))}
+            </section>
+        </>
+    );
+}
+
+export function Sales({ b, open }: Tools) {
+    const edit = can(b, 'cashier');
+    const trips: Option[] = b.trips
+        .filter((t) => t.cancelled == null && t.arrived == null && t.crew_id != null)
+        .map((t) => [
+            t.id,
+            line(t) + ' · ' + clock(t.start_min) + ' · ' + bus(b, t.crew_id) + ' · ' + money(t.fare) + ' BYN',
+        ]);
+    return (
+        <>
+            <div className="row between heading">
+                <h1>Билеты</h1>
+                {edit && (
+                    <button
+                        className="primary"
+                        disabled={!trips.length}
+                        onClick={() =>
+                            open(
+                                'Продажа билета',
+                                { type: 'sell' },
+                                [
+                                    pick('trip', 'Рейс', trips),
+                                    pick('channel', 'Канал продажи', Object.entries(channels)),
+                                ],
+                                'Фиксация продажи без внешнего списания денег.',
+                            )
+                        }
+                    >
+                        <Plus />
+                        Продать билет
+                    </button>
+                )}
+            </div>
+            <p>
+                Продано {b.tickets.length} · возвращено {b.tickets.filter((t) => t.refunded_at).length} · выручка{' '}
+                {money(b.trips.reduce((s, t) => s + t.revenue, 0))} BYN
+            </p>
+            <section className="panel">
+                <h2>Журнал продаж</h2>
+                {!b.tickets.length && <p>За эту смену продаж пока нет.</p>}
+                {b.tickets.map((k) => {
+                    const t = b.trips.find((t) => t.id === k.trip_id);
+                    return (
+                        <article className="row between" key={k.id}>
+                            <div>
+                                <b>
+                                    Билет №{k.id} · рейс {t?.label} · {money(k.fare)} BYN
+                                </b>
+                                <small>
+                                    {stamp(k.sold_at)} · {channels[k.channel]} · {bus(b, t?.crew_id ?? null)}
+                                </small>
+                            </div>
+                            {k.refunded_at ? (
+                                <span>Возврат · {stamp(k.refunded_at)}</span>
+                            ) : (
+                                <div className="row">
+                                    {t?.cancelled != null && <span className="danger">Рейс отменён</span>}
+                                    {edit && (
+                                        <button
+                                            onClick={() =>
+                                                open('Возврат билета №' + k.id, { type: 'refund', ticket: k.id }, [
+                                                    field('note', 'Основание'),
+                                                ])
+                                            }
+                                        >
+                                            Вернуть
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </article>
+                    );
+                })}
+            </section>
+        </>
+    );
+}

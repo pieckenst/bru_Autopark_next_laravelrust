@@ -1,0 +1,225 @@
+export type Shift = { id: number; date: string; depot: string };
+type Bus = { id: number; number: string; model: string; capacity: number; odometer: number; norm_ml_km: number };
+export type Crew = Omit<Bus, 'id'> & {
+    id: number;
+    bus_id: number;
+    driver_id: number;
+    driver: string;
+    licensed: boolean;
+    location: number;
+    available: number;
+    until_min: number;
+    break_start: number | null;
+    break_end: number | null;
+    absent: boolean;
+    reserve: boolean;
+    ban: number | null;
+};
+export type Trip = {
+    id: number;
+    label: string;
+    code: string;
+    variant: number;
+    origin: number;
+    destination: number;
+    start_min: number;
+    end_min: number;
+    meters: number;
+    required: number;
+    fare: number;
+    crew_id: number | null;
+    pinned: boolean;
+    departed: number | null;
+    arrived: number | null;
+    cancelled: number | null;
+    cancel_reason: string | null;
+    deadhead: number;
+    sold: number;
+    refunds: number;
+    revenue: number;
+};
+type Assignment = { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
+type Proposal = { rows: Assignment[]; score: { missed: number; meters: number; changes: number; reserves: number } };
+type Alternatives = {
+    allow_reserve: boolean;
+    greedy: Proposal | null;
+    baseline: Proposal | null;
+    best: Proposal | null;
+    visited: number;
+    limited: boolean;
+};
+type Item = { id: number; name: string };
+export type Board = Shift & {
+    demo: boolean;
+    role: string;
+    revision: number;
+    prep: number;
+    crews: Crew[];
+    trips: Trip[];
+    buses: Bus[];
+    drivers: (Item & { license_until: string })[];
+    stops: Item[];
+    lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
+    transfers: { origin: number; destination: number; minutes: number; meters: number }[];
+    calculation: { id: number; alternatives: Alternatives; revision: number } | null;
+    plans: { version: number; method: string; reason: string; created_at: string; rows: Assignment[] }[];
+    incidents: {
+        id: number;
+        bus_id: number;
+        defect: string;
+        created_at: string;
+        closed_at: string | null;
+        inspection: string | null;
+        affected: number[];
+    }[];
+    orders: {
+        id: number;
+        bay_id: number;
+        incident_id: number;
+        starts: string;
+        ends: string;
+        finished_at: string | null;
+        work: string | null;
+        labor_cost: number | null;
+    }[];
+    bays: Item[];
+    parts: (Item & {
+        sku: string;
+        price: number;
+        on_hand: number;
+        reserved: number;
+        free: number;
+        requested: number;
+    })[];
+    balances: { order_id: number; part_id: number; reserved: number; requested: number; used: number; cost: number }[];
+    fuel: { id: number; crew_id: number; odometer: number; km: number; ml: number; cost: number }[];
+    tickets: {
+        id: number;
+        channel: string;
+        trip_id: number;
+        fare: number;
+        refunded_at: string | null;
+        sold_at: string;
+    }[];
+    history: {
+        id: number;
+        name: string;
+        action: string;
+        created_at: string;
+        payload: Record<string, unknown>;
+        result: Record<string, unknown>;
+    }[];
+};
+export type Command = { type: string; [key: string]: unknown };
+export type Option = [string | number, string];
+export type Field = {
+    name: string;
+    label: string;
+    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string';
+    value?: string | number | boolean;
+    options?: Option[];
+    optional?: boolean;
+};
+export type Open = (title: string, command: Command, fields?: Field[], description?: string) => void;
+export type Tools = { b: Board; open: Open };
+export const field = (name: string, label: string, value?: string): Field => ({ name, label, value });
+export const num = (name: string, label: string, value?: number): Field => ({ name, label, kind: 'number', value });
+export const check = (name: string, label: string, value = false): Field => ({ name, label, kind: 'check', value });
+export const pick = (name: string, label: string, options: Option[], value?: number | string): Field => ({
+    name,
+    label,
+    options,
+    value,
+});
+export const clock = (minute: number | null | undefined) =>
+    minute == null
+        ? '—'
+        : String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+export const at = (name: string, label: string, n?: number | null, optional = false): Field => ({
+    name,
+    label,
+    kind: 'clock',
+    value: n == null ? '' : clock(n),
+    optional,
+});
+export const money = (n: number) => (n / 100).toFixed(2).replace('.', ',');
+export const km = (n: number) => String(n / 1000).replace('.', ',') + ' км';
+export const date = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
+export const stamp = (iso: string) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+export const can = (b: Board, role: string) => b.role === 'admin' || b.role === role;
+export const stop = (b: Board, id: number) => b.stops.find((s) => s.id === id)?.name ?? '—';
+export const bus = (b: Board, id: number | null) =>
+    id == null ? '—' : '№' + (b.crews.find((c) => c.id === id)?.number ?? '—');
+export const line = (t: Trip) => t.code + ' · ' + t.label;
+export const channels: Record<string, string> = {
+    cashdesk: 'Касса',
+    conductor: 'Кондуктор',
+    validator: 'Валидатор',
+    qr: 'QR',
+    online: 'Онлайн',
+};
+export const roles: Record<string, string> = {
+    admin: 'Администратор',
+    dispatcher: 'Диспетчер',
+    mechanic: 'Механик',
+    stock: 'Кладовщик',
+    cashier: 'Кассир',
+    viewer: 'Наблюдатель',
+};
+export const methods: Record<string, string> = {
+    initial: 'Исходный план',
+    baseline: 'Действующий план',
+    greedy: 'Первый подходящий',
+    best: 'Поиск по цепочкам',
+};
+export function status(b: Board, t: Trip) {
+    const crew = b.crews.find((c) => c.id === t.crew_id);
+    if (t.cancelled != null) return 'Отменён';
+    if (t.arrived != null) return 'Завершён';
+    if (t.departed != null) return 'На линии';
+    if (!crew) return 'Без экипажа';
+    if (
+        crew.ban ||
+        crew.absent ||
+        !crew.licensed ||
+        crew.capacity < t.required ||
+        crew.available + b.prep > t.start_min ||
+        crew.until_min < t.end_min
+    )
+        return 'Нужна замена';
+    return 'В плане';
+}
+export const trouble = (s: string) => s === 'Нужна замена' || s === 'Без экипажа';
+export const api = '/api/v1/shifts';
+export async function request<T>(url: string, body?: object): Promise<T> {
+    const token =
+        document.cookie
+            .split('; ')
+            .find((x) => x.startsWith('XSRF-TOKEN='))
+            ?.slice(11) ?? '';
+    const res = await fetch(url, {
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-XSRF-TOKEN': decodeURIComponent(token),
+        },
+        method: body ? 'POST' : 'GET',
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store',
+    });
+    if (res.status === 401 || res.status === 419) {
+        window.location.reload();
+        throw new Error('Войди повторно');
+    }
+    if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(
+            res.status >= 500
+                ? 'Ошибка сервера. Обнови данные и проверь журнал.'
+                : res.status === 409
+                  ? 'Данные изменились. Закрой окно и обнови смену.'
+                  : err.message || 'Проверь данные операции',
+        );
+    }
+    return (await res.json()) as T;
+}
