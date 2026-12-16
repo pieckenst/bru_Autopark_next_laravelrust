@@ -299,12 +299,52 @@ export function Planning({ b, open }: Tools) {
     const calc = b.calculation,
         sol = calc?.alternatives;
     const stale = calc?.revision !== b.revision;
-    const active = b.trips.filter((t) => t.cancelled == null).length;
+    const active = sol?.active_trips ?? b.trips.filter((t) => t.cancelled == null).length;
     return (
         <>
             <div className="row between heading">
                 <h1>Назначения</h1>
-                <Calculate b={b} open={open} />
+                <div className="row">
+                    {can(b, 'dispatcher') && (
+                        <button
+                            disabled={
+                                !b.crews.length ||
+                                !b.trips.some((t) => !t.pinned && t.departed == null && t.cancelled == null)
+                            }
+                            onClick={() =>
+                                open(
+                                    'Проверить замену',
+                                    { type: 'calculate' },
+                                    [
+                                        pick(
+                                            'trip',
+                                            'Рейс',
+                                            b.trips
+                                                .filter((t) => !t.pinned && t.departed == null && t.cancelled == null)
+                                                .map((t) => [
+                                                    t.id,
+                                                    line(t) + ' · ' + clock(t.start_min) + ' · ' + bus(b, t.crew_id),
+                                                ]),
+                                        ),
+                                        pick(
+                                            'crew',
+                                            'Назначить экипаж',
+                                            b.crews.map((c) => [
+                                                c.id,
+                                                '№' + c.number + ' · ' + c.driver + (c.reserve ? ' · резерв' : ''),
+                                            ]),
+                                        ),
+                                        check('reserve', 'Разрешить резервные автобусы'),
+                                    ],
+                                    'Для выбранного рейса расчёт проверит только этот экипаж. Остальные назначения могут измениться. Сохрани результат через утверждение плана.',
+                                )
+                            }
+                        >
+                            Проверить замену
+                        </button>
+                    )}
+                    <Calculate b={b} open={open} />
+                </div>
             </div>
             {sol && calc ? (
                 <>
@@ -316,6 +356,12 @@ export function Planning({ b, open }: Tools) {
                               ? 'поиск завершён'
                               : 'нет допустимого решения'}
                     </p>
+                    {sol.requested && (
+                        <div className="row">
+                            Выбор диспетчера · рейс {b.trips.find((t) => t.id === sol.requested?.trip)?.label} →{' '}
+                            {bus(b, sol.requested.crew)}
+                        </div>
+                    )}
                     {stale && (
                         <p className="alert">Смена изменилась после расчёта. Для нового утверждения пересчитай план.</p>
                     )}

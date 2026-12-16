@@ -346,3 +346,27 @@ async fn copied_shift_has_no_facts_and_checks_breaks(app: Application) -> larave
     assert_eq!(input.solve(true, 10000).best.unwrap().score.missed, 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn proposed_crew_requires_feasibility_and_explicit_approval(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let before = c.board().await;
+    let request = |k: usize| {
+        json!({"type":"calculate","reserve":false,
+        "requested":{"trip":before["trips"][k]["id"],"crew":before["crews"][1]["id"]}})
+    };
+    c.ok(request(1)).await;
+    let failed = c.board().await;
+    assert!(failed["calculation"]["alternatives"]["best"].is_null());
+    let saved = c.ok(request(0)).await;
+    let proposal = c.board().await;
+    assert_eq!(proposal["trips"][0]["crew_id"], before["trips"][0]["crew_id"]);
+    assert_eq!(
+        proposal["calculation"]["alternatives"]["best"]["rows"][0]["crew_id"],
+        before["crews"][1]["id"]
+    );
+    c.ok(json!({"type":"approve","method":"best","calculation":saved["calculation"],"reason":"Назначение диспетчера"}))
+        .await;
+    assert_eq!(c.board().await["trips"][0]["crew_id"], before["crews"][1]["id"]);
+    Ok(())
+}

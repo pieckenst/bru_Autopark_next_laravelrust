@@ -41,6 +41,8 @@ export type Trip = {
 type Assignment = { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
 type Proposal = { rows: Assignment[]; score: { missed: number; meters: number; changes: number; reserves: number } };
 type Alternatives = {
+    active_trips: number;
+    requested: { trip: number; crew: number } | null;
     allow_reserve: boolean;
     greedy: Proposal | null;
     baseline: Proposal | null;

@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Deserialize, Debug)]
 pub struct Input {
+    #[serde(skip)]
+    pub requested: Option<RequestCrew>,
     pub prep: i64,
     pub crews: Vec<Crew>,
     pub trips: Vec<Trip>,
@@ -66,8 +68,18 @@ pub struct Plan {
     pub rows: Vec<Row>,
     pub score: Score,
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestCrew {
+    pub trip: i64,
+    pub crew: i64,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Alternatives {
+    #[serde(default)]
+    pub active_trips: usize,
+    pub requested: Option<RequestCrew>,
     pub allow_reserve: bool,
     pub baseline: Option<Plan>,
     pub greedy: Option<Plan>,
@@ -151,6 +163,12 @@ impl Input {
         old.into_iter().chain(other).map(Some).chain((!locked).then_some(None))
     }
     fn row(&self, t: &Trip, idx: Option<usize>, pos: &[Position], allow: bool) -> Option<Row> {
+        if let Some(r) = self.requested
+            && r.trip == t.id
+            && idx.map(|i| self.crews[i].id) != Some(r.crew)
+        {
+            return None;
+        }
         let mut row = Row {
             trip_id: t.id,
             crew_id: None,
@@ -239,7 +257,9 @@ impl Input {
             score.reserves += usize::from(self.crews[i].reserve && !pos[i].used);
             pos[i] = Position {
                 stop: t.destination,
-                ready: t.arrived.unwrap_or(t.end_min.max(t.departed.unwrap_or(0))),
+                ready: t
+                    .arrived
+                    .unwrap_or_else(|| t.departed.map_or(t.end_min, |m| m + t.end_min - t.start_min)),
                 used: true,
             };
         } else {
@@ -259,7 +279,13 @@ impl Input {
         self.validate(&rows, allow)
     }
     pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
-        let baseline = self.first_fit(true, allow);
+        let baseline = if self.requested.is_some() {
+            let mut original = self.clone();
+            original.requested = None;
+            original.first_fit(true, allow)
+        } else {
+            self.first_fit(true, allow)
+        };
         let greedy = self.first_fit(false, allow);
         let mut search = Search {
             input: self,
@@ -268,11 +294,17 @@ impl Input {
             started: Instant::now(),
             visited: 0,
             limited: false,
-            best: greedy.iter().chain(&baseline).min_by_key(|p| p.score).cloned(),
+            best: greedy
+                .iter()
+                .chain(baseline.iter().filter(|_| self.requested.is_none()))
+                .min_by_key(|p| p.score)
+                .cloned(),
         };
         search.visit(&mut self.positions(), &mut vec![], Score::default());
         Alternatives {
+            active_trips: self.trips.iter().filter(|t| t.cancelled.is_none()).count(),
             allow_reserve: allow,
+            requested: self.requested,
             baseline,
             greedy,
             best: search.best,

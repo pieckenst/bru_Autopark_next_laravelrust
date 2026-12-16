@@ -104,6 +104,11 @@ export function Dialog({
         const data = new FormData(e.currentTarget),
             cmd = { ...editor.command };
         for (const f of editor.fields) cmd[f.name] = value(f, data);
+        if (cmd.type === 'calculate' && cmd.crew != null) {
+            cmd.requested = { trip: cmd.trip, crew: cmd.crew };
+            delete cmd.trip;
+            delete cmd.crew;
+        }
         setBusy(true);
         setError('');
         try {

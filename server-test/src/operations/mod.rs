@@ -10,6 +10,7 @@ mod workshop;
 pub enum Command {
     Calculate {
         reserve: bool,
+        requested: Option<crate::planning::RequestCrew>,
     },
     Approve {
         calculation: i64,
@@ -217,7 +218,7 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         };
         use Command::*;
         let result = match &command {
-            Calculate { reserve } => dispatch::calculate(&ctx, *reserve).await?,
+            Calculate { reserve, requested } => dispatch::calculate(&ctx, *reserve, *requested).await?,
             Approve {
                 calculation,
                 method,

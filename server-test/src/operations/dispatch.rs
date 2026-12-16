@@ -1,5 +1,5 @@
 use super::*;
-use crate::planning::{Alternatives, Input};
+use crate::planning::{Alternatives, Input, RequestCrew};
 
 async fn snapshot(sid: i64) -> laravel::Result<Value> {
     db::query!("SELECT planning_input({sid})")
@@ -8,10 +8,19 @@ async fn snapshot(sid: i64) -> laravel::Result<Value> {
         .or_abort(404)
 }
 
-pub(super) async fn calculate(ctx: &Context, allow: bool) -> laravel::Result<Value> {
+pub(super) async fn calculate(ctx: &Context, allow: bool, requested: Option<RequestCrew>) -> laravel::Result<Value> {
     let Context { sid, uid, revision, .. } = *ctx;
     let data = snapshot(sid).await?;
-    let input: Input = serde_json::from_value(data.clone())?;
+    let mut input: Input = serde_json::from_value(data.clone())?;
+    if let Some(r) = requested {
+        let t = input.trips.iter().find(|t| t.id == r.trip).or_abort(404)?;
+        ensure(
+            !t.pinned && t.departed.is_none() && t.cancelled.is_none(),
+            "Проверь фиксацию и состояние рейса",
+        )?;
+        ensure(input.crews.iter().any(|c| c.id == r.crew), "Экипаж недоступен")?;
+        input.requested = Some(r);
+    }
     ensure(!input.trips.is_empty(), "В смене пока нет рейсов")?;
     ensure(
         input.trips.len() <= 180 && input.crews.len() <= 150,
@@ -42,8 +51,9 @@ pub(super) async fn approve(ctx: &Context, calculation: i64, method: &str, reaso
     if saved[0] != data {
         laravel::abort!(409, "Исходные данные изменились")
     }
-    let input: Input = serde_json::from_value(data)?;
+    let mut input: Input = serde_json::from_value(data)?;
     let choices: Alternatives = serde_json::from_value(saved[1].clone())?;
+    input.requested = choices.requested;
     let Some(plan) = (match method {
         "greedy" => choices.greedy,
         "best" => choices.best,
