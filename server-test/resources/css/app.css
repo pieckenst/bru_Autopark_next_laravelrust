@@ -907,3 +907,46 @@ nav {
         break-inside: auto;
     }
 }
+.audit {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    gap: 10px;
+    padding: 12px 0;
+    max-width: 950px;
+}
+.audit dt {
+    color: var(--soft);
+    font-size: 12px;
+}
+.audit dd {
+    overflow-wrap: anywhere;
+}
+dialog {
+    max-height: 90dvh;
+    overflow-y: auto;
+}
+@media (min-width: 761px) {
+    dialog:has(label:nth-of-type(7)) {
+        max-width: min(760px, 94vw);
+    }
+    dialog form:has(label:nth-of-type(7)) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: end;
+    }
+    dialog form:has(label:nth-of-type(7)) > :not(label) {
+        grid-column: 1/-1;
+    }
+}
+@media print {
+    .shell button,
+    .shell [role='status'] {
+        display: none !important;
+    }
+    .panel {
+        color: black;
+    }
+    .panel small {
+        color: #333;
+    }
+}

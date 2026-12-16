@@ -1,3 +1,4 @@
+import { Audit } from '../Audit';
 import { useState, type ReactNode } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { pick, type Field, type Option, field, type Board, date, stamp } from '../model';
@@ -45,6 +46,7 @@ export const hours: Record<string, string> = {
     repair: 'Ремонт',
 };
 const labels: Record<string, string> = {
+    staff_demo: 'Учебный штат',
     secondary: 'Совмещение ролей',
     agreement: 'Договор',
     end_agreement: 'Закрытие договора',
@@ -103,12 +105,7 @@ export function Events({ b, employee, security = false }: { b: Board; employee?:
                             : person(b, x.employee_id)}{' '}
                         · {x.author} · {stamp('created_at' in x ? x.created_at : x.recorded_at)}
                     </summary>
-                    {x.details.order && (
-                        <p>
-                            Приказ № {x.details.order} от {date(String(x.details.date))} · {x.details.basis}
-                        </p>
-                    )}
-                    <pre>{JSON.stringify(x.details, null, 2)}</pre>
+                    <Audit b={b} data={x.details} />
                 </details>
             ))}
         </section>

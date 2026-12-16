@@ -23,3 +23,11 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
     })
     .await
 }
+
+pub async fn people() -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        tx.query(include_str!("../sql/staff_demo.sql")).unprepared().await?;
+        Ok(())
+    })
+    .await
+}

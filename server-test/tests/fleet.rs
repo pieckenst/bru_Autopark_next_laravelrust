@@ -789,3 +789,28 @@ async fn measured_consumption_and_finance_totals(app: Application) -> laravel::R
     assert_eq!(c.board().await["office"]["consumption"][0]["variance"], 100);
     Ok(())
 }
+
+#[laravel::test]
+async fn optional_hr_examples_are_repeatable(app: Application) -> laravel::Result<()> {
+    let c = Client::new(&app).await?;
+    app::seeders::people().await?;
+    app::seeders::people().await?;
+    let b = c.board().await;
+    assert_eq!(b["revision"], 2);
+    assert_eq!(b["office"]["people"].as_array().unwrap().len(), 14);
+    assert_eq!(b["office"]["users"].as_array().unwrap().len(), 1);
+    assert_eq!(b["office"]["staffing_orders"].as_array().unwrap().len(), 10);
+    assert_eq!(b["office"]["courses"][0]["filled"], 2);
+    assert_eq!(b["office"]["duties"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        b["drivers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["issue"].is_string())
+            .count(),
+        1
+    );
+    assert_eq!(b["trips"][0]["conflict"], Value::Null);
+    Ok(())
+}

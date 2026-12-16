@@ -19,7 +19,14 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Value>> {
     let uid = user.id as i64;
     let mut board = db::query!(
-        "SELECT shift_board({id},{uid}) || jsonb_build_object('office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid})) FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+        "SELECT shift_board({id},{uid}) || jsonb_build_object(
+            'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
+            'history',ARRAY(SELECT to_jsonb(e) FROM (
+                SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor
+                WHERE o.shift_id=s.id AND o.action<>'office' AND 'audit'=ANY(a.permissions)
+                ORDER BY o.id DESC LIMIT 100
+            ) e))
+            FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
             WHERE s.id={id} AND a.user_id={uid}"
     )
     .scalar::<Value>()
@@ -36,18 +43,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             .as_array()
             .is_some_and(|v| v.iter().any(|p| p == permission))
     };
-    let audit = allowed("audit");
     let money = allowed("finance");
     let sales = allowed("cashier") || money;
     let stock = allowed("stock") || allowed("mechanic") || money;
     let fuel = allowed("dispatcher") || money;
-    if let Some(history) = board["history"].as_array_mut() {
-        history.retain(|entry| audit && entry["action"] != "office");
-        if !money {
-            for entry in history {
-                entry["payload"] = Value::Null;
-                entry["result"] = Value::Null;
-            }
+    if !money && let Some(history) = board["history"].as_array_mut() {
+        for entry in history {
+            entry["payload"] = Value::Null;
+            entry["result"] = Value::Null;
         }
     }
     if !sales {

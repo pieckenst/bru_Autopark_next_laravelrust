@@ -111,3 +111,11 @@ pub async fn init(console: &mut Console) -> laravel::Result<()> {
     console.success("Парк создан. Добавь остановки, маршруты и экипажи.");
     Ok(())
 }
+
+/// Добавить кадровые примеры только в созданный командой fleet:demo учебный парк
+#[command("fleet:people")]
+pub async fn people(console: &mut Console) -> laravel::Result<()> {
+    crate::seeders::people().await?;
+    console.success("Учебные личные дела готовы. Повторный запуск не добавляет дубликатов.");
+    Ok(())
+}

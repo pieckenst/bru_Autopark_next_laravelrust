@@ -1,3 +1,4 @@
+import { Audit } from './Audit';
 import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { type Tools, can, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
@@ -361,18 +362,55 @@ const actions: Record<string, string> = {
     shift: 'Смена',
 };
 export function History({ b }: Tools) {
+    const [query, filter] = useState(''),
+        [action, set] = useState('');
+    const items = b.history.filter(
+        (x) =>
+            (!action || x.action === action) &&
+            [x.name, actions[x.action], stamp(x.created_at), JSON.stringify(x.payload)]
+                .join(' ')
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+    );
     return (
         <>
             <h1>Журнал операций</h1>
-            <p>Последние 100 действий в выбранной смене</p>
+            <div className="row between">
+                <p>Последние 100 операций смены · найдено {items.length}</p>
+                <div className="row">
+                    <input
+                        type="search"
+                        aria-label="Поиск по журналу"
+                        value={query}
+                        placeholder="Автор, дата или текст"
+                        onChange={(e) => filter(e.target.value)}
+                    />
+                    <select aria-label="Вид операции" value={action} onChange={(e) => set(e.target.value)}>
+                        <option value="">Все действия</option>
+                        {Array.from(new Set(b.history.map((x) => x.action))).map((a) => (
+                            <option key={a} value={a}>
+                                {actions[a] ?? a}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+            </div>
             <section className="panel">
-                {b.history.length === 0 && <p>Записей пока нет.</p>}
-                {b.history.map((x) => (
+                {items.length === 0 && <p>Записей пока нет.</p>}
+                {items.map((x) => (
                     <details key={x.id}>
                         <summary>
                             <b>{actions[x.action] ?? x.action}</b> · {x.name} · {stamp(x.created_at)}
                         </summary>
-                        <pre>{JSON.stringify({ команда: x.payload, результат: x.result }, null, 2)}</pre>
+                        {x.payload ? (
+                            <>
+                                <Audit b={b} data={x.payload} />
+                                <small>Результат</small>
+                                <Audit b={b} data={x.result} />
+                            </>
+                        ) : (
+                            <p>Подробности ограничены правами доступа.</p>
+                        )}
                     </details>
                 ))}
             </section>

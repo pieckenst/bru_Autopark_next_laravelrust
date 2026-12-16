@@ -120,8 +120,8 @@ export type Board = Shift & {
         name: string;
         action: string;
         created_at: string;
-        payload: Record<string, unknown>;
-        result: Record<string, unknown>;
+        payload: Record<string, unknown> | null;
+        result: Record<string, unknown> | null;
     }[];
 };
 export type Command = { type: string; [key: string]: unknown };
