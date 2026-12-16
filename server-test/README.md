@@ -1,34 +1,124 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Автопарк · приложение
 
-## About Laravel
+Rust 2024, Laravel Rust 0.3, PostgreSQL, Inertia, React и TypeScript. Для воспроизведения подходят Rust 1.100, Node.js 24 и PostgreSQL 19. Команды ниже запускаются из `server-test`.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+## Подготовка
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+Для новой копии создай пустую базу PostgreSQL, выдели приложению роль владельца этой базы и скопируй шаблон конфигурации.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
 
-## Learning Laravel
+Укажи `APP_URL=http://127.0.0.1:8000`, `DB_CONNECTION=postgres` и `DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:5432/DBNAME`. Подставь свои реквизиты. Спецсимволы в пароле должны быть закодированы для URL. Если `APP_KEY` пуст, один раз выполни `laravel key:generate`. Не публикуй `.env`.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+При обновлении действующего проекта останови `laravel dev`. Повторять инициализацию PostgreSQL, пересоздавать базу и менять ключ приложения не требуется.
 
-## Code of Conduct
+```powershell
+npm ci
+laravel migrate
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Миграция `2026_12_16_190000_create_fleet` дополняет три исходные миграции. Состав схемы виден в [fleet.sql](database/sql/fleet.sql) и [views.sql](database/sql/views.sql). Команда миграции не создаёт пользователей и учебных записей.
 
-## Security Vulnerabilities
+### Первый вход
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+Выбери один вариант и введи данные в интерактивном терминале. Пароль администратора вводится скрыто, от 10 до 72 байт. При повторном запуске используй созданную учётную запись.
 
-## License
+| Команда | Результат |
+|---|---|
+| `laravel fleet:demo` | Учебный парк, администратор, 4 автобуса, 4 водителя, 3 рейса, 2 поста и 2 позиции склада |
+| `laravel fleet:init` | Чистый парк, администратор и первая смена на текущую дату БД |
+| `laravel fleet:user` | Новый сотрудник в существующем парке по точному названию, с выбором роли |
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Для чистого парка сначала добавь остановки, варианты маршрутов, направленные пути подачи, автобусы и водителей. Затем создай экипажи, добавь рейсы, рассчитай и утверди план. Кнопка «+» у даты создаёт новую смену. При копировании переносятся рейсы и дежурства. История, фактические события, продажи и утверждённые назначения остаются в исходной смене.
+
+```powershell
+laravel dev
+```
+
+Открой [приложение](http://127.0.0.1:8000). Порт 5173 обслуживает ресурсы Vite. При отсутствии Laravel CLI команды приложения можно выполнить через Cargo, например `cargo run -- migrate` и `cargo run -- fleet:demo`. Для запуска разработки доступна команда `npm run dev`.
+
+## Рабочие места
+
+Все сотрудники видят данные доступного им парка. Права на изменение сервер проверяет заново при каждой операции.
+
+| Роль | Операции |
+|---|---|
+| admin | Все операции, справочники транспорта, водителей, остановок и направлений |
+| dispatcher | Смены, рейсы, экипажи, готовность, расчёты, утверждение, факты, заправки |
+| mechanic | Дефект, запрет, ремонтные посты, наряды, работы, повторный контроль |
+| stock | Номенклатура, приход, резерв, освобождение, списание, возврат, заявки и поставки |
+| cashier | Регистрация продажи и возврата билета |
+| viewer | Только просмотр |
+
+Смена хранит минуты от начала эксплуатационных суток. Например, 00:30 следующего дня вводится как 24:30. Окна занятости полуоткрытые. Проверка экипажей учитывает пересечение дежурств и на соседних датах. Готовность после начала работы экипажа не редактируется. Фактическое отправление и прибытие вводятся отдельно. Отмена требует причины.
+
+Дефект автобуса сохраняет перечень затронутых рейсов. Окно поста не может пересекаться с другим нарядом этого поста. Для наряда можно запросить недостающие детали, принять их по заявке, зарезервировать и списать. Наряд закрывается после обработки заявок и резервов. Завершение работы оставляет запрет выпуска до отдельного подтверждения механика.
+
+Билет сохраняет идентификатор рейса и тариф на момент продажи. Пять каналов продаж служат для учёта. Внешний эквайринг и фискализация не подключены. Деньги хранятся в копейках, расстояния подачи в метрах, одометр в километрах, заправки в миллилитрах. По заправкам без данных об остатках нельзя вычислить фактический расход топлива.
+
+Отчёты по рейсам, заправкам, ремонтам и каналам продаж используют одинаковые строки для просмотра, печати A4 и CSV. Для PDF в браузере выбери «Сохранить как PDF». Затраты на ремонт отбираются по дате начала окна поста. Выручка по рейсам включает все проведённые возвраты.
+
+## Проверка назначения
+
+[Расчёт на Rust](src/planning.rs) работает с заранее составленными парами «автобус и водитель». Один экипаж может выполнять несколько непересекающихся рейсов. Положение после рейса определяется его конечной остановкой. Если остановки отличаются, для подачи нужен известный направленный путь. Учитываются подготовка, перерыв, вместимость, проданные билеты за вычетом возвратов, окно работы, допуск водителя, отсутствие и технический запрет.
+
+Для каждого рейса выбирается один экипаж или пропуск. Поиск с отсечением сравнивает варианты лексикографически по числу пропусков, метрам подачи, числу изменённых назначений и количеству задействованных резервных экипажей. Сначала пробуется прежнее назначение. Действующий план и жадный обход рассчитаны для тех же входных данных. «Проверить замену» задаёт обязательную пару рейса и экипажа для нового расчёта. Утверждение заново проверяет решение, сверяет входные данные и создаёт следующую версию.
+
+### Учебный пример
+
+Сравни варианты до первого утверждения. Для третьего опыта поменяй время готовности №102 на 06:55 через «Автопарк» и повтори расчёт. Для возврата к исходным условиям восстанови 06:35.
+
+| Условия после снятия №103 | Первый подходящий | Поиск по цепочкам |
+|---|---|---|
+| Без резерва | 2 из 3, 8 км | 3 из 3, 3 км |
+| Разрешён №104 | 3 из 3, 14 км | 3 из 3, 3 км |
+| №102 с 06:55, без резерва | 2 из 3 | 2 из 3 |
+
+Это синтетический пример. Возврат в парк в метрику подачи не включён. Для интерактивного расчёта заданы пределы 180 рейсов и 150 экипажей. Перебор ограничен 120 000 узлов и 650 мс. Признак `limited` означает, что оптимальность не доказана. Даже при отсутствии найденного варианта в этом случае нельзя заключить, что решения не существует.
+
+## HTTP API
+
+Работает на том же домене с сессией Laravel и защитой CSRF. Для JSON укажи `Accept: application/json`, для операций также `Content-Type: application/json` и `X-XSRF-TOKEN` из URL-декодированной cookie `XSRF-TOKEN`. Реализация клиента находится в [model.ts](resources/js/fleet/model.ts).
+
+| Метод и путь | Назначение |
+|---|---|
+| `POST /login`, `POST /logout` | Вход по email и паролю, выход |
+| `GET /api/v1/shifts` | Список доступных смен |
+| `GET /api/v1/shifts/{id}` | Состояние смены, версия данных, варианты, журнал последних 100 операций |
+| `POST /api/v1/shifts/{id}/operations` | Команда с типом, ключом повторной отправки и ожидаемой версией |
+
+Пример запроса расчёта для первой версии данных
+
+```json
+{
+  "key": "dispatch-example-01",
+  "revision": 1,
+  "command": { "type": "calculate", "reserve": false }
+}
+```
+
+Для каждого нового действия передавай уникальный ключ и актуальную `revision` смены. При сетевом сбое повтори тот же запрос с тем же ключом. Другой запрос с использованным ключом отклоняется. Утверждение принимает идентификатор сохранённого расчёта, метод `best` или `greedy` и обоснование. При конфликте версии получи свежие данные и выполни расчёт заново.
+
+[Команды и права](src/operations/mod.rs) · [Диспетчеризация](src/operations/dispatch.rs) · [Ремонт и склад](src/operations/workshop.rs) · [Справочники](src/operations/catalog.rs)
+
+## Проверки
+
+Интеграционные тесты используют PostgreSQL. Для них выдели отдельную тестовую базу и роль с правом создания тестовых баз через `DATABASE_URL` в тестовом терминале. Рабочей роли приложения эти права для запуска не нужны.
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+npm run types:check
+npm run check
+npm run build:ssr
+```
+
+[Тесты автопарка](tests/fleet.rs) проверяют пример назначения, ручную замену, отклонение устаревшего решения, повтор команды, доступ к чужому парку, принятие и возврат билета, ремонт, дефицит и резерв, ночные смены, опоздания и фиксацию фактов.
+
+Текущая версия предназначена для локальной работы. Поддерживаются веб-интерфейс и сессионный API. Отдельные клиенты, внешняя авторизация, детальные ограничения чтения по полям и интеграция с платёжными сервисами остаются следующими этапами.
+
+Стартовый проект основан на [Laravel for Rust](https://laravel.com/rust/docs) под [лицензией MIT](https://opensource.org/licenses/MIT).
