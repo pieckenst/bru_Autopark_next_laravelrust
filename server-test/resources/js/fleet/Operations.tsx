@@ -45,11 +45,28 @@ export function Catalog({ b, open }: Tools) {
                     .filter((x) => !b.crews.some((c) => c.bus_id === x.id))
                     .map((x) => [x.id, '№' + x.number + ' · ' + x.model]),
             ),
-            pick(
-                'driver',
-                'Водитель',
-                b.drivers.filter((d) => !b.crews.some((c) => c.driver_id === d.id)).map((d) => [d.id, d.name]),
-            ),
+            {
+                ...pick('driver', 'Водитель', []),
+                optionsFor: ({ available = '06:35', until = '15:00' }) => {
+                    const minutes = (value: string) => {
+                        const [h, m] = value.split(':').map(Number);
+                        return h * 60 + m;
+                    };
+                    const start = minutes(available),
+                        end = minutes(until);
+                    return b.drivers
+                        .filter(
+                            (d) =>
+                                start < end &&
+                                !b.crews.some((c) => c.driver_id === d.id) &&
+                                d.windows.some(
+                                    (w) =>
+                                        w.first <= Math.floor(start / 1440) && w.last >= Math.floor((end - 1) / 1440),
+                                ),
+                        )
+                        .map((d) => [d.id, d.name]);
+                },
+            },
             pick('location', 'Начальная остановка', stops),
             at('available', 'Готов с', 395),
             at('until', 'Окончание смены', 900),
@@ -448,6 +465,8 @@ export function Workshop({ b, open }: Tools) {
                                 </button>
                             ) : !o.finished_at ? (
                                 <button
+                                    disabled={!b.office.mechanics.some((m) => m.id === o.id && !m.issue)}
+                                    title="Для завершения назначь допущенного механика"
                                     onClick={() =>
                                         open(
                                             'Завершить наряд',
@@ -487,6 +506,7 @@ const movements: Option[] = [
     ['consume', 'Списать из резерва'],
     ['return', 'Вернуть со списания'],
     ['request', 'Заявка на поставку'],
+    ['withdraw', 'Отозвать заявку'],
     ['fulfill', 'Принять по заявке'],
 ];
 export function Stock({ b, open }: Tools) {
@@ -656,15 +676,23 @@ export function Sales({ b, open }: Tools) {
                                     pick('trip', 'Рейс', trips),
                                     pick('channel', 'Канал продажи', Object.entries(channels)),
                                     pick('method', 'Способ оплаты', Object.entries(payments)),
-                                    optional(
-                                        pick(
-                                            'tariff',
-                                            'Тариф вместо базового',
-                                            b.office.tariffs
-                                                .filter((t) => t.active && t.starts <= b.date && t.ends >= b.date)
-                                                .map((t) => [t.id, tariffLabel(b, t)]),
-                                        ),
-                                    ),
+                                    {
+                                        ...optional(pick('tariff', 'Тариф вместо базового', [])),
+                                        optionsFor: ({ trip }) => {
+                                            const route = b.trips.find(
+                                                (t) => t.id === Number(trip ?? trips[0]?.[0]),
+                                            )?.line_id;
+                                            return b.office.tariffs
+                                                .filter(
+                                                    (t) =>
+                                                        t.active &&
+                                                        t.starts <= b.date &&
+                                                        t.ends >= b.date &&
+                                                        (t.line_id == null || t.line_id === route),
+                                                )
+                                                .map((t) => [t.id, tariffLabel(b, t)]);
+                                        },
+                                    },
                                 ],
                                 'Фиксация продажи без внешнего списания денег.',
                             )

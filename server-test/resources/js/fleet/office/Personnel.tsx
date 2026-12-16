@@ -66,7 +66,16 @@ export function Personnel({ b, open }: Tools) {
             (state === 'all' ||
                 (state === 'active' ? x.position_id : state === 'issues' ? x.position_id && x.issue : !x.position_id)),
     );
-    const expiring = o.credentials.filter((c) => ['До 30 дней', 'Истёк'].includes(validity(c, b.date)));
+    const keyOf = (c: (typeof o.credentials)[number]) =>
+        JSON.stringify([c.employee_id, c.kind, c.title.trim().toLowerCase()]);
+    const current = new Map<string, (typeof o.credentials)[number]>();
+    for (const c of o.credentials) {
+        if (c.issued > b.date || (c.revoked_at && c.revoked_at <= b.date)) continue;
+        const key = keyOf(c),
+            prev = current.get(key);
+        if (!prev || c.issued > prev.issued || (c.issued === prev.issued && c.id > prev.id)) current.set(key, c);
+    }
+    const expiring = Array.from(current.values()).filter((c) => ['До 30 дней', 'Истёк'].includes(validity(c, b.date)));
     if (e)
         return (
             <>
@@ -527,7 +536,7 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                                 clock(x.start_min),
                                 clock(x.end_min),
                                 x.minutes,
-                                money(x.amount),
+                                x.amount == null ? '—' : money(x.amount),
                                 x.reviewer ?? '—',
                             ])}
                     />

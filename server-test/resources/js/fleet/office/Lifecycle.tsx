@@ -224,7 +224,13 @@ export function Courses({ b, open, employee }: Tools & { employee?: number }) {
                                                     'employee',
                                                     'Сотрудник',
                                                     staff(b).filter(
-                                                        ([id]) => !entries.some((x) => x.employee_id === id),
+                                                        ([id]) =>
+                                                            !o.enrollment.some(
+                                                                (x) =>
+                                                                    x.course_id === c.id &&
+                                                                    x.employee_id === id &&
+                                                                    x.status !== 'cancelled',
+                                                            ),
                                                     ),
                                                 ),
                                             ],

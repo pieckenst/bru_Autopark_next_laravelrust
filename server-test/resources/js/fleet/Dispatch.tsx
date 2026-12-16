@@ -47,7 +47,8 @@ function Timeline({ b }: { b: Board }) {
     const last = Math.ceil(Math.max(...b.trips.map((t) => t.end_min)) / 30) * 30;
     const span = last - first;
     const pct = (n: number) => String((n / span) * 100) + '%';
-    const ticks = Math.min(6, Math.ceil(span / 30));
+    const step = Math.max(30, Math.ceil(span / 180) * 30);
+    const ticks = Math.floor(span / step);
     return (
         <section className="panel timeline">
             <div className="row between">
@@ -60,8 +61,8 @@ function Timeline({ b }: { b: Board }) {
                         <small>Экипаж</small>
                         <div className="axis">
                             {Array.from({ length: ticks + 1 }, (_, i) => (
-                                <small key={i} style={{ left: pct((span * i) / ticks) }}>
-                                    {clock(first + Math.floor((span * i) / ticks))}
+                                <small key={i} style={{ left: pct(step * i) }}>
+                                    {clock(first + Math.floor(step * i))}
                                 </small>
                             ))}
                         </div>
@@ -71,7 +72,7 @@ function Timeline({ b }: { b: Board }) {
                             <b className={c.ban || c.service_issue ? 'danger' : ''}>
                                 №{c.number} {c.reserve && <small>рез.</small>}
                             </b>
-                            <div className="track" style={{ backgroundSize: pct(span / ticks) + ' 100%' }}>
+                            <div className="track" style={{ backgroundSize: pct(step) + ' 100%' }}>
                                 {b.trips
                                     .filter((t) => t.crew_id === c.id)
                                     .map((t) => (
@@ -114,7 +115,11 @@ function Controls({ b, open, t }: { t: Trip } & Tools) {
     const trip = t.id;
     const event = (kind: string, label: string) =>
         open(label + ' · ' + line(t), { type: 'event', kind, trip }, [
-            at('minute', 'Фактическое время', kind === 'arrive' ? t.end_min : t.start_min),
+            at(
+                'minute',
+                'Фактическое время',
+                kind === 'arrive' ? (t.departed != null && t.departed < t.end_min ? t.end_min : null) : t.start_min,
+            ),
             { ...field('note', kind === 'cancel' ? 'Причина отмены' : 'Примечание'), optional: kind !== 'cancel' },
         ]);
     if (t.departed != null) return <button onClick={() => event('arrive', 'Прибытие')}>Прибытие</button>;

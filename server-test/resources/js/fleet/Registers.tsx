@@ -5,7 +5,7 @@ import { Grid, Register, Status, day, optional } from './office/shared';
 
 export function Substitute({ b, open, crew }: Tools & { crew: Crew }) {
     const drivers: Option[] = b.drivers
-        .filter((d) => !d.issue && !b.crews.some((c) => c.driver_id === d.id))
+        .filter((d) => d.replacement_for.includes(crew.id) && !b.crews.some((c) => c.driver_id === d.id))
         .map((d) => [d.id, d.name]);
     const fixed = b.trips.some(
         (t) => t.crew_id === crew.id && (t.departed != null || (t.pinned && t.cancelled == null)),
@@ -122,7 +122,9 @@ export function Preventive({ b, open }: Tools) {
 }
 export function Technician({ b, open, order }: Tools & { order: Board['orders'][number] }) {
     const employee = b.office.mechanics.find((x) => x.id === order.id);
-    const options: Option[] = b.office.people.filter((e) => e.specialty === 'mechanic').map((e) => [e.id, e.name]);
+    const options: Option[] = b.office.technicians
+        .filter((e) => e.order_id === order.id)
+        .map((e) => [e.employee_id, e.name]);
     return (
         <div className="row">
             <small>Исполнитель · {employee?.name ?? 'не назначен'}</small>
@@ -149,6 +151,7 @@ export function Technician({ b, open, order }: Tools & { order: Board['orders'][
 const moves: Record<string, string> = {
     request: 'Заявка',
     receive: 'Приход',
+    withdraw: 'Отзыв заявки',
     fulfill: 'Поставка',
     consume: 'Списание',
     reserve: 'Резерв',
@@ -365,7 +368,7 @@ export function Consumption({ b, open }: Tools) {
                                             'Открыть ведомость повторно',
                                             { type: 'reopen_fuel', crew: c.id },
                                             [field('reason', 'Основание')],
-                                            'Предыдущая запись сохранится для аудита. Показание одометра останется в карточке автобуса.',
+                                            'Предыдущая запись сохранится для аудита. Одометр вернётся к подтверждённому показанию. До закрытия этой ведомости другие смены не смогут вносить топливо по этому автобусу.',
                                         )
                                     }
                                 >

@@ -127,6 +127,7 @@ export type Office = {
         remaining: number;
         days: number;
     })[];
+    technicians: { order_id: number; employee_id: number; name: string }[];
     mechanics: (Row & { name: string; issue: string | null })[];
     movements: (Row & {
         order_id: number | null;
@@ -185,6 +186,7 @@ export type Office = {
     contacts: (Link & { name: string; relation: string; phone: string; priority: boolean })[];
     rules: (Row & { kind: string; title: string; position_id: number })[];
     leave: (Link & {
+        applicant: number;
         kind: string;
         starts: string;
         ends: string;
@@ -201,8 +203,8 @@ export type Office = {
         pause: number;
         kind: string;
         note: string | null;
-        rate: number;
-        amount: number;
+        rate: number | null;
+        amount: number | null;
         approved_at: string | null;
         reviewer: string | null;
     })[];

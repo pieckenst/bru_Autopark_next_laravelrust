@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { type Tools, can, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
 type Cell = string | number;
+const displayCell = (v: Cell) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
 export function download(rows: Cell[][], name: string) {
     const escape = (v: Cell) => {
-        const text = String(v);
+        const text = displayCell(v);
         const safe = typeof v === 'string' && /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
         return '"' + safe.replaceAll('"', '""') + '"';
     };
@@ -23,7 +24,7 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
     const sum = (values: number[]) => values.reduce((a, n) => a + n, 0);
     if (mode === 'consumption') {
         const rows = b.office.consumption.filter((x) => !filter || x.crew_id === filter);
-        const liters = (ml: number) => String(ml / 1000).replace('.', ',');
+        const liters = (ml: number) => ml / 1000;
         return {
             title: 'Расход по закрытым ведомостям',
             headers: [
@@ -98,7 +99,8 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
     }
 
     if (mode === 'sales') {
-        const tickets = b.tickets.filter((t) => trips.some((trip) => trip.id === t.trip_id));
+        const ids = new Set(trips.map((t) => t.id));
+        const tickets = b.tickets.filter((t) => ids.has(t.trip_id));
         const counts = (label: string, items: typeof tickets) => {
             const refunds = items.filter((t) => t.refunded_at != null);
             const sold = sum(items.map((t) => t.fare)),
@@ -155,7 +157,7 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
                 '№' + number,
                 i?.defect ?? '—',
                 b.bays.find((x) => x.id === o.bay_id)?.name ?? '—',
-                i?.closed_at ? 'Допущен' : o.finished_at ? 'Контроль' : 'Ремонт',
+                !o.finished_at ? 'Ремонт' : i?.closed_at ? 'Допущен' : 'Контроль',
                 money(parts),
                 money(labor),
                 money(parts + labor),
@@ -216,8 +218,8 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             money(t.revenue),
         ]),
         totals: [
-            'Всего',
-            trips.length,
+            'Всего · ' + trips.length,
+            '',
             '',
             '',
             '',
@@ -232,11 +234,20 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
     };
 }
 export function Reports({ b }: Tools) {
-    const [mode, setMode] = useState('trips');
+    const [selected, setMode] = useState('trips');
     const [filter, setFilter] = useState(0);
     const sales = can(b, 'finance') || can(b, 'cashier'),
         fuel = can(b, 'finance') || can(b, 'dispatcher'),
         repair = can(b, 'finance') || can(b, 'mechanic');
+    const modes: Record<string, boolean> = {
+        trips: true,
+        sales,
+        repair,
+        fuel,
+        consumption: fuel,
+        month: can(b, 'finance'),
+    };
+    const mode = modes[selected] ? selected : 'trips';
     const all = mode === 'repair' || mode === 'month';
     const data = report(b, mode, filter);
     if (!sales && mode === 'trips') {
@@ -308,7 +319,7 @@ export function Reports({ b }: Tools) {
                             {rows.map((r, i) => (
                                 <tr key={i}>
                                     {r.map((v, j) => (
-                                        <td key={j}>{v}</td>
+                                        <td key={j}>{displayCell(v)}</td>
                                     ))}
                                 </tr>
                             ))}
@@ -316,7 +327,7 @@ export function Reports({ b }: Tools) {
                         <tfoot>
                             <tr>
                                 {totals.map((v, j) => (
-                                    <td key={j}>{v}</td>
+                                    <td key={j}>{displayCell(v)}</td>
                                 ))}
                             </tr>
                         </tfoot>

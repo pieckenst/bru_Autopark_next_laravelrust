@@ -115,18 +115,24 @@ const pages = [
     ['Мой профиль', CircleUserRound, Profile],
 ] as const;
 function visible(b: Board | undefined, index: number) {
-    if (!b) return index === 0;
-    const allowed: Record<number, string[]> = {
-        3: ['mechanic', 'stock', 'finance'],
-        4: ['stock', 'mechanic', 'finance'],
-        5: ['cashier', 'finance'],
-        7: ['audit'],
-        8: ['hr'],
-        9: ['hr'],
-        10: ['hr', 'time', 'approve_leave', 'approve_time', 'finance', 'control'],
-        11: ['admin'],
+    const name = pages[index][0];
+    if (!b) return name === 'Смена';
+    const allowed: Record<(typeof pages)[number][0], string[]> = {
+        Смена: [],
+        Назначения: [],
+        Автопарк: [],
+        Отчёты: [],
+        'Мой профиль': [],
+        Ремонт: ['mechanic', 'stock', 'finance'],
+        Склад: ['stock', 'mechanic', 'finance'],
+        Билеты: ['cashier', 'finance'],
+        Журнал: ['audit'],
+        Сотрудники: ['hr'],
+        Структура: ['hr'],
+        'Рабочее время': ['hr', 'time', 'approve_leave', 'approve_time', 'finance', 'control'],
+        Пользователи: ['admin'],
     };
-    return !allowed[index] || allowed[index].some((permission) => can(b, permission));
+    return !allowed[name].length || allowed[name].some((permission) => can(b, permission));
 }
 function Console({ user }: { user: string }) {
     const [page, setPage] = useState(0),
@@ -137,14 +143,18 @@ function Console({ user }: { user: string }) {
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
     const generation = useRef(0);
-    async function load(id?: number) {
+    async function load(id?: number, calculation?: number) {
         const n = ++generation.current;
         setLoading(true);
         setError('');
         try {
             const shifts = await request<Shift[]>(api);
             const current = id ?? shifts[0]?.id;
-            const next = current ? await request<Board>(api + '/' + current) : undefined;
+            const next = current
+                ? await request<Board>(
+                      api + '/' + current + (calculation == null ? '' : '/calculations/' + calculation),
+                  )
+                : undefined;
             if (generation.current === n) {
                 setList(shifts);
                 setBoard(next);
@@ -177,31 +187,31 @@ function Console({ user }: { user: string }) {
         if (!b) return;
         const { type, ...data } = command;
         const url = api + '/' + b.id;
-        let result: { id?: number } = {};
-        if (type === 'user_create') await request(url + '/users', { revision: b.revision, ...data });
+        let result: { id?: number; calculation?: number } = {};
+        if (type === 'user_create') await request(url + '/users', { revision: b.security_revision, ...data });
         else if (type === 'user_reset')
             await request(url + '/users/' + data.target + '/password', {
-                revision: b.revision,
+                revision: b.security_revision,
                 password: data.password,
             });
         else if (type === 'password') await request('/api/v1/password', data);
         else
-            result = await request<{ id?: number }>(url + '/operations', {
+            result = await request<{ id?: number; calculation?: number }>(url + '/operations', {
                 key,
                 revision: b.revision,
                 command: type === 'office' ? { type, change: data } : command,
             });
         edit(undefined);
-        if (command.type === 'calculate') setPage(1);
+        if (command.type === 'calculate') setPage(pages.findIndex(([name]) => name === 'Назначения'));
         if (command.type === 'approve' || command.type === 'shift') setPage(0);
         setNotice(
             command.type === 'calculate'
-                ? 'Расчёт сохранён'
+                ? 'Сохранён расчёт №' + result.calculation
                 : command.type === 'approve'
                   ? 'Новая версия плана утверждена'
                   : 'Операция выполнена',
         );
-        await load(command.type === 'shift' ? result.id : b.id);
+        await load(command.type === 'shift' ? result.id : b.id, result.calculation);
     }
     const [heading, , Panel] = pages[page];
     return (
@@ -214,13 +224,15 @@ function Console({ user }: { user: string }) {
                             visible(b, i) && (
                                 <button
                                     key={name}
-                                    data-group={i === 8 || i === 11 ? true : undefined}
+                                    data-group={name === 'Сотрудники' || name === 'Пользователи' ? true : undefined}
                                     aria-current={page === i ? 'page' : undefined}
                                     onClick={() => setPage(i)}
                                 >
                                     <Icon />
                                     {name}
-                                    {i === 3 && b?.incidents.some((x) => !x.closed_at) && <i className="dot" />}
+                                    {name === 'Ремонт' && b?.incidents.some((x) => !x.closed_at) && (
+                                        <i className="dot" />
+                                    )}
                                 </button>
                             ),
                     )}

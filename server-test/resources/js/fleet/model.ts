@@ -62,11 +62,17 @@ export type Board = Shift & {
     office: Office;
     role: string;
     revision: number;
+    security_revision: number;
     prep: number;
     crews: Crew[];
     trips: Trip[];
     buses: Bus[];
-    drivers: (Item & { license_until: string; issue: string | null })[];
+    drivers: (Item & {
+        windows: { first: number; last: number }[];
+        replacement_for: number[];
+        license_until: string;
+        issue: string | null;
+    })[];
     stops: Item[];
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
     transfers: { origin: number; destination: number; minutes: number; meters: number }[];
@@ -132,6 +138,7 @@ export type Field = {
     kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email';
     value?: string | number | boolean;
     options?: Option[];
+    optionsFor?: (values: Record<string, string>) => Option[];
     optional?: boolean;
 };
 export type Open = (title: string, command: Command, fields?: Field[], description?: string) => void;
@@ -201,35 +208,62 @@ export function status(b: Board, t: Trip) {
 }
 export const trouble = (s: string) => s === 'Нужна замена' || s === 'Без экипажа';
 export const api = '/api/v1/shifts';
+export class UncertainSave extends Error {
+    constructor(readonly retryable: boolean) {
+        super(
+            'Нет подтверждения от сервера. Изменения могли сохраниться. ' +
+                (retryable
+                    ? 'Можно повторить тот же запрос.'
+                    : 'Закрой окно и проверь результат перед новым действием.'),
+        );
+    }
+}
+class RequestError extends Error {}
 export async function request<T>(url: string, body?: object): Promise<T> {
     const token =
         document.cookie
             .split('; ')
             .find((x) => x.startsWith('XSRF-TOKEN='))
             ?.slice(11) ?? '';
-    const res = await fetch(url, {
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-XSRF-TOKEN': decodeURIComponent(token),
-        },
-        method: body ? 'POST' : 'GET',
-        body: body ? JSON.stringify(body) : undefined,
-        cache: 'no-store',
-    });
-    if (res.status === 401 || res.status === 419) {
-        window.location.reload();
-        throw new Error('Войди повторно');
-    }
-    if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { message?: string };
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+        const res = await fetch(url, {
+            signal: controller.signal,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-XSRF-TOKEN': decodeURIComponent(token),
+            },
+            method: body ? 'POST' : 'GET',
+            body: body ? JSON.stringify(body) : undefined,
+            cache: 'no-store',
+        });
+        if (res.status === 401 || res.status === 419) {
+            window.location.reload();
+            throw new RequestError('Войди повторно');
+        }
+        if (body && res.status >= 500) throw new UncertainSave(url.endsWith('/operations'));
+        if (!res.ok) {
+            const err = (await res.json().catch(() => ({}))) as { message?: string };
+            throw new RequestError(
+                res.status >= 500
+                    ? 'Ошибка сервера. Обнови данные и проверь журнал.'
+                    : res.status === 409
+                      ? 'Данные изменились. Закрой окно и обнови смену.'
+                      : err.message || 'Проверь данные операции',
+            );
+        }
+        return (await res.json()) as T;
+    } catch (error) {
+        if (error instanceof RequestError && !controller.signal.aborted) throw error;
+        if (body) throw new UncertainSave(url.endsWith('/operations'));
         throw new Error(
-            res.status >= 500
-                ? 'Ошибка сервера. Обнови данные и проверь журнал.'
-                : res.status === 409
-                  ? 'Данные изменились. Закрой окно и обнови смену.'
-                  : err.message || 'Проверь данные операции',
+            controller.signal.aborted
+                ? 'Сервер не ответил вовремя. Обнови данные.'
+                : 'Не удалось получить данные с сервера.',
         );
+    } finally {
+        clearTimeout(timeout);
     }
-    return (await res.json()) as T;
 }

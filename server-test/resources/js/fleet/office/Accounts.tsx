@@ -30,21 +30,21 @@ export function Accounts({ b, open }: Tools) {
         [role, choose] = useState('dispatcher'),
         [status, show] = useState('');
     const capability = (code: string) => o.capabilities.find((c) => c.code === code)?.label ?? code;
-    const linked = (u?: Account) =>
-        optional(
-            pick(
-                'employee',
-                'Личное дело',
-                o.people
-                    .filter(
-                        (e) =>
-                            (!e.dismissed || e.dismissed > o.today) &&
-                            !o.users.some((x) => x.id !== u?.id && x.employee_id === e.id),
-                    )
-                    .map((e) => [e.id, e.name + ' · ' + e.personnel_no]),
-                u?.employee_id ?? '',
-            ),
+    const linked = (u?: Account) => {
+        const selector = pick(
+            'employee',
+            'Личное дело',
+            o.people
+                .filter(
+                    (e) =>
+                        (e.id === u?.employee_id || !e.dismissed || e.dismissed > o.today) &&
+                        !o.users.some((x) => x.id !== u?.id && x.employee_id === e.id),
+                )
+                .map((e) => [e.id, e.name + ' · ' + e.personnel_no]),
+            u?.employee_id ?? '',
         );
+        return u?.employee_id == null ? optional(selector) : selector;
+    };
     const chooseRole = (value = 'employee') => pick('role', 'Роль в парке', choices(roles), value);
     const create = () =>
         open(
@@ -219,6 +219,27 @@ export function Accounts({ b, open }: Tools) {
                                             >
                                                 Завершить сессии
                                             </button>
+                                            {u.employee_id != null && (
+                                                <button
+                                                    className="danger"
+                                                    onClick={() =>
+                                                        open(
+                                                            'Отвязать личное дело · ' + u.name,
+                                                            office('membership', {
+                                                                target,
+                                                                employee: null,
+                                                                role: u.role,
+                                                                enabled: false,
+                                                                unlink: true,
+                                                            }),
+                                                            [],
+                                                            'Учётная запись будет заблокирована. Для восстановления доступа понадобится отдельное действие.',
+                                                        )
+                                                    }
+                                                >
+                                                    Отвязать и заблокировать
+                                                </button>
+                                            )}
                                             <button
                                                 className={u.enabled ? 'danger' : ''}
                                                 onClick={() =>

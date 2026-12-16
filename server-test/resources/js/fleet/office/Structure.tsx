@@ -14,8 +14,10 @@ const specialties: Record<string, string> = {
 export function Structure({ b, open }: Tools) {
     const o = b.office;
     const [tab, set] = useState('Штатное расписание');
-    const units = (exclude?: number): Option[] =>
-        o.departments.filter((x) => x.active && x.id !== exclude).map((x) => [x.id, x.code + ' · ' + x.name]);
+    const units = (exclude?: number, current?: number | null): Option[] =>
+        o.departments
+            .filter((x) => (x.active || x.id === current) && x.id !== exclude)
+            .map((x) => [x.id, x.code + ' · ' + x.name]);
     const department = (d?: Department) =>
         open(
             d ? 'Редактировать подразделение' : 'Новое подразделение',
@@ -23,7 +25,7 @@ export function Structure({ b, open }: Tools) {
             [
                 field('code', 'Код', d?.code),
                 field('name', 'Наименование', d?.name),
-                optional(pick('parent', 'Подчиняется', units(d?.id), d?.parent_id ?? '')),
+                optional(pick('parent', 'Подчиняется', units(d?.id, d?.parent_id), d?.parent_id ?? '')),
                 check('active', 'Действует', d?.active ?? true),
             ],
             'Закрыть подразделение можно после закрытия подчинённых подразделений и должностей.',

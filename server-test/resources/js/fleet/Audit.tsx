@@ -26,6 +26,9 @@ const fields: Record<string, string> = {
     bay: 'Пост',
     bus: 'Борт',
     part: 'Запчасть',
+    sku: 'Артикул',
+    unlink: 'Отвязка личного дела',
+    transfer: 'Перегон',
     qty: 'Количество',
     price: 'Цена',
     name: 'Название',
@@ -126,6 +129,7 @@ const names: Record<string, string> = {
     reserve: 'Резерв',
     consume: 'Списание',
     release: 'Снятие резерва',
+    withdraw: 'Отзыв заявки',
     fulfill: 'Поставка',
     request: 'Заявка',
     return: 'Возврат',
@@ -149,6 +153,10 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
                 return clock(v);
             if (['price', 'cost', 'hourly', 'labor', 'fare'].includes(k)) return money(v) + ' BYN';
             const lookup: Record<string, () => string | undefined> = {
+                origin: () => b.stops.find((s) => s.id === v)?.name,
+                destination: () => b.stops.find((s) => s.id === v)?.name,
+                location: () => b.stops.find((s) => s.id === v)?.name,
+                bay: () => b.bays.find((x) => x.id === v)?.name,
                 trip: () => b.trips.find((t) => t.id === v)?.label,
                 crew: () => b.crews.find((c) => c.id === v)?.number,
                 bus: () => b.buses.find((x) => x.id === v)?.number,
@@ -163,11 +171,32 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
         if (typeof v === 'string') {
             if (k === 'role') return roles[v] ?? v;
             if (k === 'capability') return b.office.capabilities.find((c) => c.code === v)?.label ?? v;
-            if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return date(v);
+            if (
+                [
+                    'date',
+                    'start',
+                    'end',
+                    'issued',
+                    'expires',
+                    'birth',
+                    'probation',
+                    'first',
+                    'last',
+                    'due_date',
+                    'license_until',
+                    'work_date',
+                ].includes(k) &&
+                /^\d{4}-\d{2}-\d{2}$/.test(v)
+            )
+                return date(v);
             return ['method', 'kind', 'status', 'channel'].includes(k) ? (names[v] ?? v) : v;
         }
         if (Array.isArray(v)) return v.map((id) => b.stops.find((s) => s.id === id)?.name ?? id).join(' → ');
-        return JSON.stringify(v);
+        if (v && typeof v === 'object')
+            return Object.entries(v)
+                .map(([field, value]) => (fields[field] ?? field) + ' · ' + display(field, value))
+                .join(', ');
+        return '—';
     }
     return (
         <dl className="audit">

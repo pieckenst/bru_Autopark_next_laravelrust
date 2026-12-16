@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { X, Plus, ChevronRight } from 'lucide-react';
-import type { Command, Field } from './model';
+import { UncertainSave, type Command, type Field } from './model';
 export type Editor = { title: string; command: Command; fields: Field[]; description?: string; key: string };
 function PathInput({ field }: { field: Field }) {
     const [nodes, setNodes] = useState<number[]>([]);
     const options = field.options ?? [];
     const select = useRef<HTMLSelectElement>(null);
+    const [selected, choose] = useState(Number(options[0]?.[0]));
+    useEffect(() => {
+        select.current?.setCustomValidity(
+            !field.optional && nodes.length < 2 ? 'Включи в маршрут минимум две остановки.' : '',
+        );
+    }, [nodes, field.optional]);
     return (
         <div className="path">
             <input type="hidden" name={field.name} value={nodes.join(',')} />
             <div className="row">
-                <select ref={select} aria-label="Остановка">
+                <select ref={select} onChange={(e) => choose(Number(e.target.value))} aria-label="Остановка">
                     {options.map(([id, n]) => (
                         <option key={id} value={id}>
                             {n}
@@ -19,8 +25,8 @@ function PathInput({ field }: { field: Field }) {
                 </select>
                 <button
                     type="button"
-                    disabled={!options.length}
-                    onClick={() => setNodes([...nodes, Number(select.current?.value)])}
+                    disabled={!options.length || selected === nodes.at(-1)}
+                    onClick={() => setNodes([...nodes, selected])}
                 >
                     <Plus />
                     Включить
@@ -47,7 +53,7 @@ function control(f: Field) {
     if (f.kind === 'path') return <PathInput field={f} />;
     if (f.options)
         return (
-            <select {...props}>
+            <select key={f.optionsFor ? f.options.map(([id]) => id).join() : f.name} {...props}>
                 {f.optional && <option value="">Не выбрано</option>}
                 {!f.optional && !f.options.length && <option value="">Нет доступных записей</option>}
                 {f.options.map(([id, n]) => (
@@ -64,7 +70,7 @@ function control(f: Field) {
                 type="password"
                 autoComplete={f.name === 'current_password' ? 'current-password' : 'new-password'}
                 minLength={f.name === 'current_password' ? 1 : 10}
-                maxLength={200}
+                maxLength={f.name === 'current_password' ? 200 : 72}
             />
         );
     if (f.kind === 'check') return <input type="checkbox" name={f.name} defaultChecked={!!f.value} />;
@@ -73,8 +79,10 @@ function control(f: Field) {
             <input
                 {...props}
                 placeholder="ЧЧ:ММ"
-                pattern="([0-3]?[0-9]|4[0-7]):[0-5][0-9]|48:00"
-                title="ЧЧ:ММ, после полуночи — 24:00 и далее"
+                pattern={
+                    f.name === 'available' ? '([0-3]?[0-9]|4[0-7]):[0-5][0-9]' : '([0-3]?[0-9]|4[0-7]):[0-5][0-9]|48:00'
+                }
+                title={f.name === 'available' ? 'ЧЧ:ММ, 00:00–47:59' : 'ЧЧ:ММ, 00:00–48:00'}
             />
         );
     return <input {...props} type={f.kind ?? 'text'} min={f.kind === 'number' ? 0 : undefined} maxLength={200} />;
@@ -106,6 +114,10 @@ export function Dialog({
     const ref = useRef<HTMLDialogElement>(null);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [values, setValues] = useState<Record<string, string>>({});
+    const fields = editor.fields.map((f) => (f.optionsFor ? { ...f, options: f.optionsFor(values) } : f));
+    const [pending, setPending] = useState<Command | null>();
+    const locked = busy || pending !== undefined;
     useEffect(() => {
         const el = ref.current;
         el?.showModal();
@@ -113,10 +125,10 @@ export function Dialog({
     }, []);
     async function submit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
-        if (busy) return;
+        if (busy || pending === null) return;
         const data = new FormData(e.currentTarget),
             cmd = { ...editor.command };
-        for (const f of editor.fields) cmd[f.name] = value(f, data);
+        for (const f of fields) cmd[f.name] = value(f, data);
         if ('confirm' in cmd) {
             if (cmd.password !== cmd.confirm) {
                 setError('Пароли не совпадают');
@@ -132,8 +144,9 @@ export function Dialog({
         setBusy(true);
         setError('');
         try {
-            await save(cmd, editor.key);
+            await save(pending ?? cmd, editor.key);
         } catch (err) {
+            if (err instanceof UncertainSave) setPending(err.retryable ? (pending ?? cmd) : null);
             setError((err as Error).message);
             setBusy(false);
         }
@@ -147,7 +160,18 @@ export function Dialog({
                 if (!busy) close();
             }}
         >
-            <form onSubmit={(e) => void submit(e)}>
+            <form
+                onChange={(e) => {
+                    const target = e.target;
+                    if (
+                        (target instanceof HTMLSelectElement || target instanceof HTMLInputElement) &&
+                        target.name &&
+                        target.type !== 'password'
+                    )
+                        setValues((v) => ({ ...v, [target.name]: target.value }));
+                }}
+                onSubmit={(e) => void submit(e)}
+            >
                 <div className="row between">
                     <h2 id="modal-heading">{editor.title}</h2>
                     <button className="icon" aria-label="Закрыть" type="button" disabled={busy} onClick={close}>
@@ -155,12 +179,17 @@ export function Dialog({
                     </button>
                 </div>
                 {editor.description && <p>{editor.description}</p>}
-                {editor.fields.map((f) => (
-                    <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
-                        {f.label}
-                        {control(f)}
-                    </label>
-                ))}
+                <fieldset disabled={locked} style={{ display: 'contents' }}>
+                    {fields.map((f) => (
+                        <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
+                            {f.label}
+                            {control(f)}
+                        </label>
+                    ))}
+                </fieldset>
+                {fields.some((f) => f.kind === 'password') && (
+                    <small>Новый пароль — минимум 10 символов, максимум 72 байта.</small>
+                )}
                 {editor.fields.some((f) => f.kind === 'clock') && (
                     <small>Для следующего дня укажи 24:30 вместо 00:30.</small>
                 )}
@@ -173,8 +202,8 @@ export function Dialog({
                     <button type="button" disabled={busy} onClick={close}>
                         Отмена
                     </button>
-                    <button className="primary" disabled={busy}>
-                        {busy ? 'Сохранение…' : 'Подтвердить'}
+                    <button className="primary" disabled={busy || pending === null}>
+                        {busy ? 'Сохранение…' : pending ? 'Повторить запрос' : 'Подтвердить'}
                     </button>
                 </div>
             </form>

@@ -40,7 +40,11 @@ export function Attendance({ b, open }: Tools) {
     const records = o.hours.filter((x) => match(x.employee_id));
     const sums = (xs: typeof records) =>
         xs.reduce(
-            (a, x) => ({ minutes: a.minutes + x.minutes, pause: a.pause + x.pause, amount: a.amount + x.amount }),
+            (a, x) => ({
+                minutes: a.minutes + x.minutes,
+                pause: a.pause + x.pause,
+                amount: a.amount + (x.amount ?? 0),
+            }),
             { minutes: 0, pause: 0, amount: 0 },
         );
     const approved = records.filter((x) => x.approved_at);
@@ -144,7 +148,7 @@ export function Attendance({ b, open }: Tools) {
                                         {l.reviewer} {l.decision}
                                     </small>
                                 </>,
-                                review && o.self !== l.employee_id ? (
+                                review && l.applicant !== o.uid && o.self !== l.employee_id ? (
                                     <div className="row">
                                         {l.status === 'pending' ? (
                                             <>
@@ -201,7 +205,7 @@ export function Attendance({ b, open }: Tools) {
                                 clock(h.start_min) + ' — ' + clock(h.end_min),
                                 h.pause + ' мин',
                                 clock(h.minutes),
-                                money(h.amount),
+                                h.amount == null ? '—' : money(h.amount),
                                 h.approved_at ? (
                                     <span className="badge green">{h.reviewer}</span>
                                 ) : (
@@ -246,7 +250,7 @@ export function Attendance({ b, open }: Tools) {
                         />
                         <p>
                             Подтверждено {approved.length} из {records.length} · {clock(total.minutes)} ч ·{' '}
-                            {money(total.amount)} BYN
+                            {approved.some((x) => x.amount == null) ? 'Сумма скрыта' : money(total.amount) + ' BYN'}
                         </p>
                     </section>
                 </>

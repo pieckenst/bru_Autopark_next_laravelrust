@@ -1,7 +1,7 @@
 import { Audit } from '../Audit';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Download, Printer } from 'lucide-react';
-import { pick, type Field, type Option, field, type Board, date, stamp } from '../model';
+import { api, request, pick, type Field, type Option, field, type Board, date, stamp } from '../model';
 import { download } from '../Reports';
 export const office = (action: string, data: Record<string, unknown> = {}) => ({ type: 'office', action, ...data });
 export const optional = (f: Field): Field => ({ ...f, optional: true });
@@ -86,14 +86,36 @@ const labels: Record<string, string> = {
     reset: 'Сброс пароля',
 };
 export function Events({ b, employee, security = false }: { b: Board; employee?: number; security?: boolean }) {
-    const entries = security
-        ? b.office.security
-        : b.office.events.filter((x) => !employee || x.employee_id === employee);
+    const [history, setHistory] = useState<{
+        board: Board;
+        employee: number;
+        rows?: Board['office']['events'];
+        error?: string;
+    }>();
+    useEffect(() => {
+        if (security || !employee) return;
+        let active = true;
+        request<Board['office']['events']>(api + '/' + b.id + '/employees/' + employee + '/history')
+            .then((rows) => {
+                if (active) setHistory({ board: b, employee, rows });
+            })
+            .catch((e: Error) => {
+                if (active) setHistory({ board: b, employee, error: e.message });
+            });
+        return () => {
+            active = false;
+        };
+    }, [b, employee, security]);
+    const current = history?.board === b && history.employee === employee ? history : undefined;
+    const entries = security ? b.office.security : employee ? current?.rows : b.office.events;
+    if (!entries) return <p role="status">{current?.error ?? 'Загрузка истории…'}</p>;
     return (
         <section className="panel">
             <div className="row between">
                 <h2>{security ? 'Аудит доступа' : 'Кадровый журнал'}</h2>
-                <small>Последние {security ? 200 : 500} операций парка</small>
+                <small>
+                    {employee ? 'Все операции сотрудника' : 'Последние ' + (security ? 200 : 500) + ' операций парка'}
+                </small>
             </div>
             {entries.length === 0 && <p>Записей пока нет.</p>}
             {entries.map((x) => (

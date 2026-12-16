@@ -847,6 +847,15 @@ nav {
     gap: 14px;
     cursor: pointer;
 }
+.account summary {
+    list-style: none;
+}
+.account summary::marker {
+    content: '';
+}
+.account summary::-webkit-details-marker {
+    display: none;
+}
 .account summary:before {
     content: '›';
     font-size: 20px;
