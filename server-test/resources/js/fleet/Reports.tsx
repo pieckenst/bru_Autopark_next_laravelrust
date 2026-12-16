@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
-import { type Tools, bus, date, stamp, stop, clock, money, status, line } from './model';
+import { type Tools, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
 type Cell = string | number;
 function download(rows: Cell[][], name: string) {
     const escape = (v: Cell) => {
@@ -16,66 +16,148 @@ function download(rows: Cell[][], name: string) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+type Report = { title: string; headers: string[]; rows: Cell[][]; totals: Cell[]; note: string };
+function report(b: Tools['b'], mode: string, filter: number): Report {
+    const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
+    const sum = (values: number[]) => values.reduce((a, n) => a + n, 0);
+    if (mode === 'sales') {
+        const tickets = b.tickets.filter((t) => trips.some((trip) => trip.id === t.trip_id));
+        const counts = (label: string, items: typeof tickets) => {
+            const refunds = items.filter((t) => t.refunded_at != null);
+            const sold = sum(items.map((t) => t.fare)),
+                back = sum(refunds.map((t) => t.fare));
+            return [
+                label,
+                items.length,
+                refunds.length,
+                items.length - refunds.length,
+                money(sold),
+                money(back),
+                money(sold - back),
+            ];
+        };
+        return {
+            title: 'Продажи по каналам',
+            headers: ['Канал', 'Выдано', 'Возвраты', 'Действует', 'Продано, BYN', 'Возвращено, BYN', 'Выручка, BYN'],
+            rows: Object.entries(channels).map(([id, name]) =>
+                counts(
+                    name,
+                    tickets.filter((t) => t.channel === id),
+                ),
+            ),
+            totals: counts('Всего', tickets),
+            note: 'Показаны продажи на рейсы выбранной смены с учётом всех проведённых возвратов. Борт определяется по действующему плану.',
+        };
+    }
+    if (mode === 'repair') {
+        const costs = b.orders
+            .filter((o) => o.starts.slice(0, 10) === b.date)
+            .map((o) => {
+                const i = b.incidents.find((i) => i.id === o.incident_id);
+                const number = b.buses.find((x) => x.id === i?.bus_id)?.number;
+                const parts = sum(b.balances.filter((x) => x.order_id === o.id).map((x) => x.cost));
+                const labor = o.labor_cost ?? 0;
+                return { o, i, number, parts, labor };
+            });
+        const parts = sum(costs.map((x) => x.parts)),
+            labor = sum(costs.map((x) => x.labor));
+        return {
+            title: 'Прямые затраты на ремонт',
+            headers: [
+                'Наряд',
+                'Борт',
+                'Неисправность',
+                'Пост',
+                'Состояние',
+                'Детали, BYN',
+                'Работы, BYN',
+                'Всего, BYN',
+            ],
+            rows: costs.map(({ o, i, number, parts, labor }) => [
+                o.id,
+                '№' + number,
+                i?.defect ?? '—',
+                b.bays.find((x) => x.id === o.bay_id)?.name ?? '—',
+                i?.closed_at ? 'Допущен' : o.finished_at ? 'Контроль' : 'Ремонт',
+                money(parts),
+                money(labor),
+                money(parts + labor),
+            ]),
+            totals: ['Всего', costs.length, '', '', '', money(parts), money(labor), money(parts + labor)],
+            note: 'По дате начала окна ремонта во всём парке. Детали учтены по списаниям за вычетом возвратов. Стоимость работы добавляется при закрытии наряда.',
+        };
+    }
+    if (mode === 'fuel') {
+        const fuels = b.fuel.filter((f) => !filter || f.crew_id === filter);
+        const norm = (f: (typeof fuels)[number]) => (b.crews.find((c) => c.id === f.crew_id)?.norm_ml_km ?? 0) * f.km;
+        return {
+            title: 'Заправки и пробег',
+            headers: ['Борт', 'Одометр, км', 'Пробег, км', 'Норма, л', 'Залито, л', 'Стоимость, BYN'],
+            rows: fuels.map((f) => [bus(b, f.crew_id), f.odometer, f.km, norm(f) / 1000, f.ml / 1000, money(f.cost)]),
+            totals: [
+                'Всего',
+                '',
+                sum(fuels.map((f) => f.km)),
+                sum(fuels.map(norm)) / 1000,
+                sum(fuels.map((f) => f.ml)) / 1000,
+                money(sum(fuels.map((f) => f.cost))),
+            ],
+            note: 'Норма рассчитана по пробегу. Заправленный объём не показывает фактический расход без остатков в баке.',
+        };
+    }
+    const deadhead = (t: (typeof trips)[number]) => (t.cancelled == null ? t.deadhead : 0);
+    return {
+        title: 'План и факт по рейсам',
+        headers: [
+            'Рейс',
+            'Откуда',
+            'Куда',
+            'Борт',
+            'План',
+            'Факт',
+            'Состояние',
+            'Подача, м',
+            'Продажи',
+            'Возвраты',
+            'BYN',
+        ],
+        rows: trips.map((t) => [
+            line(t),
+            stop(b, t.origin),
+            stop(b, t.destination),
+            bus(b, t.crew_id),
+            clock(t.start_min) + '–' + clock(t.end_min),
+            t.cancelled != null
+                ? clock(t.cancelled)
+                : t.departed == null
+                  ? '—'
+                  : clock(t.departed) + (t.arrived == null ? '' : '–' + clock(t.arrived)),
+            status(b, t),
+            deadhead(t),
+            t.sold,
+            t.refunds,
+            money(t.revenue),
+        ]),
+        totals: [
+            'Всего',
+            trips.length,
+            '',
+            '',
+            '',
+            trips.filter((t) => t.arrived != null).length,
+            'выполнено',
+            sum(trips.map(deadhead)),
+            sum(trips.map((t) => t.sold)),
+            sum(trips.map((t) => t.refunds)),
+            money(sum(trips.map((t) => t.revenue))),
+        ],
+        note: 'Подача по плану без отменённых рейсов. Сумма продаж учитывает возвраты.',
+    };
+}
 export function Reports({ b }: Tools) {
     const [mode, setMode] = useState('trips');
     const [filter, setFilter] = useState(0);
-    const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
-    const fuels = b.fuel.filter((f) => !filter || f.crew_id === filter);
-    const title = mode === 'trips' ? 'План и факт по рейсам' : 'Заправки и пробег';
-    const headers =
-        mode === 'trips'
-            ? ['Рейс', 'Откуда', 'Куда', 'Борт', 'План', 'Факт', 'Состояние', 'Подача, м', 'Продажи', 'Возвраты', 'BYN']
-            : ['Борт', 'Одометр, км', 'Пробег, км', 'Норма, л', 'Залито, л', 'Стоимость, BYN'];
-    const rows: Cell[][] =
-        mode === 'trips'
-            ? trips.map((t) => [
-                  line(t),
-                  stop(b, t.origin),
-                  stop(b, t.destination),
-                  bus(b, t.crew_id),
-                  clock(t.start_min) + '–' + clock(t.end_min),
-                  t.cancelled != null
-                      ? clock(t.cancelled)
-                      : t.departed == null
-                        ? '—'
-                        : clock(t.departed) + (t.arrived == null ? '' : '–' + clock(t.arrived)),
-                  status(b, t),
-                  t.cancelled == null ? t.deadhead : 0,
-                  t.sold,
-                  t.refunds,
-                  money(t.revenue),
-              ])
-            : fuels.map((f) => [
-                  bus(b, f.crew_id),
-                  f.odometer,
-                  f.km,
-                  ((b.crews.find((c) => c.id === f.crew_id)?.norm_ml_km ?? 0) * f.km) / 1000,
-                  f.ml / 1000,
-                  money(f.cost),
-              ]);
-    const totals: Cell[] =
-        mode === 'trips'
-            ? [
-                  'Всего',
-                  trips.length,
-                  '',
-                  '',
-                  '',
-                  trips.filter((t) => t.arrived != null).length,
-                  'выполнено',
-                  trips.reduce((a, t) => a + (t.cancelled == null ? t.deadhead : 0), 0),
-                  trips.reduce((a, t) => a + t.sold, 0),
-                  trips.reduce((a, t) => a + t.refunds, 0),
-                  money(trips.reduce((a, t) => a + t.revenue, 0)),
-              ]
-            : [
-                  'Всего',
-                  '',
-                  fuels.reduce((a, f) => a + f.km, 0),
-                  Number(rows.reduce((s, r) => s + Number(r[3]), 0).toFixed(3)),
-                  fuels.reduce((a, f) => a + f.ml, 0) / 1000,
-                  money(fuels.reduce((a, f) => a + f.cost, 0)),
-              ];
+    const { title, headers, rows, totals, note } = report(b, mode, filter);
     const caption =
         b.depot +
         ' · ' +
@@ -83,7 +165,7 @@ export function Reports({ b }: Tools) {
         ' · версия ' +
         (b.plans[0]?.version ?? 0) +
         ' · ' +
-        (filter ? bus(b, filter) : 'все автобусы');
+        (filter && mode !== 'repair' ? bus(b, filter) : 'все автобусы');
     return (
         <>
             <div className="row between heading no-print">
@@ -103,8 +185,15 @@ export function Reports({ b }: Tools) {
                 <select aria-label="Вид отчёта" value={mode} onChange={(e) => setMode(e.target.value)}>
                     <option value="trips">Рейсы</option>
                     <option value="fuel">Заправки</option>
+                    <option value="repair">Ремонт</option>
+                    <option value="sales">Продажи по каналам</option>
                 </select>
-                <select aria-label="Экипаж" value={filter} onChange={(e) => setFilter(Number(e.target.value))}>
+                <select
+                    disabled={mode === 'repair'}
+                    aria-label="Экипаж"
+                    value={mode === 'repair' ? 0 : filter}
+                    onChange={(e) => setFilter(Number(e.target.value))}
+                >
                     <option value={0}>Все автобусы</option>
                     {b.crews.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -143,11 +232,7 @@ export function Reports({ b }: Tools) {
                         </tfoot>
                     </table>
                 </div>
-                <p>
-                    {mode === 'trips'
-                        ? 'Подача по плану без отменённых рейсов. Сумма продаж учитывает возвраты.'
-                        : 'Норма рассчитана по пробегу. Заправленный объём не показывает фактический расход без остатков в баке.'}
-                </p>
+                <p>{note}</p>
             </section>
         </>
     );

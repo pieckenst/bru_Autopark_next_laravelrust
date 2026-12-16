@@ -780,3 +780,13 @@ nav button {
         min-width: 0;
     }
 }
+.report td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 62px;
+}
+@media print {
+    .report td {
+        min-width: 0;
+    }
+}
