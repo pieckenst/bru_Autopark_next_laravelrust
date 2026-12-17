@@ -1,4 +1,4 @@
-use crate::planning::Input;
+use crate::planning::{Alternatives, Input};
 use crate::{models::User, operations};
 use laravel::{db, prelude::*};
 use serde::Deserialize;
@@ -49,9 +49,10 @@ pub async fn history(
 
 async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<Response> {
     let mut board = db::query!(
-        "SELECT shift_board({id},{uid}) || CASE WHEN {calculation}::bigint IS NULL THEN jsonb_build_object()
-            ELSE jsonb_build_object('calculation',(SELECT to_jsonb(c)-'snapshot' FROM calculations c
-                WHERE c.id={calculation} AND c.shift_id=s.id)) END || jsonb_build_object(
+        "SELECT shift_board({id},{uid}) || jsonb_build_object(
+            'calculation',calc.proposal,'calculation_projection',calc.projection,
+            'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
+                THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id) END,
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
                 SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor
@@ -59,6 +60,10 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
                 ORDER BY o.id DESC LIMIT 100
             ) e))
             FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+            LEFT JOIN LATERAL (SELECT to_jsonb(c)-'snapshot' AS proposal,
+                planning_projection(c.snapshot,a.permissions,a.employee_id) AS projection
+                FROM calculations c WHERE c.shift_id=s.id AND ({calculation}::bigint IS NULL OR c.id={calculation})
+                ORDER BY c.id DESC LIMIT 1) calc ON true
             WHERE s.id={id} AND a.user_id={uid}"
     )
     .scalar::<Value>()
@@ -67,18 +72,40 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     if calculation.is_some() && board["calculation"].is_null() {
         laravel::abort!(404)
     }
+    let saved_projection = board.as_object_mut().and_then(|b| b.remove("calculation_projection"));
+    let dispatch_requirements = board.as_object_mut().and_then(|b| b.remove("dispatch_requirements"));
     board["drivers"] = board["office"]["drivers"].clone();
     if !board["trips"].is_array() {
         board["trips"] = serde_json::json!([]);
     }
-    let input = Input::deserialize(&board)?;
-    for (trip, issue) in board["trips"]
+    let mut input = Input::deserialize(&board)?;
+    let public_conflicts: Vec<_> = input
+        .conflicts()
+        .into_iter()
+        .map(|issue| issue.map(str::to_owned))
+        .collect();
+    // Dispatch must still flag assignments that cannot operate, without disclosing sales thresholds.
+    if let Some(requirements) = dispatch_requirements {
+        for trip in &mut input.trips {
+            if let Some(required) = requirements.get(trip.id.to_string()).and_then(Value::as_i64) {
+                trip.required = required;
+            }
+        }
+    }
+    for ((trip, public), actual) in board["trips"]
         .as_array_mut()
         .into_iter()
         .flatten()
+        .zip(public_conflicts)
         .zip(input.conflicts())
     {
-        trip["conflict"] = serde_json::to_value(issue)?;
+        trip["conflict"] = serde_json::to_value(actual.map(|issue| {
+            if public.as_deref() == Some(issue) {
+                issue
+            } else {
+                "нужна проверка назначения"
+            }
+        }))?;
     }
     let allowed = |permission: &str| {
         board["office"]["permissions"]
@@ -89,23 +116,24 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let sales = allowed("cashier") || money;
     let stock = allowed("stock") || allowed("mechanic") || money;
     let fuel = allowed("dispatcher") || money;
-    if !allowed("hr")
-        && !allowed("control")
-        && let Some(alternatives) = board["calculation"].get_mut("alternatives")
+    if (!sales || (!allowed("hr") && !allowed("control")))
+        && let Some(alternatives) = board.get_mut("calculation").and_then(|c| c.get_mut("alternatives"))
     {
-        // Saved proposal rows can describe several crews in a single reason.
-        for method in ["baseline", "greedy", "best"] {
-            if let Some(rows) = alternatives
-                .get_mut(method)
-                .and_then(|plan| plan["rows"].as_array_mut())
-            {
-                for row in rows {
-                    if let Some(reason) = row["reason"].as_str() {
-                        row["reason"] = reason.replace("нет предсменного допуска", "экипаж недоступен").into();
-                    }
+        let mut choices: Alternatives = serde_json::from_value(alternatives.clone())?;
+        let snapshot = saved_projection.and_then(|data| serde_json::from_value::<Input>(data).ok());
+        for plan in [&mut choices.baseline, &mut choices.greedy, &mut choices.best]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(input) = &snapshot {
+                input.project_reasons(plan, choices.allow_reserve);
+            } else {
+                for row in &mut plan.rows {
+                    row.reason = "Подробности недоступны".into();
                 }
             }
         }
+        *alternatives = serde_json::to_value(choices)?;
     }
     if !money && let Some(history) = board["history"].as_array_mut() {
         for entry in history {
@@ -115,12 +143,6 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     }
     if !sales {
         board["tickets"] = serde_json::json!([]);
-        for t in board["trips"].as_array_mut().into_iter().flatten() {
-            t["required"] = t["demand"].clone();
-            t["revenue"] = 0.into();
-            t["sold"] = 0.into();
-            t["refunds"] = 0.into();
-        }
     }
     if !stock {
         for k in ["parts", "balances", "orders"] {

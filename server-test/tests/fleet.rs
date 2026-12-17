@@ -358,7 +358,10 @@ async fn optimizer_preserves_pins_and_checks_missing_transfers_and_limits(app: A
     input.trips[0].pinned = false;
     let limited = input.solve(false, 0);
     assert!(limited.limited);
-    assert_eq!(limited.best.unwrap().score.missed, 1);
+    let best = limited.best.unwrap();
+    assert_eq!(best.score.missed, 1);
+    assert_eq!(input.validate(&best.rows, false), Some(best));
+    assert!(limited.baseline.is_some() && limited.greedy.is_some());
     let mut rows = input.solve(false, 10000).best.unwrap().rows;
     rows[0].deadhead = 0;
     assert!(input.validate(&rows, false).is_none());
@@ -400,9 +403,22 @@ async fn proposed_crew_requires_feasibility_and_explicit_approval(app: Applicati
         json!({"type":"calculate","reserve":false,
         "requested":{"trip":before["trips"][k]["id"],"crew":before["crews"][1]["id"]}})
     };
-    c.ok(request(1)).await;
+    let failed_id = c.ok(request(1)).await["calculation"].as_i64().unwrap();
     let failed = c.board().await;
     assert!(failed["calculation"]["alternatives"]["best"].is_null());
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    let filtered = c.board().await;
+    let saved_failed = app
+        .get(format!("/api/v1/shifts/{}/calculations/{failed_id}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    saved_failed.assert_ok();
+    for board in [&filtered, &saved_failed.json()] {
+        assert_eq!(board["calculation"]["alternatives"]["best"], Value::Null);
+        assert_eq!(board["calculation"]["alternatives"]["greedy"], Value::Null);
+        assert!(board.get("calculation_projection").is_none());
+    }
+    db::query!("UPDATE depot_access SET role='admin'").update().await?;
     let saved = c.ok(request(0)).await;
     let proposal = c.board().await;
     assert_eq!(proposal["trips"][0]["crew_id"], before["trips"][0]["crew_id"]);
@@ -1103,9 +1119,21 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
         json!({"action":"check","employee":emp,"passed":false,"note":"Не допущен"}),
     ))
     .await;
-    c.ok(json!({"type":"calculate","reserve":false})).await;
+    let other = b["crews"][2]["employee_id"].as_i64().unwrap();
+    db::query!("UPDATE employees SET scheduled=true WHERE id={other}")
+        .update()
+        .await?;
+    let unqualified = b["crews"][1]["employee_id"].as_i64().unwrap();
+    db::query!("UPDATE credentials SET revoked_at=current_date WHERE employee_id={unqualified} AND kind='license'")
+        .update()
+        .await?;
+    let saved_id = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
     let full = c.board().await;
     assert_eq!(full["crews"][0]["personnel_issue"], "нет предсменного допуска");
+    assert_eq!(full["crews"][2]["personnel_issue"], "вне рабочего графика");
+    assert_eq!(full["crews"][1]["personnel_issue"], "нет допуска · Категория D");
     assert!(
         full["calculation"]["alternatives"]
             .to_string()
@@ -1124,6 +1152,17 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
     let proposal = filtered["calculation"]["alternatives"].to_string();
     assert!(proposal.contains("экипаж недоступен"));
     assert!(!proposal.contains("нет предсменного допуска"));
+    assert!(!proposal.contains("вне рабочего графика"));
+    assert!(!proposal.contains("нет допуска · Категория D"));
+    assert_eq!(filtered["crews"][1]["personnel_issue"], "экипаж недоступен");
+    assert!(
+        filtered["drivers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["employee_id"] == unqualified && d["issue"] == "сотрудник недоступен")
+    );
+    assert_eq!(filtered["crews"][2]["personnel_issue"], "экипаж недоступен");
     assert_eq!(filtered["office"]["drivers"], filtered["drivers"]);
     assert_eq!(filtered["trips"][0]["required"], 1);
     assert_eq!(filtered["tickets"], json!([]));
@@ -1132,14 +1171,145 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
     assert!(hours["rate"].is_null() && hours["amount"].is_null());
     let people = filtered["office"]["people"].as_array().unwrap();
     assert!(people.iter().any(|e| e["id"] == emp && e["check"].is_null()));
-    db::query!("UPDATE depot_access SET employee_id={emp}").update().await?;
+    assert!(
+        people
+            .iter()
+            .any(|e| e["id"] == unqualified && e["issue"] == "сотрудник недоступен")
+    );
+    db::query!("UPDATE depot_access SET role='hr'").update().await?;
+    let hr = c.board().await;
+    assert_eq!(hr["crews"][1]["personnel_issue"], "нет допуска · Категория D");
+    assert!(
+        hr["calculation"]["alternatives"]
+            .to_string()
+            .contains("вне рабочего графика")
+    );
+    assert_eq!(hr["trips"][0]["required"], 1);
+    db::query!("UPDATE depot_access SET role='viewer',employee_id={emp}")
+        .update()
+        .await?;
     let own = c.board().await;
     assert_eq!(own["crews"][0]["personnel_issue"], "нет предсменного допуска");
     assert_eq!(own["office"]["checks"][0]["passed"], false);
+    let own_proposal = own["calculation"]["alternatives"].to_string();
+    assert!(own_proposal.contains("нет предсменного допуска"));
+    assert!(!own_proposal.contains("вне рабочего графика"));
+    // The historical explanation must not be reconstructed from today's crew/check records.
+    db::query!("UPDATE duty_checks SET passed=true WHERE employee_id={emp}")
+        .update()
+        .await?;
+    assert!(c.board().await["crews"][0]["personnel_issue"].is_null());
+    let historical = app
+        .get(format!("/api/v1/shifts/{}/calculations/{saved_id}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    historical.assert_ok();
+    assert!(
+        historical.json()["calculation"]["alternatives"]
+            .to_string()
+            .contains("нет предсменного допуска")
+    );
+    assert!(historical.json().get("calculation_projection").is_none());
     app.get(format!("/api/v1/shifts/{}/employees/{emp}/history", c.sid))
         .acting_as(&c.user)
         .await
         .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn saved_and_active_planning_diagnostics_respect_sales_permissions(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let before = c.board().await;
+    let trip = before["trips"][0]["id"].as_i64().unwrap();
+    db::query!("UPDATE trips SET demand=1 WHERE id={trip}").update().await?;
+    for _ in 0..2 {
+        c.ok(json!({"type":"sell","channel":"qr","trip":trip})).await;
+    }
+    db::query!("UPDATE buses SET capacity=1").update().await?;
+    let saved = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    let full = c.board().await;
+    assert_eq!(full["trips"][0]["required"], 2);
+    assert_eq!(full["trips"][0]["conflict"], "мало мест");
+    let original = &full["calculation"]["alternatives"];
+    assert!(
+        original["best"]["rows"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("мало мест")
+    );
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    let viewer = c.board().await;
+    assert_eq!(viewer["trips"][0]["required"], 1);
+    assert!(viewer["trips"][0]["conflict"].is_null());
+    let saved_response = app
+        .get(format!("/api/v1/shifts/{}/calculations/{saved}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    saved_response.assert_ok();
+    for board in [&viewer, &saved_response.json()] {
+        assert!(board.get("calculation_projection").is_none() && board.get("dispatch_requirements").is_none());
+        assert!(board["calculation"].get("snapshot").is_none());
+        let public = &board["calculation"]["alternatives"];
+        for method in ["baseline", "greedy", "best"] {
+            assert_eq!(public[method]["score"], original[method]["score"]);
+            let row = &public[method]["rows"][0];
+            assert_eq!(row["crew_id"], original[method]["rows"][0]["crew_id"]);
+            assert!(!row["reason"].as_str().unwrap().contains("мало мест"));
+        }
+    }
+    db::query!("UPDATE depot_access SET role='dispatcher'").update().await?;
+    let dispatcher = c.board().await;
+    assert_eq!(dispatcher["trips"][0]["conflict"], "нужна проверка назначения");
+    assert_eq!(dispatcher["trips"][0]["required"], 1);
+    db::query!("UPDATE depot_access SET role='cashier'").update().await?;
+    let cashier = c.board().await;
+    assert_eq!(cashier["trips"][0]["required"], 2);
+    assert!(
+        cashier["calculation"]["alternatives"]["best"]["rows"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("мало мест")
+    );
+    // A previous calculation must keep its own snapshot even after a new feasible plan exists.
+    db::query!("UPDATE depot_access SET role='admin'").update().await?;
+    db::query!("UPDATE buses SET capacity=90").update().await?;
+    let newer = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    assert_ne!(saved, newer);
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    assert_eq!(c.board().await["calculation"]["id"], newer);
+    let older = app
+        .get(format!("/api/v1/shifts/{}/calculations/{saved}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    older.assert_ok();
+    assert_eq!(older.json()["calculation"]["id"], saved);
+    assert_eq!(
+        older.json()["calculation"]["alternatives"]["best"]["score"],
+        original["best"]["score"]
+    );
+    assert!(
+        !older.json()["calculation"]["alternatives"]["best"]["rows"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("мало мест")
+    );
+    db::query!("UPDATE depot_access SET role='cashier'").update().await?;
+    let older = app
+        .get(format!("/api/v1/shifts/{}/calculations/{saved}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    older.assert_ok();
+    assert!(
+        older.json()["calculation"]["alternatives"]["best"]["rows"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("мало мест")
+    );
     Ok(())
 }
 

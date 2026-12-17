@@ -106,15 +106,26 @@ struct Position {
     stop: i64,
     ready: i64,
     used: bool,
+    latest_departure: Option<i64>,
 }
 impl Input {
     fn positions(&self) -> Vec<Position> {
+        let mut latest = HashMap::<i64, i64>::new();
+        for t in &self.trips {
+            if let (Some(crew), Some(minute)) = (t.crew_id, t.departed) {
+                latest
+                    .entry(crew)
+                    .and_modify(|m| *m = (*m).max(minute))
+                    .or_insert(minute);
+            }
+        }
         self.crews
             .iter()
             .map(|c| Position {
                 stop: c.location,
                 ready: c.available,
                 used: false,
+                latest_departure: latest.get(&c.id).copied(),
             })
             .collect()
     }
@@ -124,11 +135,7 @@ impl Input {
             return Ok(t.deadhead);
         }
         // An earlier unstarted trip must never be inserted ahead of an already recorded departure.
-        if self
-            .trips
-            .iter()
-            .any(|past| past.crew_id == Some(c.id) && past.departed.is_some_and(|m| m >= t.start_min))
-        {
+        if p.latest_departure.is_some_and(|m| m >= t.start_min) {
             return Err("уже есть более позднее отправление");
         }
         if c.ban.is_some() {
@@ -222,24 +229,15 @@ impl Input {
     }
     // Replay the submitted assignment list independently of the search, recomputing cost and feasibility.
     pub fn validate(&self, rows: &[Row], allow: bool) -> Option<Plan> {
-        self.validate_plan(rows, allow, self.requested, None)
+        self.validate_plan(rows, allow, self.requested)
     }
-    fn validate_plan(
-        &self,
-        rows: &[Row],
-        allow: bool,
-        requested: Option<RequestCrew>,
-        deadline: Option<Instant>,
-    ) -> Option<Plan> {
+    fn validate_plan(&self, rows: &[Row], allow: bool, requested: Option<RequestCrew>) -> Option<Plan> {
         if rows.len() != self.trips.len() {
             return None;
         }
         let mut pos = self.positions();
         let mut plan = Plan::default();
         for (t, r) in self.trips.iter().zip(rows) {
-            if deadline.is_some_and(|d| Instant::now() >= d) {
-                return None;
-            }
             if r.trip_id != t.id || ((self.fixed(t) || t.cancelled.is_some()) && r.crew_id != t.crew_id) {
                 return None;
             }
@@ -251,40 +249,78 @@ impl Input {
             if row.deadhead != r.deadhead {
                 return None;
             }
-            if i.is_none() && t.cancelled.is_none() {
-                let mut reasons = Vec::with_capacity(self.crews.len());
-                for (c, p) in self.crews.iter().zip(&pos) {
-                    if deadline.is_some_and(|d| Instant::now() >= d) {
-                        return None;
-                    }
-                    reasons.push(format!(
-                        "№{} — {}",
-                        c.number,
-                        self.leg(c, *p, t, allow).err().unwrap_or("доступен, не назначен")
-                    ));
-                }
-                let reasons = reasons.join(", ");
-                row.reason = if reasons.is_empty() {
-                    "Нет экипажей".into()
-                } else {
-                    reasons
-                };
-            }
-            if row.crew_id != t.crew_id
-                && let Some(old) = self.crews.iter().position(|c| Some(c.id) == t.crew_id)
-                && i.is_some()
-            {
-                let problem = self
-                    .leg(&self.crews[old], pos[old], t, allow)
-                    .err()
-                    .unwrap_or("перераспределение");
-                row.reason = format!("Заменён №{} — {}", self.crews[old].number, problem);
-            }
+            self.describe_row(t, &mut row, i, &pos, allow, false);
             self.advance(t, &row, i, &mut pos, &mut plan.score);
             plan.rows.push(row);
         }
         Some(plan)
     }
+    // Explanations use the subject's projection of the saved inputs, not stored free-form text.
+    fn describe_row(&self, t: &Trip, row: &mut Row, i: Option<usize>, pos: &[Position], allow: bool, projected: bool) {
+        row.reason = if t.cancelled.is_some() {
+            "Рейс отменён".into()
+        } else if i.is_none() {
+            let reasons = self
+                .crews
+                .iter()
+                .zip(pos)
+                .map(|(c, p)| {
+                    format!(
+                        "№{} — {}",
+                        c.number,
+                        self.leg(c, *p, t, allow).err().unwrap_or(if projected {
+                            "доступен по открытым данным, не назначен"
+                        } else {
+                            "доступен, не назначен"
+                        })
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            if reasons.is_empty() {
+                "Нет экипажей".into()
+            } else {
+                reasons
+            }
+        } else if row.crew_id != t.crew_id {
+            if let Some(old) = self.crews.iter().position(|c| Some(c.id) == t.crew_id) {
+                let problem = self
+                    .leg(&self.crews[old], pos[old], t, allow)
+                    .err()
+                    .unwrap_or("перераспределение");
+                format!("Заменён №{} — {}", self.crews[old].number, problem)
+            } else {
+                "Новое назначение".into()
+            }
+        } else {
+            String::new()
+        };
+    }
+
+    /// Keep the persisted assignments and score, but rebuild explanations against projected inputs.
+    pub(crate) fn project_reasons(&self, plan: &mut Plan, allow: bool) {
+        // Fail closed on an incompatible historical snapshot, rather than returning private text.
+        for row in &mut plan.rows {
+            row.reason = "Подробности недоступны".into();
+        }
+        if plan.rows.len() != self.trips.len()
+            || plan
+                .rows
+                .iter()
+                .zip(&self.trips)
+                .any(|(r, t)| r.trip_id != t.id || r.crew_id.is_some_and(|id| !self.crews.iter().any(|c| c.id == id)))
+        {
+            return;
+        }
+        let mut pos = self.positions();
+        let mut score = Score::default();
+        for (t, row) in self.trips.iter().zip(&mut plan.rows) {
+            let i = row.crew_id.and_then(|id| self.crews.iter().position(|c| c.id == id));
+            self.describe_row(t, row, i, &pos, allow, true);
+            self.advance(t, row, i, &mut pos, &mut score);
+        }
+    }
+
     fn advance(&self, t: &Trip, r: &Row, i: Option<usize>, pos: &mut [Position], score: &mut Score) {
         if t.cancelled.is_some() {
             return;
@@ -293,14 +329,14 @@ impl Input {
         score.meters += r.deadhead;
         if let Some(i) = i {
             score.reserves += usize::from(self.crews[i].reserve && !pos[i].used);
-            pos[i] = Self::after_trip(t);
+            pos[i] = Self::after_trip(t, pos[i].latest_departure);
         } else {
             score.missed += 1
         }
     }
     fn first_fit(&self, base: bool, allow: bool, deadline: Instant) -> Option<Plan> {
         let requested = if base { None } else { self.requested };
-        let mut rows = vec![];
+        let mut plan = Plan::default();
         let mut pos = self.positions();
         for t in &self.trips {
             if Instant::now() >= deadline {
@@ -310,10 +346,10 @@ impl Input {
                 .options(t, base)
                 .take_while(|_| Instant::now() < deadline)
                 .find_map(|i| self.row(t, i, &pos, allow, requested).map(|r| (i, r)))?;
-            self.advance(t, &r, i, &mut pos, &mut Score::default());
-            rows.push(r);
+            self.advance(t, &r, i, &mut pos, &mut plan.score);
+            plan.rows.push(r);
         }
-        self.validate_plan(&rows, allow, requested, Some(deadline))
+        Some(plan)
     }
     pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
         self.solve_until(allow, budget, Self::deadline())
@@ -338,13 +374,18 @@ impl Input {
                 .cloned(),
         };
         search.visit(&mut self.positions(), &mut vec![], Score::default());
+        // All rows in these candidates were checked during construction. Replay only the final
+        // candidates, outside the search deadline, so diagnostics cannot discard a complete plan.
+        let baseline = baseline.and_then(|p| self.validate_plan(&p.rows, allow, None));
+        let greedy = greedy.and_then(|p| self.validate(&p.rows, allow));
+        let best = search.best.and_then(|p| self.validate(&p.rows, allow));
         Alternatives {
             active_trips: self.trips.iter().filter(|t| t.cancelled.is_none()).count(),
             allow_reserve: allow,
             requested: self.requested,
             baseline,
             greedy,
-            best: search.best,
+            best,
             visited: search.visited,
             limited: search.limited,
         }
@@ -370,13 +411,10 @@ impl Search<'_> {
             return;
         }
         let Some(t) = self.input.trips.get(rows.len()) else {
-            if let Some(p) = self
-                .input
-                .validate_plan(rows, self.allow, self.input.requested, Some(self.deadline))
-            {
-                self.best = Some(p)
-            }
-            self.limited |= Instant::now() >= self.deadline;
+            self.best = Some(Plan {
+                rows: rows.clone(),
+                score,
+            });
             return;
         };
         let input = self.input;
@@ -421,28 +459,36 @@ impl Input {
             let problem = self.leg(&self.crews[i], pos[i], t, true).err();
             issues.push(problem);
             if problem.is_none() {
-                pos[i] = Self::after_trip(t);
+                pos[i] = Self::after_trip(t, pos[i].latest_departure);
             }
         }
         issues
     }
-    fn after_trip(t: &Trip) -> Position {
+    fn after_trip(t: &Trip, latest_departure: Option<i64>) -> Position {
         Position {
             stop: t.destination,
             ready: t
                 .arrived
                 .unwrap_or_else(|| t.departed.map_or(t.end_min, |m| m + t.end_min - t.start_min)),
             used: true,
+            latest_departure,
         }
     }
     pub fn can_depart(&self, trip: &Trip, minute: i64) -> bool {
         let Some(c) = self.crews.iter().find(|c| Some(c.id) == trip.crew_id) else {
             return false;
         };
+        let latest_departure = self
+            .trips
+            .iter()
+            .filter(|t| t.crew_id == trip.crew_id)
+            .filter_map(|t| t.departed)
+            .max();
         let mut p = Position {
             stop: c.location,
             ready: c.available,
             used: false,
+            latest_departure,
         };
         for t in self
             .trips
@@ -458,6 +504,7 @@ impl Input {
                     stop: t.destination,
                     ready: end,
                     used: true,
+                    latest_departure,
                 };
             } else if t.start_min < trip.start_min {
                 return false;
