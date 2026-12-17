@@ -1654,3 +1654,45 @@ async fn reassigned_predecessor_no_longer_blocks_original_crew(app: Application)
     assert_eq!(c.board().await["trips"][2]["departed"], 476);
     Ok(())
 }
+
+#[laravel::test]
+async fn approved_calculation_remains_linked_to_its_plan_version(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let first = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    let approve =
+        |calculation| json!({"type":"approve","method":"best","calculation":calculation,"reason":"Проверка версии"});
+    c.ok(approve(first)).await;
+    let active = c.board().await;
+    assert_eq!(active["calculation"]["id"], first);
+    assert_eq!(active["calculation"]["revision"], 1);
+    assert_eq!(active["revision"], 2);
+    assert_eq!(active["plans"][0]["calculation_id"], first);
+    assert_eq!(active["plans"][0]["version"], 2);
+    assert_eq!(active["plans"][0]["method"], "best");
+    c.post(approve(first), 409).await;
+    let second = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    let competing = c.ok(json!({"type":"calculate","reserve":true})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    c.ok(approve(second)).await;
+    let latest = c.board().await;
+    assert_eq!(latest["calculation"]["id"], competing);
+    assert_eq!(latest["calculation"]["revision"], 2);
+    assert_eq!(latest["revision"], 3);
+    assert_eq!(latest["plans"][0]["calculation_id"], second);
+    c.post(approve(competing), 409).await;
+    let history = app
+        .get(format!("/api/v1/shifts/{}/calculations/{first}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    history.assert_ok();
+    assert_eq!(history.json()["calculation"]["id"], first);
+    assert_eq!(history.json()["plans"][0]["version"], 3);
+    assert_eq!(history.json()["plans"][1]["calculation_id"], first);
+    assert_eq!(history.json()["plans"][1]["version"], 2);
+    Ok(())
+}

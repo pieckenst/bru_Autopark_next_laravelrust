@@ -202,8 +202,9 @@ function Console({ user }: { user: string }) {
                 command: type === 'office' ? { type, change: data } : command,
             });
         edit(undefined);
-        if (command.type === 'calculate') setPage(pages.findIndex(([name]) => name === 'Назначения'));
-        if (command.type === 'approve' || command.type === 'shift') setPage(0);
+        if (command.type === 'calculate' || command.type === 'approve')
+            setPage(pages.findIndex(([name]) => name === 'Назначения'));
+        if (command.type === 'shift') setPage(0);
         setNotice(
             command.type === 'calculate'
                 ? 'Сохранён расчёт №' + result.calculation
@@ -211,7 +212,11 @@ function Console({ user }: { user: string }) {
                   ? 'Новая версия плана утверждена'
                   : 'Операция выполнена',
         );
-        await load(command.type === 'shift' ? result.id : b.id, result.calculation);
+        const reviewedCalculation =
+            command.type === 'approve' && typeof command.calculation === 'number'
+                ? command.calculation
+                : result.calculation;
+        await load(command.type === 'shift' ? result.id : b.id, reviewedCalculation);
     }
     const [heading, , Panel] = pages[page];
     return (

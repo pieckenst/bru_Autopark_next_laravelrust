@@ -21,7 +21,14 @@ import {
     stamp,
 } from './model';
 
-function Calculate({ b, open }: Tools) {
+type PlanningTools = {
+    b: Pick<Board, 'calculation' | 'plans' | 'revision' | 'crews' | 'trips' | 'role'> & {
+        office: Pick<Board['office'], 'permissions'>;
+    };
+    open: Tools['open'];
+};
+
+function Calculate({ b, open }: PlanningTools) {
     if (!can(b, 'dispatcher')) return null;
     return (
         <button
@@ -319,10 +326,13 @@ export function Dispatch({ b, open }: Tools) {
         </>
     );
 }
-export function Planning({ b, open }: Tools) {
+export function Planning({ b, open }: PlanningTools) {
     const calc = b.calculation,
         sol = calc?.alternatives;
-    const stale = calc?.revision !== b.revision;
+    const approved = calc ? b.plans.find((p) => p.calculation_id === calc.id) : undefined;
+    const currentPlan = b.plans[0];
+    const activeApproval = approved && approved.version === currentPlan?.version;
+    const stale = Boolean(calc && !approved && calc.revision !== b.revision);
     const active = sol?.active_trips ?? b.trips.filter((t) => t.cancelled == null).length;
     return (
         <>
@@ -386,15 +396,24 @@ export function Planning({ b, open }: Tools) {
                             {bus(b, sol.requested.crew)}
                         </div>
                     )}
-                    {stale && (
-                        <p className="alert">Смена изменилась после расчёта. Для нового утверждения пересчитай план.</p>
-                    )}
+                    {approved ? (
+                        <p className="row">
+                            <span className={'badge' + (activeApproval ? ' green' : '')}>
+                                Расчёт утверждён · версия {approved.version}
+                            </span>
+                            {activeApproval
+                                ? 'Действующая версия плана'
+                                : 'Сейчас действует версия ' + currentPlan.version}
+                        </p>
+                    ) : stale ? (
+                        <p className="alert">Данные парка изменились после расчёта. Для утверждения пересчитай план.</p>
+                    ) : null}
                     <div className="comparison">
                         {(['baseline', 'greedy', 'best'] as const).map((method) => {
                             const p = sol[method];
                             return (
                                 <section key={method} className={'panel ' + (method === 'best' ? 'best' : '')}>
-                                    <h2>{methods[method]}</h2>
+                                    <h2>{method === 'baseline' ? 'Проверка прежнего плана' : methods[method]}</h2>
                                     {p ? (
                                         <>
                                             <strong className="big">
@@ -417,7 +436,12 @@ export function Planning({ b, open }: Tools) {
                                                     )}
                                                 </div>
                                             ))}
-                                            {method !== 'baseline' && can(b, 'dispatcher') && (
+                                            {approved?.method === method && (
+                                                <span className={'badge' + (activeApproval ? ' green' : '')}>
+                                                    Выбран при утверждении
+                                                </span>
+                                            )}
+                                            {!approved && method !== 'baseline' && can(b, 'dispatcher') && (
                                                 <button
                                                     disabled={stale}
                                                     className={method === 'best' ? 'primary' : ''}

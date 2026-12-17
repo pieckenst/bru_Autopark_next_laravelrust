@@ -77,7 +77,14 @@ export type Board = Shift & {
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
     transfers: { origin: number; destination: number; minutes: number; meters: number }[];
     calculation: { id: number; alternatives: Alternatives; revision: number } | null;
-    plans: { version: number; method: string; reason: string; created_at: string; rows: Assignment[] }[];
+    plans: {
+        version: number;
+        calculation_id: number | null;
+        method: string;
+        reason: string;
+        created_at: string;
+        rows: Assignment[];
+    }[];
     incidents: {
         id: number;
         bus_id: number;
@@ -167,9 +174,10 @@ export const money = (n: number) => (n / 100).toFixed(2).replace('.', ',');
 export const km = (n: number) => String(n / 1000).replace('.', ',') + ' км';
 export const date = (iso: string) => iso.slice(0, 10).split('-').reverse().join('.');
 export const stamp = (iso: string) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
-export const can = (b: Board, role: string) => b.role === 'admin' || b.office.permissions.includes(role);
+export const can = (b: { role: string; office: Pick<Office, 'permissions'> }, role: string) =>
+    b.role === 'admin' || b.office.permissions.includes(role);
 export const stop = (b: Board, id: number) => b.stops.find((s) => s.id === id)?.name ?? '—';
-export const bus = (b: Board, id: number | null) =>
+export const bus = (b: Pick<Board, 'crews'>, id: number | null) =>
     id == null ? '—' : '№' + (b.crews.find((c) => c.id === id)?.number ?? '—');
 export const line = (t: Trip) => t.code + ' · ' + t.label;
 export const channels: Record<string, string> = {
