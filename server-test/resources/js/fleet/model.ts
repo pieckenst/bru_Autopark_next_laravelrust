@@ -176,7 +176,7 @@ export const date = (iso: string) => iso.slice(0, 10).split('-').reverse().join(
 export const stamp = (iso: string) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 export const can = (b: { role: string; office: Pick<Office, 'permissions'> }, role: string) =>
     b.role === 'admin' || b.office.permissions.includes(role);
-export const stop = (b: Board, id: number) => b.stops.find((s) => s.id === id)?.name ?? '—';
+export const stop = (b: Pick<Board, 'stops'>, id: number) => b.stops.find((s) => s.id === id)?.name ?? '—';
 export const bus = (b: Pick<Board, 'crews'>, id: number | null) =>
     id == null ? '—' : '№' + (b.crews.find((c) => c.id === id)?.number ?? '—');
 export const line = (t: Trip) => t.code + ' · ' + t.label;
@@ -205,7 +205,7 @@ export const methods: Record<string, string> = {
     greedy: 'Первый подходящий',
     best: 'Поиск по цепочкам',
 };
-export function status(b: Board, t: Trip) {
+export function status(b: Pick<Board, 'crews'>, t: Trip) {
     const crew = b.crews.find((c) => c.id === t.crew_id);
     if (t.cancelled != null) return 'Отменён';
     if (t.arrived != null) return 'Завершён';

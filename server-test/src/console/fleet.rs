@@ -30,12 +30,12 @@ async fn credentials(console: &mut Console) -> laravel::Result<(String, String)>
     Ok((email, password))
 }
 
-/// Создать отдельный учебный парк и его администратора
+/// Создать отдельный демонстрационный парк и его администратора
 #[command("fleet:demo")]
 pub async fn demo(console: &mut Console) -> laravel::Result<()> {
     let (email, password) = credentials(console).await?;
     crate::seeders::demo(&email, &password).await?;
-    console.success("Учебный парк создан");
+    console.success("Демонстрационный парк создан");
     Ok(())
 }
 
@@ -114,10 +114,10 @@ pub async fn init(console: &mut Console) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Добавить кадровые примеры только в созданный командой fleet:demo учебный парк
+/// Добавить кадровые примеры только в созданный командой fleet:demo демонстрационный парк
 #[command("fleet:people")]
 pub async fn people(console: &mut Console) -> laravel::Result<()> {
     crate::seeders::people().await?;
-    console.success("Учебные личные дела готовы. Повторный запуск не добавляет дубликатов.");
+    console.success("Демонстрационные личные дела готовы. Повторный запуск не добавляет дубликатов.");
     Ok(())
 }

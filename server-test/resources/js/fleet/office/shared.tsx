@@ -46,7 +46,7 @@ export const hours: Record<string, string> = {
     repair: 'Ремонт',
 };
 const labels: Record<string, string> = {
-    staff_demo: 'Учебный штат',
+    staff_demo: 'Начальное заполнение кадрового реестра',
     secondary: 'Совмещение ролей',
     agreement: 'Договор',
     end_agreement: 'Закрытие договора',

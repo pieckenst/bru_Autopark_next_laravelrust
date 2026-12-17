@@ -23,7 +23,6 @@ import {
     clock,
     date,
     bus,
-    km,
     money,
     stop,
     stamp,
@@ -247,99 +246,14 @@ export function Catalog({ b, open }: Tools) {
             </section>
             <Changes b={b} />
             <Consumption b={b} open={open} />
-            <div className="split">
-                <section className="panel">
-                    <h2>Водители</h2>
-                    {b.drivers.map((d) => (
-                        <article key={d.id} className="row between">
-                            <b>{d.name}</b>
-                            <span className={d.license_until < b.date ? 'danger' : ''}>
-                                {d.issue ?? 'до ' + date(d.license_until)}
-                            </span>
-                        </article>
-                    ))}
-                </section>
-                <section className="panel">
-                    <div className="row between">
-                        <h2>Маршрутная сеть</h2>
-                        {admin && (
-                            <div className="row">
-                                <button
-                                    onClick={() =>
-                                        open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
-                                    }
-                                >
-                                    <Plus />
-                                    Остановка
-                                </button>
-                                <button
-                                    onClick={() =>
-                                        open(
-                                            'Направление',
-                                            { type: 'line' },
-                                            [
-                                                field('code', 'Номер маршрута'),
-                                                {
-                                                    kind: 'path',
-                                                    name: 'path',
-                                                    label: 'Остановки по порядку',
-                                                    options: stops,
-                                                },
-                                                num('meters', 'Протяжённость, м'),
-                                            ],
-                                            'Повторный номер создаст следующий вариант маршрута.',
-                                        )
-                                    }
-                                >
-                                    <Plus />
-                                    Вариант
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                    <p>{b.stops.map((s) => s.name).join(' · ')}</p>
-                    {b.lines.map((l) => (
-                        <article key={l.id}>
-                            <b>
-                                №{l.code} · вариант {l.variant} · {km(l.meters)}
-                            </b>
-                            <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>
-                        </article>
-                    ))}
-                </section>
-            </div>
             <section className="panel">
-                <div className="row between">
-                    <h2>Подача между остановками</h2>
-                    {admin && (
-                        <button
-                            onClick={() =>
-                                open(
-                                    'Задать подачу',
-                                    { type: 'transfer' },
-                                    [
-                                        pick('origin', 'Откуда', stops),
-                                        pick('destination', 'Куда', stops),
-                                        num('minutes', 'Время, мин'),
-                                        num('meters', 'Расстояние, м'),
-                                    ],
-                                    'Обновит только указанное направление. Обратный путь задаётся отдельно.',
-                                )
-                            }
-                        >
-                            <Plus />
-                            Путь
-                        </button>
-                    )}
-                </div>
-                {b.transfers.map((x) => (
-                    <article className="row between" key={x.origin + '-' + x.destination}>
-                        <span>
-                            {stop(b, x.origin)} → {stop(b, x.destination)}
+                <h2>Водители</h2>
+                {b.drivers.map((d) => (
+                    <article key={d.id} className="row between">
+                        <b>{d.name}</b>
+                        <span className={d.license_until < b.date ? 'danger' : ''}>
+                            {d.issue ?? 'до ' + date(d.license_until)}
                         </span>
-                        <b>
-                            {x.minutes} мин · {km(x.meters)}
-                        </b>
                     </article>
                 ))}
             </section>

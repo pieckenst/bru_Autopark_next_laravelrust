@@ -959,3 +959,13 @@ dialog {
         color: #333;
     }
 }
+.route-stops summary {
+    cursor: pointer;
+    color: var(--soft);
+    margin-top: 6px;
+}
+.route-stops ol {
+    list-style: decimal;
+    padding-left: 1.5rem;
+    margin-top: 8px;
+}

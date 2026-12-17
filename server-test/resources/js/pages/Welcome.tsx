@@ -12,6 +12,8 @@ import {
     Plus,
     RefreshCw,
     Route,
+    MapPin,
+    CalendarClock,
     Ticket,
     Wrench,
     ArrowRight,
@@ -26,6 +28,7 @@ import { type Board, type Command, type Open, type Shift, api, request, can, dat
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
+import { Routes, Schedules } from '../fleet/Network';
 import { Reports, History } from '../fleet/Reports';
 
 import { Personnel } from '../fleet/office/Personnel';
@@ -103,6 +106,8 @@ const pages = [
     ['Смена', Activity, Dispatch],
     ['Назначения', Route, Planning],
     ['Автопарк', BusFront, Catalog],
+    ['Маршруты', MapPin, Routes],
+    ['Расписания', CalendarClock, Schedules],
     ['Ремонт', Wrench, Workshop],
     ['Склад', Boxes, Stock],
     ['Билеты', Ticket, Sales],
@@ -121,6 +126,8 @@ function visible(b: Board | undefined, index: number) {
         Смена: [],
         Назначения: [],
         Автопарк: [],
+        Маршруты: [],
+        Расписания: [],
         Отчёты: [],
         'Мой профиль': [],
         Ремонт: ['mechanic', 'stock', 'finance'],
@@ -258,7 +265,6 @@ function Console({ user }: { user: string }) {
                         <span>{b?.depot ?? 'Автопарк'}</span>
                         <ChevronRight />
                         <b>{heading}</b>
-                        {b?.demo && <small className="badge">Учебные данные</small>}
                     </div>
                     <div className="row">
                         <label className="date">

@@ -22,6 +22,9 @@ async fn demo_board(app: Application) -> laravel::Result<()> {
         .await
         .assert_ok()
         .assert_json_path("role", "admin")
+        .assert_json_path("depot", "Автопарк №1")
+        .assert_json_path("demo", true)
+        .assert_json_count_at("lines", 2)
         .assert_json_count_at("trips", 3);
     app.post(format!("{url}/operations"))
         .acting_as(&user)
@@ -283,6 +286,35 @@ async fn custom_service_day_and_cross_midnight(app: Application) -> laravel::Res
     c.sid = day["id"].as_i64().unwrap();
     c.post(crew(60, 200), 422).await;
     c.ok(crew(70, 200)).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn legacy_depot_name_preserves_membership_and_other_depots(app: Application) -> laravel::Result<()> {
+    let (admin, sid) = setup().await?;
+    db::query!("UPDATE depots SET name='Учебный парк' WHERE demo")
+        .update()
+        .await?;
+    db::query!("INSERT INTO depots(name) VALUES('Автопарк №1')")
+        .insert()
+        .await?;
+    db::transaction(async |tx| {
+        tx.query(include_str!("../database/sql/depot_display_name.sql"))
+            .unprepared()
+            .await?;
+        Ok(())
+    })
+    .await?;
+    app.get(format!("/api/v1/shifts/{sid}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("depot", "Автопарк №2")
+        .assert_json_path("demo", true)
+        .assert_json_count_at("trips", 3);
+    app.assert_database_has("depots", json!({"name":"Автопарк №1","demo":false}))
+        .await;
+    app::seeders::people().await?;
     Ok(())
 }
 

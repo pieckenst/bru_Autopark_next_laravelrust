@@ -1,0 +1,87 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
+import type { Board, Trip } from './model';
+
+const lines = [
+    { id: 8, code: '12', variant: 2, meters: 12000, path: [3, 2, 1] },
+    { id: 9, code: '2', variant: 1, meters: 6000, path: [1, 2] },
+    { id: 7, code: '12', variant: 1, meters: 12300, path: [1, 2, 3] },
+];
+const trip = (id: number, label: string, start_min: number, departed: number | null): Trip => ({
+    id,
+    line_id: 7,
+    label,
+    start_min,
+    end_min: start_min + 35,
+    departed,
+    arrived: null,
+    code: '12',
+    variant: 1,
+    origin: 1,
+    destination: 3,
+    meters: 12300,
+    required: 50,
+    fare: 100,
+    crew_id: null,
+    pinned: false,
+    conflict: null,
+    cancelled: null,
+    cancel_reason: null,
+    deadhead: 0,
+    sold: 0,
+    refunds: 0,
+    revenue: 0,
+});
+const b = {
+    role: 'viewer',
+    office: { permissions: [] },
+    stops: [
+        { id: 1, name: 'Парк' },
+        { id: 2, name: 'Центр' },
+        { id: 3, name: 'Восточная' },
+    ],
+    lines,
+    transfers: [],
+    date: '2026-12-17',
+    depot: 'Автопарк №1',
+    crews: [],
+    trips: [trip(1, 'Ночной', 1500, null), trip(2, 'Дневной', 420, 1600)],
+} satisfies Pick<Board, 'role' | 'stops' | 'lines' | 'transfers' | 'date' | 'depot' | 'crews' | 'trips'> & {
+    office: Pick<Board['office'], 'permissions'>;
+};
+
+describe('Route register and timetables', () => {
+    it('lists every route variant and preserves stop order, including routes with no trips', () => {
+        expect(orderedVariants(lines).map((l) => l.id)).toEqual([9, 7, 8]);
+        const html = renderToStaticMarkup(<Routes b={b} open={vi.fn()} />);
+        expect(html).toContain('№2');
+        expect(html).toContain('Восточная → Парк');
+        expect(html).toContain('Парк → Восточная');
+        expect(html).toContain('<li>Восточная</li><li>Центр</li><li>Парк</li>');
+        expect(html).not.toContain('Новая остановка');
+    });
+    it('sorts by planned departure, not actual departure, and handles next-day minutes', () => {
+        expect(scheduledTrips(b.trips, 7).map((t) => t.id)).toEqual([2, 1]);
+        const html = renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />);
+        expect(html.indexOf('Дневной')).toBeLessThan(html.indexOf('Ночной'));
+        expect(html).toContain('25:00');
+        expect(html).toContain('На выбранную дату рейсы не запланированы.');
+        expect(html).toContain('17.12.2026');
+    });
+    it('uses the selected route variant in the shared trip form', () => {
+        const open = vi.fn();
+        addTrip(b, open, 8);
+        expect(open).toHaveBeenCalledWith(
+            'Добавить рейс',
+            { type: 'trip' },
+            expect.arrayContaining([expect.objectContaining({ name: 'line', value: 8 })]),
+        );
+    });
+    it('shows mutation controls only to permitted operators', () => {
+        const admin = { ...b, role: 'admin' };
+        expect(renderToStaticMarkup(<Routes b={admin} open={vi.fn()} />)).toContain('Остановка</button>');
+        expect(renderToStaticMarkup(<Schedules b={admin} open={vi.fn()} />)).toContain('Рейс</button>');
+        expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Рейс</button>');
+    });
+});

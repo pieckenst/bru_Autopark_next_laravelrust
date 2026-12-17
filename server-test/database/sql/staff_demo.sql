@@ -4,12 +4,11 @@ DECLARE
     d bigint; admin_id bigint; work_day date; sector bigint; post_id bigint; eid bigint; course bigint;
     item record;
 BEGIN
-    SELECT id INTO d FROM depots WHERE name='Учебный парк' AND demo FOR UPDATE;
-    IF d IS NULL THEN RAISE EXCEPTION 'Не найден учебный парк'; END IF;
+    SELECT id INTO STRICT d FROM depots WHERE demo FOR UPDATE;
     IF EXISTS (SELECT 1 FROM security_events WHERE depot_id=d AND action='staff_demo') THEN RETURN; END IF;
     SELECT user_id INTO STRICT admin_id FROM live_access WHERE depot_id=d AND role='admin' ORDER BY user_id LIMIT 1;
     SELECT max(service_date) INTO work_day FROM shifts WHERE depot_id=d;
-    IF work_day IS NULL THEN RAISE EXCEPTION 'Нет учебной смены'; END IF;
+    IF work_day IS NULL THEN RAISE EXCEPTION 'Нет смены в демонстрационном парке'; END IF;
 
     INSERT INTO departments(depot_id,name,code) VALUES(d,'Управление перевозками','EDU') RETURNING id INTO sector;
     INSERT INTO departments(depot_id,name,code,parent_id) VALUES
@@ -37,21 +36,21 @@ BEGIN
         INSERT INTO employees(depot_id,personnel_no,surname,given_name,patronymic,hired)
           VALUES(d,item.no,item.surname,item.given,item.patronymic,work_day-180) RETURNING id INTO eid;
         INSERT INTO employment(depot_id,employee_id,position_id,starts,order_no,basis,rate,actor)
-          VALUES(d,eid,post_id,work_day-180,item.no||'-к','Учебный контракт',item.rate,admin_id);
+          VALUES(d,eid,post_id,work_day-180,item.no||'-к','Трудовой договор',item.rate,admin_id);
         INSERT INTO personnel_events(depot_id,employee_id,actor,action,details)
-          VALUES(d,eid,admin_id,'hire',jsonb_build_object('order',item.no||'-к','basis','Учебный контракт','date',work_day-180,'position',post_id));
+          VALUES(d,eid,admin_id,'hire',jsonb_build_object('order',item.no||'-к','basis','Трудовой договор','date',work_day-180,'position',post_id));
         INSERT INTO agreements(depot_id,employee_id,number,starts,ends,terms,actor)
           VALUES(d,eid,'Д-'||item.no,work_day-180,work_day+185,'Основное место работы',admin_id);
         INSERT INTO annual_entitlements(depot_id,employee_id,year,allotted,carry,basis)
-          VALUES(d,eid,extract(year FROM work_day),24,2,'Учебный пример');
+          VALUES(d,eid,extract(year FROM work_day),24,2,'Начальный остаток');
         IF item.specialty='driver' THEN
             INSERT INTO drivers(depot_id,employee_id,name,license_until)
               VALUES(d,eid,concat_ws(' ',item.surname,item.given,item.patronymic),work_day+365);
             INSERT INTO qualification_rules(depot_id,position_id,kind,title)
               VALUES(d,post_id,'medical','Медицинская справка') ON CONFLICT DO NOTHING;
             INSERT INTO credentials(depot_id,employee_id,kind,title,serial,issuer,issued,expires,mandatory)
-              VALUES(d,eid,'license','Категория D','ВУ-'||item.no,'Учебный пример',work_day-180,work_day+365,true),
-              (d,eid,'medical','Медицинская справка','МС-'||item.no,'Учебный пример',work_day-180,
+              VALUES(d,eid,'license','Категория D','ВУ-'||item.no,'Не указан',work_day-180,work_day+365,true),
+              (d,eid,'medical','Медицинская справка','МС-'||item.no,'Не указан',work_day-180,
                 work_day+CASE item.no WHEN 'У-203' THEN -1 WHEN 'У-202' THEN 14 ELSE 90 END,false);
         END IF;
         IF item.specialty='mechanic' THEN

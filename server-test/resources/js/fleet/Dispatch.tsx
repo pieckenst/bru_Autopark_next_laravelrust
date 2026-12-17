@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { addTrip } from './Network';
 import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
 import {
     type Tools,
@@ -8,7 +9,6 @@ import {
     line,
     check,
     field,
-    num,
     pick,
     at,
     clock,
@@ -237,25 +237,7 @@ export function Dispatch({ b, open }: Tools) {
                             />
                         </label>
                         {can(b, 'dispatcher') && (
-                            <button
-                                onClick={() =>
-                                    open('Добавить рейс', { type: 'trip' }, [
-                                        field('label', 'Обозначение'),
-                                        pick(
-                                            'line',
-                                            'Маршрут и вариант',
-                                            b.lines.map((l) => [
-                                                l.id,
-                                                l.code + ' · ' + l.path.map((id) => stop(b, id)).join(' → '),
-                                            ]),
-                                        ),
-                                        at('start', 'Начало'),
-                                        at('end', 'Окончание'),
-                                        num('demand', 'Минимум мест'),
-                                        num('fare', 'Тариф, коп.', 100),
-                                    ])
-                                }
-                            >
+                            <button onClick={() => addTrip(b, open)}>
                                 <Plus />
                                 Рейс
                             </button>

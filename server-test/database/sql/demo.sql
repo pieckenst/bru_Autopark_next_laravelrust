@@ -1,7 +1,7 @@
 -- Execute only after the new demo depot has been inserted in this transaction.
 DO $$
 DECLARE
-    d bigint := (SELECT id FROM depots WHERE name='Учебный парк' AND demo);
+    d bigint := (SELECT id FROM depots WHERE demo);
     s bigint; p bigint; west bigint; east bigint; yard bigint; middle_stop bigint;
     outbound bigint; inbound bigint; stock bigint;
     uid bigint := (SELECT user_id FROM depot_access WHERE depot_id=d AND role='admin');

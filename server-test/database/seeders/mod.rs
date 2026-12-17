@@ -6,6 +6,13 @@ use laravel::model::create;
 pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
     db::transaction(async |tx| {
         crate::models::reserve_email(email).await?;
+        let existing = db::query!("SELECT EXISTS(SELECT 1 FROM depots WHERE demo)")
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+        if existing {
+            laravel::abort!(409, "Демонстрационный парк уже существует");
+        }
         let user = create!(User {
             name: "Диспетчер",
             email: email,
@@ -14,7 +21,10 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
         .await?;
         let uid = user.id as i64;
         db::query!(
-            "WITH d AS (INSERT INTO depots(name,demo) VALUES ('Учебный парк',true) RETURNING id)
+            "WITH d AS (INSERT INTO depots(name,demo)
+                 SELECT 'Автопарк №'||n,true FROM generate_series(1,(SELECT count(*)+1 FROM depots)) n
+                 WHERE NOT EXISTS (SELECT 1 FROM depots WHERE name='Автопарк №'||n)
+                 ORDER BY n LIMIT 1 RETURNING id)
             INSERT INTO depot_access SELECT id,{uid},'admin' FROM d"
         )
         .insert()
