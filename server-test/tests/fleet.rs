@@ -1526,3 +1526,131 @@ async fn copies_and_direct_crews_require_assignment_for_entire_duty(app: Applica
     assert_eq!(c.board().await["crews"].as_array().unwrap().len(), 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn earlier_failed_trip_blocks_assigned_successor_until_resolved(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let first = &b["trips"][0]["id"];
+    let later = &b["trips"][2]["id"];
+    let crew = &b["trips"][0]["crew_id"];
+    c.ok(json!({"type":"availability","crew":crew,"available":445,"absent":false}))
+        .await;
+    let blocked = c.board().await;
+    assert_eq!(blocked["trips"][0]["conflict"], "не успевает");
+    assert!(blocked["trips"][1]["conflict"].is_null());
+    assert_eq!(blocked["trips"][2]["conflict"], "не выполнен предыдущий рейс");
+    let depart = json!({"type":"event","trip":later,"kind":"depart","minute":476});
+    c.post(depart.clone(), 422).await;
+    c.ok(json!({"type":"event","trip":first,"kind":"cancel","minute":445,"note":"Нет экипажа"}))
+        .await;
+    let unblocked = c.board().await;
+    assert!(unblocked["trips"][0]["conflict"].is_null());
+    assert!(unblocked["trips"][2]["conflict"].is_null());
+    c.ok(depart).await;
+    assert_eq!(c.board().await["trips"][2]["departed"], 476);
+    Ok(())
+}
+
+#[laravel::test]
+async fn saved_absence_diagnostics_do_not_reveal_personnel_status(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["crews"][2]["id"];
+    let employee = b["crews"][2]["employee_id"].as_i64().unwrap();
+    c.ok(json!({"type":"availability","crew":crew,"available":395,"absent":true}))
+        .await;
+    let saved = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    let admin = c.board().await;
+    assert_eq!(admin["crews"][2]["absent"], true);
+    assert_eq!(admin["trips"][0]["conflict"], "водитель отсутствует");
+    let original = &admin["calculation"]["alternatives"];
+    assert!(original.to_string().contains("водитель отсутствует"));
+    for role in ["viewer", "cashier", "dispatcher", "hr", "mechanic"] {
+        db::query!("UPDATE depot_access SET role={role}").update().await?;
+        let current = c.board().await;
+        let historical = app
+            .get(format!("/api/v1/shifts/{}/calculations/{saved}", c.sid))
+            .acting_as(&c.user)
+            .await;
+        historical.assert_ok();
+        for board in [&current, &historical.json()] {
+            let can_read_history = ["hr", "mechanic"].contains(&role);
+            let can_edit_or_read = role == "dispatcher" || can_read_history;
+            assert_eq!(board["crews"][2]["absent"], can_edit_or_read);
+            if can_edit_or_read {
+                assert_eq!(board["trips"][0]["conflict"], "водитель отсутствует");
+            } else {
+                assert_eq!(board["crews"][2]["licensed"], false);
+                assert_eq!(board["trips"][0]["conflict"], "экипаж недоступен");
+            }
+            let alternatives = &board["calculation"]["alternatives"];
+            assert_eq!(
+                alternatives.to_string().contains("водитель отсутствует"),
+                can_read_history
+            );
+            if !can_read_history {
+                assert!(alternatives.to_string().contains("экипаж недоступен"));
+            }
+            for method in ["baseline", "greedy", "best"] {
+                assert_eq!(alternatives[method]["score"], original[method]["score"]);
+            }
+        }
+    }
+    // Historical self-access is based on the snapshot employee, even after the flag changes.
+    db::query!("UPDATE depot_access SET role='viewer',employee_id={employee}")
+        .update()
+        .await?;
+    assert!(
+        c.board().await["calculation"]["alternatives"]
+            .to_string()
+            .contains("водитель отсутствует")
+    );
+    let crew = crew.as_i64().unwrap();
+    db::query!("UPDATE crews SET absent=false WHERE id={crew}")
+        .update()
+        .await?;
+    let current = c.board().await;
+    assert_eq!(current["crews"][2]["absent"], false);
+    assert!(current["trips"][0]["conflict"].is_null());
+    let history = app
+        .get(format!("/api/v1/shifts/{}/calculations/{saved}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    history.assert_ok();
+    assert!(
+        history.json()["calculation"]["alternatives"]
+            .to_string()
+            .contains("водитель отсутствует")
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn reassigned_predecessor_no_longer_blocks_original_crew(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let first = &b["trips"][0]["id"];
+    let later = &b["trips"][2]["id"];
+    let crew = &b["trips"][0]["crew_id"];
+    let replacement = &b["crews"][1]["id"];
+    c.ok(json!({"type":"pin","trip":later,"pinned":true})).await;
+    c.ok(json!({"type":"availability","crew":crew,"available":445,"absent":false}))
+        .await;
+    assert_eq!(c.board().await["trips"][2]["conflict"], "не выполнен предыдущий рейс");
+    let saved = c
+        .ok(json!({"type":"calculate","reserve":false,"requested":{"trip":first,"crew":replacement}}))
+        .await;
+    c.ok(json!({"type":"approve","method":"best","calculation":saved["calculation"],"reason":"Замена первого рейса"}))
+        .await;
+    let revised = c.board().await;
+    assert_eq!(revised["trips"][0]["crew_id"], *replacement);
+    assert_eq!(revised["trips"][2]["crew_id"], *crew);
+    assert!(revised["trips"][2]["conflict"].is_null());
+    c.ok(json!({"type":"event","trip":later,"kind":"depart","minute":476}))
+        .await;
+    assert_eq!(c.board().await["trips"][2]["departed"], 476);
+    Ok(())
+}

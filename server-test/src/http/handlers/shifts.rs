@@ -52,7 +52,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
         "SELECT shift_board({id},{uid}) || jsonb_build_object(
             'calculation',calc.proposal,'calculation_projection',calc.projection,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
-                THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id) END,
+                THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
                 SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor
@@ -79,33 +79,37 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
         board["trips"] = serde_json::json!([]);
     }
     let mut input = Input::deserialize(&board)?;
-    let public_conflicts: Vec<_> = input
-        .conflicts()
-        .into_iter()
-        .map(|issue| issue.map(str::to_owned))
-        .collect();
     // Dispatch must still flag assignments that cannot operate, without disclosing sales thresholds.
-    if let Some(requirements) = dispatch_requirements {
+    let conflicts = if let Some(requirements) = dispatch_requirements.as_ref().and_then(Value::as_object) {
+        let public: Vec<_> = input
+            .conflicts()
+            .into_iter()
+            .map(|issue| issue.map(str::to_owned))
+            .collect();
         for trip in &mut input.trips {
-            if let Some(required) = requirements.get(trip.id.to_string()).and_then(Value::as_i64) {
+            if let Some(required) = requirements.get(&trip.id.to_string()).and_then(Value::as_i64) {
                 trip.required = required;
             }
         }
-    }
-    for ((trip, public), actual) in board["trips"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-        .zip(public_conflicts)
-        .zip(input.conflicts())
-    {
-        trip["conflict"] = serde_json::to_value(actual.map(|issue| {
-            if public.as_deref() == Some(issue) {
-                issue
-            } else {
-                "нужна проверка назначения"
-            }
-        }))?;
+        input
+            .conflicts()
+            .into_iter()
+            .zip(public)
+            .map(|(actual, public)| {
+                actual.map(|issue| {
+                    if public.as_deref() == Some(issue) {
+                        issue
+                    } else {
+                        "нужна проверка назначения"
+                    }
+                })
+            })
+            .collect()
+    } else {
+        input.conflicts()
+    };
+    for (trip, conflict) in board["trips"].as_array_mut().into_iter().flatten().zip(conflicts) {
+        trip["conflict"] = serde_json::to_value(conflict)?;
     }
     let allowed = |permission: &str| {
         board["office"]["permissions"]

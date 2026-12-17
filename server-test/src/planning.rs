@@ -334,17 +334,17 @@ impl Input {
             score.missed += 1
         }
     }
-    fn first_fit(&self, base: bool, allow: bool, deadline: Instant) -> Option<Plan> {
+    fn first_fit(&self, base: bool, allow: bool, expired: &dyn Fn() -> bool) -> Option<Plan> {
         let requested = if base { None } else { self.requested };
         let mut plan = Plan::default();
         let mut pos = self.positions();
         for t in &self.trips {
-            if Instant::now() >= deadline {
+            if expired() {
                 return None;
             }
             let (i, r) = self
                 .options(t, base)
-                .take_while(|_| Instant::now() < deadline)
+                .take_while(|_| !expired())
                 .find_map(|i| self.row(t, i, &pos, allow, requested).map(|r| (i, r)))?;
             self.advance(t, &r, i, &mut pos, &mut plan.score);
             plan.rows.push(r);
@@ -358,13 +358,16 @@ impl Input {
         Instant::now() + SOLVE_TIME
     }
     pub fn solve_until(&self, allow: bool, budget: usize, deadline: Instant) -> Alternatives {
-        let baseline = self.first_fit(true, allow, deadline);
-        let greedy = self.first_fit(false, allow, deadline);
+        self.solve_with_expiry(allow, budget, &|| Instant::now() >= deadline)
+    }
+    fn solve_with_expiry(&self, allow: bool, budget: usize, expired: &dyn Fn() -> bool) -> Alternatives {
+        let baseline = self.first_fit(true, allow, expired);
+        let greedy = self.first_fit(false, allow, expired);
         let mut search = Search {
             input: self,
             allow,
             budget,
-            deadline,
+            expired,
             visited: 0,
             limited: false,
             best: greedy
@@ -395,14 +398,14 @@ struct Search<'a> {
     input: &'a Input,
     allow: bool,
     budget: usize,
-    deadline: Instant,
+    expired: &'a dyn Fn() -> bool,
     visited: usize,
     limited: bool,
     best: Option<Plan>,
 }
 impl Search<'_> {
     fn visit(&mut self, pos: &mut [Position], rows: &mut Vec<Row>, score: Score) {
-        if self.visited >= self.budget || Instant::now() >= self.deadline {
+        if self.visited >= self.budget || (self.expired)() {
             self.limited = true;
             return;
         }
@@ -419,7 +422,7 @@ impl Search<'_> {
         };
         let input = self.input;
         for i in input.options(t, false) {
-            if Instant::now() >= self.deadline {
+            if (self.expired)() {
                 self.limited = true;
                 break;
             }
@@ -447,6 +450,7 @@ impl Input {
     pub fn conflicts(&self) -> Vec<Option<&str>> {
         let mut pos = self.positions();
         let mut issues = Vec::with_capacity(self.trips.len());
+        let mut failed_start = vec![None; self.crews.len()];
         for t in &self.trips {
             let Some(i) = self.crews.iter().position(|c| Some(c.id) == t.crew_id) else {
                 issues.push(None);
@@ -456,10 +460,17 @@ impl Input {
                 issues.push(None);
                 continue;
             }
-            let problem = self.leg(&self.crews[i], pos[i], t, true).err();
+            let problem = if t.departed.is_none() && failed_start[i].is_some_and(|start| start < t.start_min) {
+                Some("не выполнен предыдущий рейс")
+            } else {
+                self.leg(&self.crews[i], pos[i], t, true).err()
+            };
             issues.push(problem);
             if problem.is_none() {
                 pos[i] = Self::after_trip(t, pos[i].latest_departure);
+            } else if t.departed.is_none() {
+                // Skipping an impossible leg does not remove its assignment or release the crew.
+                failed_start[i].get_or_insert(t.start_min);
             }
         }
         issues
@@ -514,5 +525,44 @@ impl Input {
         actual.start_min = minute;
         actual.end_min = minute + (trip.end_min - trip.start_min);
         self.leg(c, p, &actual, true).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn completed_candidates_survive_expiry_before_final_replay() {
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "prep":5,
+            "crews":[{"id":1,"number":"101","capacity":90,"location":1,
+                      "available":395,"until_min":540,"reserve":false,"licensed":true,"absent":false}],
+            "trips":[{"id":1,"crew_id":1,"start_min":420,"end_min":456,"origin":1,
+                      "destination":2,"required":50,"pinned":false,"deadhead":0}],
+            "transfers":[]
+        }))
+        .unwrap();
+        let checks = Cell::new(0);
+        // Measure the exact deterministic boundary after both complete first-fit passes.
+        let measure = || {
+            checks.set(checks.get() + 1);
+            false
+        };
+        let baseline = input.first_fit(true, false, &measure).unwrap();
+        let greedy = input.first_fit(false, false, &measure).unwrap();
+        let boundary = checks.replace(0);
+        let expired = || {
+            let n = checks.get();
+            checks.set(n + 1);
+            n >= boundary
+        };
+        let result = input.solve_with_expiry(false, 120_000, &expired);
+        assert!(result.limited && result.visited == 0 && expired());
+        assert_eq!(result.baseline, input.validate(&baseline.rows, false));
+        assert_eq!(result.greedy, input.validate(&greedy.rows, false));
+        assert_eq!(result.best, result.greedy);
+        assert_eq!(result.best.unwrap().score.missed, 0);
     }
 }
