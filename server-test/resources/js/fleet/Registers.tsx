@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, type Board, type Crew, type Option, date, stamp, field, money, num, pick, can } from './model';
-import { Grid, Register, Status, day, optional } from './office/shared';
+import { usePage } from './usePage';
+import { Grid, Register, Search, Status, day, optional } from './office/shared';
 
 export function Substitute({ b, open, crew }: Tools & { crew: Crew }) {
     const drivers: Option[] = b.drivers
@@ -52,11 +53,19 @@ export function Changes({ b }: { b: Board }) {
     ) : null;
 }
 export function Preventive({ b, open }: Tools) {
+    const [query, search] = useState('');
+    const maintenance = usePage(
+        b.office.service.filter((x) => b.buses.find((y) => y.id === x.bus_id)?.number.includes(query.trim())),
+        query,
+        8,
+    );
     const edit = can(b, 'mechanic');
     return (
         <section className="panel">
             <div className="row between">
                 <h2>Плановое обслуживание</h2>
+                {b.office.service.length > 8 && <Search label="Номер борта" value={query} set={search} />}
+                {maintenance.navigation}
                 {edit && (
                     <button
                         onClick={() =>
@@ -86,7 +95,7 @@ export function Preventive({ b, open }: Tools) {
             </div>
             <Grid
                 head={['Борт', 'Обслуживание', 'Срок', 'Одометр', 'Осталось', 'Состояние', 'Действия']}
-                rows={b.office.service.map((x) => {
+                rows={maintenance.rows.map((x) => {
                     const incident = b.incidents.find((i) => !i.closed_at && i.bus_id === x.bus_id);
                     return [
                         '№' + b.buses.find((y) => y.id === x.bus_id)?.number,

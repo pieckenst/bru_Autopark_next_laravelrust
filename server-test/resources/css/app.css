@@ -1120,3 +1120,24 @@ dialog {
     padding: 8px 0 0;
     border-top: none;
 }
+
+.mogilev-start > div {
+    flex: 1 1 360px;
+}
+.mogilev-start p,
+.mogilev-note p {
+    margin: 8px 0 0;
+    line-height: 1.55;
+}
+.mogilev-note {
+    font-size: 13px;
+    color: var(--soft);
+    padding-left: 12px;
+    border-left: 2px solid var(--accent);
+}
+.mogilev-note summary {
+    cursor: pointer;
+}
+.mogilev-note[open] summary {
+    color: var(--accent);
+}

@@ -11,7 +11,8 @@ import {
     payments,
     tariffLabel,
 } from './Registers';
-import { optional } from './office/shared';
+import { usePage } from './usePage';
+import { optional, Search } from './office/shared';
 import { Plus, ShieldAlert } from 'lucide-react';
 import {
     type Tools,
@@ -38,6 +39,7 @@ export function Catalog({ b, open }: Tools) {
         [scope, filter] = useState('current'),
         [order, sort] = useState('number');
     const buses = filterBuses(b, query, scope, order);
+    const fleet = usePage(buses, JSON.stringify([query, scope, order]));
     const chosen = b.buses.find((x) => x.id === selected);
     const records = ['catalog', 'mechanic', 'dispatcher', 'finance'].some((r) => can(b, r));
     if (chosen && records) return <Vehicle b={b} open={open} bus={chosen} close={() => select(undefined)} />;
@@ -115,6 +117,7 @@ export function Catalog({ b, open }: Tools) {
             <section className="panel">
                 <h2>Подвижной состав и экипажи</h2>
                 <FleetFilter {...{ b, buses, query, search, scope, filter, order, sort }} />
+                {fleet.navigation}
                 <div className="scroll">
                     <table>
                         <thead>
@@ -128,7 +131,7 @@ export function Catalog({ b, open }: Tools) {
                             </tr>
                         </thead>
                         <tbody>
-                            {buses.map((x) => {
+                            {fleet.rows.map((x) => {
                                 const c = b.crews.find((c) => c.bus_id === x.id),
                                     ban = b.incidents.some((i) => i.bus_id === x.id && !i.closed_at);
                                 return (
@@ -281,6 +284,16 @@ export function Catalog({ b, open }: Tools) {
 
 export function Workshop({ b, open }: Tools) {
     const edit = can(b, 'mechanic');
+    const [query, search] = useState('');
+    const [onlyOpen, toggle] = useState(false);
+    const matches = b.incidents.filter(
+        (i) =>
+            (!onlyOpen || !i.closed_at) &&
+            (b.buses.find((x) => x.id === i.bus_id)?.number + ' ' + i.defect)
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+    );
+    const incidents = usePage(matches, query + String(onlyOpen), 10);
     return (
         <>
             <div className="row between heading">
@@ -321,7 +334,18 @@ export function Workshop({ b, open }: Tools) {
             <Preventive b={b} open={open} />
             <p>Посты · {b.bays.map((x) => x.name).join(', ') || 'ещё не добавлены'}</p>
             {!b.incidents.length && <section className="panel">Нет зарегистрированных неисправностей.</section>}
-            {b.incidents.map((i) => {
+            {b.incidents.length > 0 && (
+                <div className="row between">
+                    <h2>Неисправности · {matches.length}</h2>
+                    <Search label="Борт или неисправность" value={query} set={search} />
+                    <label className="toggle">
+                        <input type="checkbox" checked={onlyOpen} onChange={(e) => toggle(e.target.checked)} /> Только
+                        открытые
+                    </label>
+                    {incidents.navigation}
+                </div>
+            )}
+            {incidents.rows.map((i) => {
                 const o = b.orders.find((o) => o.incident_id === i.id);
                 const details = b.balances.filter((x) => x.order_id === o?.id);
                 const number = b.buses.find((x) => x.id === i.bus_id)?.number;

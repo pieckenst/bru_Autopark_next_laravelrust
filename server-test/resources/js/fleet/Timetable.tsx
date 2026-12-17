@@ -1,3 +1,4 @@
+import { usePage } from './usePage';
 import { useState } from 'react';
 import { Plus, CalendarDays } from 'lucide-react';
 import {
@@ -122,6 +123,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
             (t.active || archived) &&
             (t.label + ' ' + label(t.line_id)).toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')),
     );
+    const templates = usePage(filtered, query + String(archived), 50);
     function clear() {
         setResult(undefined);
         setError('');
@@ -188,6 +190,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
                         )}
                     </div>
                 </div>
+                {templates.navigation}
                 <div className="scroll">
                     <table>
                         <thead>
@@ -201,7 +204,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
                             </tr>
                         </thead>
                         <tbody>
-                            {filtered.map((t) => (
+                            {templates.rows.map((t) => (
                                 <tr key={t.id}>
                                     <td data-label="Рейс">
                                         <b>{t.label}</b>

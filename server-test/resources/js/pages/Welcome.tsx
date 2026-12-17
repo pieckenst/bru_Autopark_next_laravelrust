@@ -28,6 +28,7 @@ import {
 import { RustArtwork } from '../welcome/artwork';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
+import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
@@ -235,7 +236,7 @@ function Console({ user }: { user: string }) {
         edit(undefined);
         if (command.type === 'calculate' || command.type === 'approve')
             setPage(pages.findIndex(([name]) => name === 'Назначения'));
-        if (command.type === 'shift') setPage(0);
+        if (command.type === 'shift' || command.type === 'populate_mogilev') setPage(0);
         setNotice(
             command.type === 'calculate'
                 ? 'Сохранён расчёт №' + result.calculation
@@ -373,6 +374,7 @@ function Console({ user }: { user: string }) {
                         </button>
                     </div>
                 </header>
+                <MogilevData b={b} open={open} />
                 <Panel key={b.id} b={b} open={open} depots={depots} />
             </main>
             {editor && <Dialog editor={editor} close={() => edit(undefined)} save={save} />}

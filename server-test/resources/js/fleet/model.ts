@@ -88,6 +88,7 @@ export function weekdaysLabel(mask: number) {
 }
 export type Board = Shift & {
     demo: boolean;
+    mogilev_populated?: boolean;
     office: Office;
     revision: number;
     security_revision: number;

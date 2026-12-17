@@ -340,6 +340,7 @@ export function Reports({ b }: Tools) {
 }
 const actions: Record<string, string> = {
     vehicle: 'Карточка автобуса',
+    populate_mogilev: 'Заполнение парка Могилёва',
     network: 'Маршрутная сеть',
     ledger: 'Расчёты и снабжение',
     service_plan: 'Регламент ТО',

@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { MogilevData } from './Mogilev';
+import type { Board } from './model';
 import { datesFor, depotsFor, DepotPicker } from './Depots';
 
 const first = { id: 10, depot_id: 1, role: 'viewer', depot: 'Автопарк №1', date: '2026-12-17' };
@@ -23,4 +25,21 @@ describe('Выбор автопарка', () => {
         expect(one).not.toContain('Создать автопарк');
         expect(one).not.toContain('Могилёв');
     });
+});
+
+it('предлагает заполнить только исходный парк администратору и отмечает происхождение данных для всех ролей', () => {
+    const base = {
+        role: 'admin',
+        buses: [],
+        lines: [],
+        network: { batches: [{ version: 'mogilev-btrans-20261217' }] },
+    } as unknown as Board;
+    const render = (b: Board) => renderToStaticMarkup(<MogilevData b={b} open={vi.fn()} />);
+    expect(render(base)).toContain('Заполнить автопарк');
+    expect(render({ ...base, role: 'viewer' })).toBe('');
+    expect(render({ ...base, network: { ...base.network, batches: [] } })).toBe('');
+    const filled = render({ ...base, role: 'viewer', mogilev_populated: true });
+    expect(filled).toContain('Fotobus');
+    expect(filled).toContain('BTrans');
+    expect(filled).not.toContain('Заполнить автопарк');
 });

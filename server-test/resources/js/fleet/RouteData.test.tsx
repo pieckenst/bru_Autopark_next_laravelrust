@@ -74,6 +74,7 @@ describe('Публикация сети', () => {
 it('сопоставляет буквы госномера и разделяет архив и текущий парк', () => {
     const bus = { id: 1, number: '103', model: 'МАЗ', plate: 'AE12346', state: 'active' };
     const b = { cards: [], buses: [bus, { ...bus, id: 2, state: 'archived' }] } as unknown as Board;
+    expect(filterBuses(b, 'MAZ', 'current', 'number')).toEqual([bus]);
     expect(filterBuses(b, 'ае 1234-6', 'current', 'number')).toEqual([bus]);
     expect(filterBuses(b, 'AE', 'archived', 'number').map((x) => x.id)).toEqual([2]);
 });

@@ -82,6 +82,7 @@ const labels: Record<string, string> = {
     role_permission: 'Права роли',
     delegate: 'Делегирование',
     withdraw: 'Отзыв права',
+    populate_mogilev: 'Заполнение парка Могилёва',
     depot_create: 'Создание автопарка',
     depot_grant: 'Доступ к автопарку',
     create: 'Создание записи',

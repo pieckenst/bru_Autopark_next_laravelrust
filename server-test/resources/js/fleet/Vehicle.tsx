@@ -27,11 +27,13 @@ export const states: Record<string, string> = {
 };
 export type Card = {
     bus: number;
-    vin: string;
+    vin?: string;
+    sourcePlate?: string;
+    sourceStatus?: 'operating' | 'out' | 'storage';
     maker: string;
     model: string;
     plate: string;
-    year: number;
+    year?: number;
     modification?: string;
     category: string;
     owner: string;
@@ -93,6 +95,7 @@ type Log = {
 export function filterBuses(b: Board, q: string, scope: string, order: string) {
     const normalize = (s: string) => s.toUpperCase().replace(/[-\s]/g, '');
     const key = normalize(q);
+    const model = (s: string) => normalize(s).replace(/^МАЗ/, 'MAZ').replace(/^ГАЗ/, 'GAZ');
     const plate = key.replace(/[АВЕКМНОРСТУХІ]/g, (c) => 'ABEKMHOPCTYXI'['АВЕКМНОРСТУХІ'.indexOf(c)]);
     const vins = new Map(b.cards.map((c) => [c.bus, c.vin]));
     return b.buses
@@ -100,7 +103,8 @@ export function filterBuses(b: Board, q: string, scope: string, order: string) {
             (x) =>
                 (scope === 'current' ? x.state !== 'archived' : scope === x.state) &&
                 (x.plate?.includes(plate) ||
-                    [x.number, x.model, vins.get(x.id)].some((v) => v && normalize(v).includes(key))),
+                    model(x.model).includes(model(key)) ||
+                    [x.number, vins.get(x.id)].some((v) => v && normalize(v).includes(key))),
         )
         .sort((a, z) =>
             order === 'km' ? z.odometer - a.odometer : a.number.localeCompare(z.number, 'ru', { numeric: true }),
@@ -219,11 +223,11 @@ export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () =
             [
                 field('number', 'Гаражный номер', bus.number),
                 field('plate', 'Государственный номер', bus.plate ?? ''),
-                field('vin', 'VIN', c?.vin),
+                c?.sourcePlate && !c.vin ? optional(field('vin', 'VIN')) : field('vin', 'VIN', c?.vin),
                 field('maker', 'Производитель', c?.maker),
                 field('model', 'Модель', bus.model),
                 optional(field('modification', 'Модификация', c?.modification)),
-                num('year', 'Год выпуска', c?.year),
+                c?.sourcePlate && !c.year ? optional(num('year', 'Год выпуска')) : num('year', 'Год выпуска', c?.year),
                 field('category', 'Вид транспорта', c?.category),
                 field('owner', 'Принадлежность', c?.owner),
                 pick('state', 'Статус', choices(states), bus.state),
@@ -285,11 +289,25 @@ export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () =
                         {c && (
                             <>
                                 <b>
-                                    {c.maker} · {c.modification} {c.year} г. · VIN {c.vin}
+                                    {c.maker} · {c.modification} {c.year ? c.year + ' г.' : 'Год неизвестен'} · VIN{' '}
+                                    {c.vin ?? 'не указан'}
                                 </b>
                                 <p>
                                     {c.category} · {c.owner}
                                 </p>
+                                {c.sourceStatus && (
+                                    <p>
+                                        Fotobus · {c.sourcePlate} ·{' '}
+                                        {
+                                            {
+                                                operating: 'В эксплуатации',
+                                                out: 'Вне эксплуатации',
+                                                storage: 'Длительное хранение',
+                                            }[c.sourceStatus]
+                                        }{' '}
+                                        на момент сверки
+                                    </p>
+                                )}
                                 {cabin(c)}
                             </>
                         )}
@@ -489,7 +507,7 @@ export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () =
                                                     {d.previous?.plate ?? '—'} → {d.plate} · {states[d.state]} ·{' '}
                                                     {d.reason}
                                                 </summary>
-                                                {d.number} · {d.model} · {d.vin} · {d.owner}
+                                                {d.number} · {d.model} · {d.vin ?? 'VIN не указан'} · {d.owner}
                                                 {cabin(d)}
                                             </details>
                                         ) : d.action === 'position' ? (

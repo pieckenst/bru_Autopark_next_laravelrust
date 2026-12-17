@@ -29,7 +29,7 @@ type PickerProps = {
 export function DepotPicker({ user, depots, current, select, refresh, logout, error, loading }: PickerProps) {
     const [create, showForm] = useState(false);
     const [name, rename] = useState('Автопарк Могилёва');
-    const [preset, choose] = useState('mogilev');
+    const [preset, choose] = useState('mogilev_full');
     const [saving, save] = useState(false);
     const [failure, warn] = useState('');
     const admin =
@@ -90,8 +90,13 @@ export function DepotPicker({ user, depots, current, select, refresh, logout, er
                             <legend>Начальные данные</legend>
                             {[
                                 [
+                                    'mogilev_full',
+                                    'Могилёв · весь парк',
+                                    '233 машины из реестра Fotobus и расписание BTrans. 976 сотрудников, ремонты, склад, продажи и три утренние смены смоделированы.',
+                                ],
+                                [
                                     'mogilev',
-                                    'Могилёв',
+                                    'Могилёв · только маршрутная сеть',
                                     '44 маршрута, 88 направлений и 329 названий остановок. Отправления есть для 81 направления. Снимок от 17.12.2026.',
                                 ],
                                 [
@@ -109,7 +114,7 @@ export function DepotPicker({ user, depots, current, select, refresh, logout, er
                                         onChange={() => {
                                             choose(value);
                                             if (!name.trim() || name === 'Автопарк Могилёва')
-                                                rename(value === 'mogilev' ? 'Автопарк Могилёва' : '');
+                                                rename(value !== 'empty' ? 'Автопарк Могилёва' : '');
                                         }}
                                     />
                                     <span>
