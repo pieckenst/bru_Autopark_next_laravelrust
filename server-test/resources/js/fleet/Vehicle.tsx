@@ -49,7 +49,7 @@ export type Card = {
     charging: boolean;
 };
 type Log = {
-    documents: { kind: string; number: string; issued: string; expires: string; mandatory: boolean }[];
+    documents: { id: number; kind: string; number: string; issued: string; expires: string; mandatory: boolean }[];
     components: {
         id: number;
         title: string;
@@ -75,7 +75,8 @@ type Log = {
             kind: string;
             number: string;
             state: string;
-            previous?: { plate: string };
+            expires: string;
+            previous?: { plate: string; kind: string; number: string; expires: string };
         };
     }[];
     trips: {
@@ -196,8 +197,22 @@ function cabin(c: Card) {
     );
 }
 
+function CardRevision({ d }: { d: Log['events'][number]['details'] }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+            <summary>
+                {d.previous?.plate ?? '—'} → {d.plate} · {states[d.state]} · {d.reason}
+            </summary>
+            {d.number} · {d.model} · {d.vin ?? 'VIN не указан'} · {d.owner}
+            {open && cabin(d)}
+        </details>
+    );
+}
+
 export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () => void }) {
-    const [tab, set] = useState('Паспорт');
+    const [selected, set] = useState('Паспорт');
+    const tab = selected === 'Экономика' && !can(b, 'finance') ? 'Паспорт' : selected;
     const [response, show] = useState<{ board: Board; id: number; data?: Log; error?: string }>();
     useEffect(() => {
         let active = true;
@@ -371,13 +386,44 @@ export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () =
                                     </button>
                                 )}
                                 <Grid
-                                    head={['Вид', 'Номер', 'Срок', 'Выпуск', 'На дату смены']}
+                                    head={[
+                                        'Вид',
+                                        'Номер',
+                                        'Срок',
+                                        'Выпуск',
+                                        'На дату смены',
+                                        ...(can(b, 'catalog') ? ['Исправление'] : []),
+                                    ]}
                                     rows={data.documents.map((x) => [
                                         x.kind,
                                         x.number,
                                         date(x.issued) + ' — ' + date(x.expires),
                                         x.mandatory ? 'Обязателен' : 'Справочно',
                                         x.expires < b.date ? 'Истёк' : x.issued > b.date ? 'Ожидается' : 'Действует',
+                                        ...(can(b, 'catalog')
+                                            ? [
+                                                  <button
+                                                      onClick={() =>
+                                                          open(
+                                                              'Исправить срок документа',
+                                                              { ...command('correct_document'), document: x.id },
+                                                              [
+                                                                  day('expires', 'Действует по', x.expires),
+                                                                  field('reason', 'Основание исправления'),
+                                                              ],
+                                                              x.kind +
+                                                                  ' №' +
+                                                                  x.number +
+                                                                  ' от ' +
+                                                                  date(x.issued) +
+                                                                  '. Для продления внеси новый документ. Исправление сохранится в истории автобуса.',
+                                                          )
+                                                      }
+                                                  >
+                                                      Исправить срок
+                                                  </button>,
+                                              ]
+                                            : []),
                                     ])}
                                 />
                             </>
@@ -502,14 +548,17 @@ export function Vehicle({ b, bus, open, close }: Tools & { bus: Bus; close: () =
                                         x.author,
                                         x.odometer,
                                         d.action === 'card' ? (
-                                            <details>
-                                                <summary>
-                                                    {d.previous?.plate ?? '—'} → {d.plate} · {states[d.state]} ·{' '}
-                                                    {d.reason}
-                                                </summary>
-                                                {d.number} · {d.model} · {d.vin ?? 'VIN не указан'} · {d.owner}
-                                                {cabin(d)}
-                                            </details>
+                                            <CardRevision d={d} />
+                                        ) : d.action === 'correct_document' && d.previous ? (
+                                            d.previous.kind +
+                                            ' №' +
+                                            d.previous.number +
+                                            ' · срок ' +
+                                            date(d.previous.expires) +
+                                            ' → ' +
+                                            date(d.expires) +
+                                            ' · ' +
+                                            d.reason
                                         ) : d.action === 'position' ? (
                                             d.place +
                                             ' · ' +

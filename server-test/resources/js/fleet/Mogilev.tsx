@@ -1,26 +1,74 @@
 import { BusFront } from 'lucide-react';
+import { useState } from 'react';
 import { type Tools, date } from './model';
 
-export function MogilevData({ b, open }: Tools) {
-    if (b.mogilev_populated)
-        return (
-            <details className="mogilev-note">
-                <summary>Могилёв · расписание из источника, работа парка смоделирована</summary>
-                <p>
-                    Отправления от конечных и названия остановок взяты из BTrans на 17.12.2026. Полная выборка доступна
-                    в разделе «Расписания» → «Могилёв · отправления». Для 7 из 88 направлений время отправления
-                    неизвестно.
-                </p>
-                <p>
-                    При заполнении созданы три утренние смены по 120 рейсов. Время в пути, расстояния, спрос и
-                    фактическое выполнение рассчитаны для работы диспетчера. Тарифы взяты с сайта перевозчика.
-                </p>
-                <p>
-                    Реестр Fotobus дал госномера, модели, статусы и известные бортовые номера и годы выпуска.
-                    Комплектация, документы, пробег, персонал, ремонт, склад и денежные операции смоделированы.
-                </p>
-            </details>
-        );
+function SourceNotice({ storageKey, profile }: { storageKey: string; profile: boolean }) {
+    const [visible, show] = useState(() => {
+        if (typeof window === 'undefined') return true;
+        try {
+            return window.localStorage.getItem(storageKey) !== 'hidden';
+        } catch {
+            return true;
+        }
+    });
+    function change(next: boolean) {
+        show(next);
+        try {
+            if (next) window.localStorage.removeItem(storageKey);
+            else window.localStorage.setItem(storageKey, 'hidden');
+        } catch {
+            // With storage disabled the choice still applies while this park is open.
+        }
+    }
+    return (
+        <>
+            {visible && (
+                <div className="source-notice">
+                    <details className="mogilev-note">
+                        <summary>Могилёв · расписание из источника, работа парка смоделирована</summary>
+                        <p>
+                            Отправления от конечных и названия остановок взяты из BTrans на 17.12.2026. Полная выборка
+                            доступна в разделе «Расписания» → «Могилёв · отправления». Для 7 из 88 направлений время
+                            отправления неизвестно.
+                        </p>
+                        <p>
+                            При заполнении созданы три утренние смены по 120 рейсов. Время в пути, расстояния, спрос и
+                            фактическое выполнение рассчитаны для работы диспетчера. Тарифы взяты с сайта перевозчика.
+                        </p>
+                        <p>
+                            Реестр Fotobus дал госномера, модели, статусы и известные бортовые номера и годы выпуска.
+                            Комплектация, документы, пробег, персонал, ремонт, склад и денежные операции смоделированы.
+                        </p>
+                    </details>
+                    <button
+                        type="button"
+                        className="no-print"
+                        aria-label="Скрыть памятку об источниках"
+                        title="Вернуть можно в разделе «Мой профиль»"
+                        onClick={() => change(false)}
+                    >
+                        Скрыть
+                    </button>
+                </div>
+            )}
+            {profile && (
+                <section className="panel no-print">
+                    <label className="toggle">
+                        Показывать памятку об источниках данных
+                        <input type="checkbox" checked={visible} onChange={(e) => change(e.target.checked)} />
+                    </label>
+                    <small>Настройка действует для этой учётной записи и выбранного автопарка в этом браузере.</small>
+                </section>
+            )}
+        </>
+    );
+}
+
+export function MogilevData({ b, open, profile = false }: Tools & { profile?: boolean }) {
+    if (b.mogilev_populated) {
+        const key = 'autopark.sourceNotice.' + b.office.uid + '.' + b.depot_id;
+        return <SourceNotice key={key} storageKey={key} profile={profile} />;
+    }
     if (
         b.role !== 'admin' ||
         b.buses.length ||

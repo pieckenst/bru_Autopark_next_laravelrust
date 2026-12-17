@@ -30,6 +30,8 @@ describe('Выбор автопарка', () => {
 it('предлагает заполнить только исходный парк администратору и отмечает происхождение данных для всех ролей', () => {
     const base = {
         role: 'admin',
+        office: { uid: 42 },
+        depot_id: 7,
         buses: [],
         lines: [],
         network: { batches: [{ version: 'mogilev-btrans-20261217' }] },
@@ -39,7 +41,33 @@ it('предлагает заполнить только исходный пар
     expect(render({ ...base, role: 'viewer' })).toBe('');
     expect(render({ ...base, network: { ...base.network, batches: [] } })).toBe('');
     const filled = render({ ...base, role: 'viewer', mogilev_populated: true });
+    expect(filled).toContain('Скрыть памятку об источниках');
     expect(filled).toContain('Fotobus');
     expect(filled).toContain('BTrans');
     expect(filled).not.toContain('Заполнить автопарк');
+});
+
+it('скрывает памятку только для выбранного пользователя и парка и сохраняет настройку профиля', () => {
+    const render = (uid: number, depot: number, profile = false) => {
+        const b = { office: { uid }, depot_id: depot, mogilev_populated: true } as Board;
+        return renderToStaticMarkup(<MogilevData b={b} open={vi.fn()} profile={profile} />);
+    };
+    vi.stubGlobal('window', {
+        localStorage: { getItem: (key: string) => (key === 'autopark.sourceNotice.1.10' ? 'hidden' : null) },
+    });
+    try {
+        expect(render(1, 10)).toBe('');
+        expect(render(1, 10, true)).toContain('Показывать памятку об источниках данных');
+        expect(render(1, 10, true)).not.toContain('Fotobus');
+        expect(render(1, 11)).toContain('Fotobus');
+        expect(render(2, 10)).toContain('Fotobus');
+        vi.stubGlobal('window', {
+            get localStorage() {
+                throw new Error('Storage disabled');
+            },
+        });
+        expect(render(1, 10)).toContain('Fotobus');
+    } finally {
+        vi.unstubAllGlobals();
+    }
 });

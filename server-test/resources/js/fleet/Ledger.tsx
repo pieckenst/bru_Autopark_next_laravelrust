@@ -25,8 +25,8 @@ export type LedgerData = {
         price: number;
         received: number;
         due: string;
-        paid: number;
-        debt: number;
+        paid?: number;
+        debt?: number;
         receipts: { reference: string; date: string; qty: number }[];
         payments: { reference: string; date: string; amount: number }[];
     }[];
@@ -46,7 +46,8 @@ const action = (action: string, data: Record<string, unknown> = {}) => ({ type: 
 export function Ledger({ b, open }: Tools) {
     const stock = can(b, 'stock'),
         finance = can(b, 'finance');
-    const [tab, set] = useState('Снабжение');
+    const [selected, set] = useState('Снабжение');
+    const tab = finance ? selected : 'Снабжение';
     const { purchases, wages } = b.ledger;
     const outstanding = wages.reduce((sum, w) => sum + (w.sheet?.approved_at && !w.sheet.paid_at ? w.sheet.net : 0), 0);
     return (
@@ -77,18 +78,28 @@ export function Ledger({ b, open }: Tools) {
                 )}
             </div>
             {finance && <Tabs items={['Снабжение', 'Персонал']} selected={tab} change={set} />}
-            {tab === 'Снабжение' || !finance ? (
+            {tab === 'Снабжение' ? (
                 <section className="panel">
                     <h2>Заказы и приёмка</h2>
                     <p>
-                        Принято на {money(purchases.reduce((s, p) => s + p.received * p.price, 0))} BYN · долг
-                        поставщикам {money(purchases.reduce((s, p) => s + p.debt, 0))} BYN
+                        Принято на {money(purchases.reduce((s, p) => s + p.received * p.price, 0))} BYN
+                        {finance &&
+                            ' · долг поставщикам ' + money(purchases.reduce((s, p) => s + (p.debt ?? 0), 0)) + ' BYN'}
                     </p>
                     <Grid
-                        head={['Поставщик', 'Позиция', 'Срок', 'Получено', 'Цена, BYN', 'Оплачено', 'Долг', 'Операции']}
+                        head={[
+                            'Поставщик',
+                            'Позиция',
+                            'Срок',
+                            'Получено',
+                            'Цена, BYN',
+                            ...(finance ? ['Оплачено', 'Долг'] : []),
+                            'Операции',
+                        ]}
                         rows={purchases.map((p) => {
                             const part = b.parts.find((x) => x.id === p.part_id);
                             const left = p.qty - p.received;
+                            const debt = p.debt;
                             return [
                                 <details>
                                     <summary>
@@ -99,18 +110,20 @@ export function Ledger({ b, open }: Tools) {
                                             Приход №{x.reference} · {stamp(x.date)} · {x.qty} {part?.unit}
                                         </p>
                                     ))}
-                                    {p.payments.map((x) => (
-                                        <p key={x.reference}>
-                                            Платёж №{x.reference} · {stamp(x.date)} · {money(x.amount)} BYN
-                                        </p>
-                                    ))}
+                                    {finance &&
+                                        p.payments.map((x) => (
+                                            <p key={x.reference}>
+                                                Платёж №{x.reference} · {stamp(x.date)} · {money(x.amount)} BYN
+                                            </p>
+                                        ))}
                                 </details>,
                                 part?.name,
                                 <span className={left && p.due < b.office.today ? 'danger' : ''}>{date(p.due)}</span>,
                                 p.received + ' / ' + p.qty + ' ' + part?.unit,
                                 money(p.price),
-                                money(p.paid),
-                                money(p.debt),
+                                ...(finance
+                                    ? [p.paid == null ? '—' : money(p.paid), debt == null ? '—' : money(debt)]
+                                    : []),
                                 <div className="row">
                                     {stock && left > 0 && (
                                         <button
@@ -126,7 +139,7 @@ export function Ledger({ b, open }: Tools) {
                                             Принять
                                         </button>
                                     )}
-                                    {finance && p.debt > 0 && (
+                                    {finance && debt != null && debt > 0 && (
                                         <button
                                             onClick={() =>
                                                 open(
@@ -134,16 +147,16 @@ export function Ledger({ b, open }: Tools) {
                                                     action('pay_supplier', { purchase: p.id }),
                                                     [
                                                         field('reference', 'Номер платежа'),
-                                                        num('amount', 'Сумма, коп.', p.debt),
+                                                        num('amount', 'Сумма, коп.', debt),
                                                     ],
-                                                    'По документам банка. Остаток ' + money(p.debt) + ' BYN.',
+                                                    'По документам банка. Остаток ' + money(debt) + ' BYN.',
                                                 )
                                             }
                                         >
                                             Учесть оплату
                                         </button>
                                     )}
-                                    {!left && !p.debt && 'Закрыт'}
+                                    {!left && (finance ? debt === 0 && 'Закрыт' : 'Принято')}
                                 </div>,
                             ];
                         })}
@@ -161,6 +174,7 @@ export function Ledger({ b, open }: Tools) {
                         {!wages.length && <p>В этом месяце в табеле нет записей.</p>}
                         {wages.map((w) => {
                             const p = w.sheet;
+                            const own = w.employee === b.office.self;
                             return (
                                 <article key={w.employee}>
                                     <div className="row between">
@@ -181,7 +195,7 @@ export function Ledger({ b, open }: Tools) {
                                                               : 'Подготовлено'
                                                           : 'По табелю'}
                                             </span>
-                                            {!p?.approved_at && (
+                                            {!own && !p?.approved_at && (
                                                 <button
                                                     disabled={w.pending > 0}
                                                     onClick={() =>
@@ -200,7 +214,7 @@ export function Ledger({ b, open }: Tools) {
                                                     {p ? 'Пересчитать' : 'Рассчитать'}
                                                 </button>
                                             )}
-                                            {p && !p.approved_at && (
+                                            {!own && p && !p.approved_at && (
                                                 <button
                                                     disabled={!!w.pending || w.stale}
                                                     onClick={() =>
@@ -218,7 +232,7 @@ export function Ledger({ b, open }: Tools) {
                                                     Утвердить
                                                 </button>
                                             )}
-                                            {p?.approved_at && !p.paid_at && (
+                                            {!own && p?.approved_at && !p.paid_at && (
                                                 <button
                                                     onClick={() =>
                                                         open(

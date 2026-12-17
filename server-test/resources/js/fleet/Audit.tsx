@@ -197,6 +197,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
             if (
                 [
                     'date',
+                    'retrieved',
                     'start',
                     'end',
                     'issued',

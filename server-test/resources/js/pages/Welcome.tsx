@@ -374,7 +374,7 @@ function Console({ user }: { user: string }) {
                         </button>
                     </div>
                 </header>
-                <MogilevData b={b} open={open} />
+                <MogilevData b={b} open={open} profile={Panel === Profile} />
                 <Panel key={b.id} b={b} open={open} depots={depots} />
             </main>
             {editor && <Dialog editor={editor} close={() => edit(undefined)} save={save} />}

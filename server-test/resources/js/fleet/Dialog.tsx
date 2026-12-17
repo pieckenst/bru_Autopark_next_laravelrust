@@ -54,13 +54,13 @@ function validNewPassword(value: string) {
     for (const _ of value) length++;
     return length >= 10 && new TextEncoder().encode(value).length <= 72;
 }
-function control(f: Field) {
+function control(f: Field, trip?: string) {
     const props = { name: f.name, required: !f.optional, defaultValue: f.value == null ? undefined : String(f.value) };
     if (f.kind === 'decimal') return <input {...props} type="number" step="any" />;
     if (f.kind === 'path') return <PathInput field={f} />;
     if (f.options)
         return (
-            <select key={f.optionsFor ? f.options.map(([id]) => id).join() : f.name} {...props}>
+            <select key={f.optionsFor ? JSON.stringify([trip, f.options.map(([id]) => id)]) : f.name} {...props}>
                 {f.optional && <option value="">Не выбрано</option>}
                 {!f.optional && !f.options.length && <option value="">Нет доступных записей</option>}
                 {f.options.map(([id, n]) => (
@@ -227,7 +227,7 @@ export function Dialog({
                         ) : (
                             <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
                                 {f.label}
-                                {control(f)}
+                                {control(f, values.trip)}
                             </label>
                         ),
                     )}

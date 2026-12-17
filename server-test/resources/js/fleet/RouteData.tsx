@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { matchingDirections, PassengerSchedule, type PassengerData, type PassengerRoute } from './Passenger';
 import {
     type Board,
@@ -31,7 +31,12 @@ type Edition = {
 };
 type Direction = PassengerRoute & { external_id: string };
 type Pack = { schema: number; version: string; retrieved: string; routes: Direction[] };
-type Batch = Omit<Pack, 'schema'> & { id: number; published: Record<string, number>; fingerprint: string };
+type Batch = Omit<Pack, 'schema' | 'routes'> & {
+    directions: number;
+    id: number;
+    published: Record<string, number>;
+    fingerprint: string;
+};
 export type NetworkData = { editions: Edition[]; batches: Batch[] };
 type Stop = Board['stops'][number];
 type Line = Board['lines'][number];
@@ -48,9 +53,9 @@ export function stopForm(s: Stop, open: Open) {
         'Остановка · ' + s.name,
         action('stop', { stop: s.id }),
         [
-            field('code', 'Код', s.code),
-            optional(field('address', 'Адрес', s.address)),
-            optional(field('zone', 'Зона', s.zone)),
+            field('code', 'Код', s.code ?? undefined),
+            optional(field('address', 'Адрес', s.address ?? undefined)),
+            optional(field('zone', 'Зона', s.zone ?? undefined)),
             optional({ kind: 'decimal', name: 'latitude', label: 'Широта', value: s.latitude ?? undefined }),
             optional({ kind: 'decimal', name: 'longitude', label: 'Долгота', value: s.longitude ?? undefined }),
             optional(
@@ -76,6 +81,7 @@ export function parsePack(raw: string): Pack {
     if (
         p?.schema !== 1 ||
         !valid(p.version) ||
+        typeof p.retrieved !== 'string' ||
         !/^\d{4}-\d{2}-\d{2}$/.test(p.retrieved) ||
         !Array.isArray(p.routes) ||
         !p.routes.length ||
@@ -132,7 +138,8 @@ function summary(p: Pick<Pack, 'routes'>) {
 function DirectionDetails({ r, batch, open, b }: { r: Direction; batch?: Batch } & Props) {
     const [mapping, map] = useState(false);
     const [names, rename] = useState(r.stops);
-    const published = batch?.published[r.external_id];
+    const published =
+        batch && Object.hasOwn(batch.published, r.external_id) ? batch.published[r.external_id] : undefined;
     const editable = batch && can(b, 'catalog') && can(b, 'dispatcher') && !published;
     return (
         <article>
@@ -230,9 +237,31 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
     const [loading, wait] = useState(false);
     const selected = batches.find((i) => i.id === id) ?? batches[0];
     const pending = pack && !batches.some((i) => i.version === pack.version) ? pack : undefined;
+    if (pack && !pending) preview(undefined);
+    const readSeq = useRef(0);
     const batch = pending ? undefined : selected;
     const active = pending ?? batch;
-    const routes = matchingDirections(active?.routes ?? [], q);
+    const depot = b.depot_id;
+    const batchId = batch?.id;
+    const [attempt, retry] = useState(0);
+    const [source, show] = useState<{ depot: number; id: number; routes?: Direction[]; error?: string }>();
+    useEffect(() => {
+        if (!depot || !batchId) return;
+        let current = true;
+        request<Direction[]>('/api/v1/depots/' + depot + '/network-imports/' + batchId)
+            .then((routes) => {
+                if (current) show({ depot, id: batchId, routes });
+            })
+            .catch((e: Error) => {
+                if (current) show({ depot, id: batchId, error: e.message });
+            });
+        return () => {
+            current = false;
+        };
+    }, [depot, batchId, attempt]);
+    const loaded = source && source.depot === depot && source.id === batchId ? source : undefined;
+    const paths = pending?.routes ?? loaded?.routes;
+    const routes = matchingDirections(paths ?? [], q);
     async function viewPassenger(depot: number, batchId: number) {
         wait(true);
         warn('');
@@ -247,6 +276,7 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
     if (passenger && b.date)
         return <PassengerSchedule data={passenger} initialQuery={q} day={b.date} back={() => display(undefined)} />;
     async function read(file?: File) {
+        const seq = ++readSeq.current;
         warn('');
         preview(undefined);
         try {
@@ -254,12 +284,14 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
             const raw = file
                 ? await file.text()
                 : (await import('../../../database/data/mogilev-20261217.json?raw')).default;
+            if (seq !== readSeq.current) return;
             const data = parsePack(raw);
             if (batches.some((i) => i.version === data.version)) throw Error('Эта версия уже загружена.');
             preview(data);
             search('');
             choose(0);
         } catch (e) {
+            if (seq !== readSeq.current) return;
             warn(e instanceof SyntaxError ? 'Неверный синтаксис JSON.' : (e as Error).message);
         }
     }
@@ -294,14 +326,33 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
                 <p>Для загрузки открой импорт в разделе «Маршруты». Сначала можно проверить все направления.</p>
             ) : (
                 <>
-                    <p>{summary(active)}</p>
+                    {paths ? (
+                        <p>{summary({ routes: paths })}</p>
+                    ) : loaded?.error ? (
+                        <p role="alert">
+                            {loaded.error}{' '}
+                            <button
+                                onClick={() => {
+                                    show(undefined);
+                                    retry(attempt + 1);
+                                }}
+                            >
+                                Повторить
+                            </button>
+                        </p>
+                    ) : (
+                        <p role="status">Загрузка направлений…</p>
+                    )}
                     <div className="row">
                         {batch && (
                             <select
                                 aria-label="Версия сети"
                                 disabled={loading}
                                 value={batch.id}
-                                onChange={(e) => choose(Number(e.target.value))}
+                                onChange={(e) => {
+                                    readSeq.current++;
+                                    choose(Number(e.target.value));
+                                }}
                             >
                                 {batches.map((x) => (
                                     <option key={x.id} value={x.id}>
@@ -350,10 +401,12 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
                             </button>
                         )}
                     </div>
-                    <p>
-                        Время отправления с начальной остановки. После полуночи используется отсчёт от 24:00. Найдено
-                        направлений · {routes.length}
-                    </p>
+                    {paths && (
+                        <p>
+                            Время отправления с начальной остановки. После полуночи используется отсчёт от 24:00.
+                            Найдено направлений · {routes.length}
+                        </p>
+                    )}
                     {routes.map((r) => (
                         <DirectionDetails
                             key={active.version + '-' + r.external_id}

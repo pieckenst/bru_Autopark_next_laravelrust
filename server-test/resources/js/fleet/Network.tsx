@@ -101,7 +101,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     </button>
                 )}
             </div>
-            <div className="subtabs">
+            <div className="subtabs no-print">
                 <button aria-pressed={!source} onClick={() => showSource(false)}>
                     Реестр
                 </button>

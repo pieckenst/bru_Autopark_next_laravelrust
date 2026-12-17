@@ -43,7 +43,7 @@ const b = {
         { id: 1, name: 'Парк' },
         { id: 2, name: 'Центр' },
         { id: 3, name: 'Восточная' },
-    ],
+    ].map((s) => ({ ...s, code: null, address: null, zone: null })),
     lines,
     transfers: [],
     date: '2026-12-17',

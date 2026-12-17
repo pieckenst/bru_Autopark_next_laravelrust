@@ -272,8 +272,8 @@ export function Catalog({ b, open }: Tools) {
                 {b.drivers.map((d) => (
                     <article key={d.id} className="row between">
                         <b>{d.name}</b>
-                        <span className={d.license_until < b.date ? 'danger' : ''}>
-                            {d.issue ?? 'до ' + date(d.license_until)}
+                        <span className={d.license_until && d.license_until < b.date ? 'danger' : ''}>
+                            {d.issue ?? (d.license_until ? 'до ' + date(d.license_until) : 'Допущен')}
                         </span>
                     </article>
                 ))}
@@ -635,16 +635,23 @@ export function Sales({ b, open }: Tools) {
                                         ...optional(pick('seat', 'Место с фиксацией автобуса', [])),
                                         optionsFor: ({ trip }) => {
                                             const id = Number(trip ?? trips[0]?.[0]);
-                                            const crew = b.trips.find((t) => t.id === id)?.crew_id;
+                                            const routeTrip = b.trips.find((t) => t.id === id);
+                                            if (!routeTrip) return [];
+                                            const crew = routeTrip.crew_id;
                                             const vehicle = b.buses.find(
                                                 (v) => v.id === b.crews.find((c) => c.id === crew)?.bus_id,
                                             );
+                                            if (
+                                                !vehicle ||
+                                                (routeTrip.departed == null && vehicle.capacity < routeTrip.required)
+                                            )
+                                                return [];
                                             const sold = new Set(
                                                 b.tickets
                                                     .filter((t) => t.trip_id === id && !t.refunded_at)
                                                     .map((t) => t.seat),
                                             );
-                                            return Array.from({ length: vehicle?.seated ?? 0 }, (_, i) => i + 1)
+                                            return Array.from({ length: vehicle.seated ?? 0 }, (_, i) => i + 1)
                                                 .filter((n) => !sold.has(n))
                                                 .map((n) => [n, '№' + n]);
                                         },

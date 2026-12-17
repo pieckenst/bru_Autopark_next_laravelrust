@@ -1129,6 +1129,15 @@ dialog {
     margin: 8px 0 0;
     line-height: 1.55;
 }
+.source-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+.source-notice .mogilev-note {
+    min-width: 0;
+    flex: 1;
+}
 .mogilev-note {
     font-size: 13px;
     color: var(--soft);

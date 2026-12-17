@@ -36,9 +36,10 @@ describe('Публикация сети', () => {
     it('отклоняет повтор идентификатора, пересечение дней и дубли времени', () => {
         const pack = parsePack(raw);
         const first = pack.routes[0];
-        const rejects = (routes: typeof pack.routes) =>
-            expect(() => parsePack(JSON.stringify({ ...pack, routes }))).toThrow();
-        rejects([first, first]);
+        expect(() => parsePack(JSON.stringify({ ...pack, retrieved: [pack.retrieved] }))).toThrow('Проверь формат');
+        const rejects = (routes: typeof pack.routes, direction = 1) =>
+            expect(() => parsePack(JSON.stringify({ ...pack, routes }))).toThrow('Направление ' + direction);
+        rejects([first, first], 2);
         rejects([
             {
                 ...first,

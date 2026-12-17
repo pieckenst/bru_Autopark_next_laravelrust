@@ -88,7 +88,7 @@ export function weekdaysLabel(mask: number) {
 }
 export type Board = Shift & {
     demo: boolean;
-    mogilev_populated?: boolean;
+    mogilev_populated: boolean;
     office: Office;
     revision: number;
     security_revision: number;
@@ -103,13 +103,13 @@ export type Board = Shift & {
     drivers: (Item & {
         windows: { first: number; last: number }[];
         replacement_for: number[];
-        license_until: string;
+        license_until: string | null;
         issue: string | null;
     })[];
     stops: (Item & {
-        code?: string;
-        address?: string;
-        zone?: string;
+        code: string | null;
+        address: string | null;
+        zone: string | null;
         accessible?: boolean | null;
         latitude?: number | null;
         longitude?: number | null;
