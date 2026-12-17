@@ -76,6 +76,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 SELECT {d},h.employee_id,h.period,h.items,h.base,{bonus},{deduction},{reason},{uid}
                 FROM monthly_hours h JOIN shifts s ON s.id={sid} AND h.period=date_trunc('month',s.service_date::timestamp)::date
                 WHERE h.depot_id={d} AND h.employee_id={employee} AND h.pending=0 AND h.items IS NOT NULL AND h.base+{bonus}>={deduction}
+                AND NOT EXISTS(SELECT FROM depot_access a WHERE a.depot_id={d} AND a.user_id={uid} AND a.employee_id=h.employee_id)
                 ON CONFLICT(depot_id,employee_id,period) DO UPDATE SET items=excluded.items,base=excluded.base,bonus=excluded.bonus,
                     deduction=excluded.deduction,reason=excluded.reason,author=excluded.author,prepared_at=now()
                 WHERE payroll.approved_at IS NULL RETURNING id").scalar::<i64>().await?

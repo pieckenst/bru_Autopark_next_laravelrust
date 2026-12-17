@@ -171,7 +171,8 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let sales = allowed("cashier") || money;
     let stock = allowed("stock") || allowed("mechanic") || money;
     let fuel = allowed("dispatcher") || money;
-    if (!sales || (!allowed("hr") && !allowed("control")))
+    let hr = allowed("hr");
+    if (!sales || (!hr && !allowed("control")))
         && let Some(alternatives) = board.get_mut("calculation").and_then(|c| c.get_mut("alternatives"))
     {
         let mut choices: Alternatives = serde_json::from_value(alternatives.clone())?;
@@ -194,6 +195,11 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
         for entry in history {
             entry["payload"] = Value::Null;
             entry["result"] = Value::Null;
+        }
+    }
+    if !hr {
+        for crew in board["crews"].as_array_mut().into_iter().flatten() {
+            crew["license_until"] = Value::Null;
         }
     }
     if !sales {

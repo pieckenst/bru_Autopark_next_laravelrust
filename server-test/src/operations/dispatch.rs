@@ -162,6 +162,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                     AND s.service_date BETWEEN r.starts AND r.ends
                 WHERE ({tariff}::bigint IS NULL OR r.id IS NOT NULL) AND t.shift_id={sid} AND t.id={trip} AND t.cancelled IS NULL AND t.arrived IS NULL
                 AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed AND c.service_issue IS NULL
+                AND ({seat}::bigint IS NULL OR t.departed IS NOT NULL OR c.capacity>=t.required)
                 AND ({seat}::bigint IS NULL OR {seat} BETWEEN 1 AND (SELECT seated FROM buses WHERE id=c.bus_id))
                 ON CONFLICT DO NOTHING RETURNING id")
                 .scalar::<i64>().await?;

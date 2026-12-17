@@ -1,6 +1,6 @@
 use crate::models::User;
-use laravel::db;
 use laravel::model::create;
+use laravel::{db, prelude::*};
 
 /// Создать парк с начальным набором синтетических записей и его администратора.
 pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
@@ -24,11 +24,13 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
             "WITH d AS (INSERT INTO depots(name,demo)
                  SELECT 'Автопарк №'||n,true FROM generate_series(1,(SELECT count(*)+1 FROM depots)) n
                  WHERE NOT EXISTS (SELECT 1 FROM depots WHERE name='Автопарк №'||n)
-                 ORDER BY n LIMIT 1 RETURNING id)
-            INSERT INTO depot_access SELECT id,{uid},'admin' FROM d"
+                 ORDER BY n LIMIT 1 RETURNING id),
+            granted AS (INSERT INTO depot_access SELECT id,{uid},'admin' FROM d RETURNING depot_id)
+            SELECT set_config('autopark.demo_depot',depot_id::text,true) FROM granted"
         )
-        .insert()
-        .await?;
+        .scalar::<String>()
+        .await?
+        .or_abort(500)?;
         tx.query(include_str!("../sql/demo.sql")).unprepared().await?;
         Ok(())
     })

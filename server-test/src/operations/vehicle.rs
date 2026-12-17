@@ -12,6 +12,12 @@ pub enum Change {
         expires: String,
         mandatory: bool,
     },
+    CorrectDocument {
+        bus: i64,
+        document: i64,
+        expires: String,
+        reason: String,
+    },
     Install {
         bus: i64,
         title: String,
@@ -192,6 +198,29 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 "INSERT INTO vehicle_documents(depot_id,bus_id,kind,number,issued,expires,mandatory)
                 VALUES({d},{bus},{kind},{number},{issued}::text::date,{expires}::text::date,{mandatory})
                 ON CONFLICT DO NOTHING RETURNING id"
+            )
+            .scalar::<i64>()
+            .await?
+        }
+        CorrectDocument {
+            document,
+            expires,
+            reason,
+            ..
+        } => {
+            text(reason)?;
+            catalog::date_ok(expires).await?;
+            event["previous"] = db::query!(
+                "SELECT to_jsonb(v) FROM vehicle_documents v
+                 WHERE id={document} AND bus_id={bus} AND depot_id={d} FOR UPDATE"
+            )
+            .scalar::<Value>()
+            .await?
+            .or_abort(422)?;
+            db::query!(
+                "UPDATE vehicle_documents SET expires={expires}::text::date
+                 WHERE id={document} AND bus_id={bus} AND depot_id={d}
+                 AND issued<={expires}::text::date AND expires<>{expires}::text::date RETURNING id"
             )
             .scalar::<i64>()
             .await?

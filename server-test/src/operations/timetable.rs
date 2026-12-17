@@ -135,7 +135,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 ) SELECT count(*) FROM added"
             ).scalar::<i64>().await?.or_abort(500)?;
             ensure(
-                created > 0,
+                created == (last_start - start) / headway + 1,
                 "Маршрут недоступен или обозначения ряда пересекаются с действующими шаблонами",
             )?;
             return Ok(json!({"created":created}));

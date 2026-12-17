@@ -1235,6 +1235,11 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
     );
     assert_eq!(filtered["crews"][2]["personnel_issue"], "экипаж недоступен");
     assert_eq!(filtered["office"]["drivers"], filtered["drivers"]);
+    for driver in filtered["drivers"].as_array().unwrap() {
+        assert!(driver["license_until"].is_null() && driver.get("depot_id").is_none());
+        assert_eq!(driver["windows"], json!([]));
+    }
+    assert!(filtered["crews"][0]["license_until"].is_null());
     assert_eq!(filtered["trips"][0]["required"], 1);
     assert_eq!(filtered["tickets"], json!([]));
     let hours = &filtered["office"]["hours"][0];
@@ -1785,9 +1790,22 @@ async fn timetable_preview(c: &Client<'_>) -> Value {
     r.json().clone()
 }
 
+// The calendar fixtures reserve 4–10 January, independent of the database clock.
+async fn timetable_client(app: &Application) -> laravel::Result<Client<'_>> {
+    let c = Client::new(app).await?;
+    let sid = c.sid;
+    db::query!(
+        "UPDATE shifts SET service_date='2027-01-11' WHERE id={sid}
+        AND service_date BETWEEN '2027-01-04' AND '2027-01-10'"
+    )
+    .update()
+    .await?;
+    Ok(c)
+}
+
 #[laravel::test]
 async fn timetable_generates_calendar_once_and_preserves_existing_trips(app: Application) -> laravel::Result<()> {
-    let mut c = Client::new(&app).await?;
+    let mut c = timetable_client(&app).await?;
     let b = c.board().await;
     let line = &b["lines"][0]["id"];
     let mut rule = timetable_template(line, "Н-01");
@@ -1896,7 +1914,7 @@ async fn timetable_generates_calendar_once_and_preserves_existing_trips(app: App
 
 #[laravel::test]
 async fn timetable_conflicts_permissions_and_stale_preview_are_enforced(app: Application) -> laravel::Result<()> {
-    let mut c = Client::new(&app).await?;
+    let mut c = timetable_client(&app).await?;
     let b = c.board().await;
     let line = &b["lines"][0]["id"];
     let first = c.ok(timetable_template(line, "Н-01")).await["id"].clone();
@@ -2110,6 +2128,14 @@ async fn extension_vehicle_history_documents_and_numbered_tickets(app: Applicati
     c.post(vehicle(second), 422).await;
     let sell = json!({"type":"sell","channel":"qr","trip":trip["id"],"seat":2});
     let ticket = c.ok(sell.clone()).await;
+    let sold_board = c.board().await;
+    let assigned = sold_board["trips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == trip["id"])
+        .unwrap();
+    assert_eq!(assigned["pinned"], true);
     c.post(sell.clone(), 422).await;
     c.post(json!({"type":"pin","trip":trip["id"],"pinned":false}), 422)
         .await;
@@ -2222,7 +2248,12 @@ async fn extension_routing_freezes_distance_and_checks_offset(app: Application) 
     edition["meters"] = json!(16000);
     let id = c.ok(network(edition)).await["id"].clone();
     let mut trip = json!({"type":"trip","line":line,"label":"Объезд","start":600,"end":617,"demand":5,"fare":10});
-    c.post(trip.clone(), 422).await;
+    assert!(
+        c.post(trip.clone(), 422)
+            .await
+            .to_string()
+            .contains("Время рейса меньше времени объезда")
+    );
     trip["end"] = json!(640);
     c.ok(trip).await;
     let b = c.board().await;
@@ -2267,6 +2298,10 @@ async fn extension_purchases_and_payroll(app: Application) -> laravel::Result<()
     let h = c.ok(hours(400)).await;
     c.post(prepare.clone(), 422).await;
     c.ok(confirm(h)).await;
+    let eid = employee.as_i64().unwrap();
+    db::query!("UPDATE depot_access SET employee_id={eid}").update().await?;
+    c.post(prepare.clone(), 422).await;
+    db::query!("UPDATE depot_access SET employee_id=NULL").update().await?;
     let sheet = c.ok(prepare.clone()).await["id"].clone();
     let h = c.ok(hours(500)).await;
     c.ok(confirm(h)).await;
@@ -2274,13 +2309,20 @@ async fn extension_purchases_and_payroll(app: Application) -> laravel::Result<()
     c.post(approve.clone(), 422).await;
     assert_eq!(c.ok(prepare.clone()).await["id"], sheet);
     c.ok(approve).await;
-    c.post(hours(600), 422).await;
+    assert!(c.post(hours(600), 422).await.to_string().contains("закрыт"));
     c.post(prepare, 422).await;
     let pay = ledger(json!({"action":"pay","sheet":sheet,"reference":"В-1"}));
     c.ok(pay.clone()).await;
     c.post(pay.clone(), 422).await;
     let wages = &c.board().await["ledger"]["wages"][0];
     assert_eq!(wages["sheet"]["net"], wages["base"].as_i64().unwrap() + 900);
+    db::query!("UPDATE depot_access SET role='stock'").update().await?;
+    let warehouse = c.board().await;
+    let supply = &warehouse["ledger"]["purchases"][0];
+    assert_eq!(supply["received"], 3);
+    assert_eq!(supply["payments"], json!([]));
+    assert!(supply.get("paid").is_none() && supply.get("debt").is_none());
+    assert_eq!(warehouse["ledger"]["wages"], json!([]));
     db::query!("UPDATE depot_access SET role='viewer'").update().await?;
     assert_eq!(c.board().await["ledger"], json!({"purchases":[],"wages":[]}));
     c.post(pay, 403).await;
@@ -2296,6 +2338,15 @@ async fn series_checks_effective_dates_and_actual_last_departure(app: Applicatio
     let mut series = json!({"type":"timetable_series","line":line,"label":"Ночь",
         "start":2850,"last_start":2879,"duration":30,"headway":30,"demand":20,"fare":100,
         "first":"2027-01-04","last":"2027-01-04","weekdays":1});
+    let mut mixed = series.clone();
+    mixed["start"] = json!(2820);
+    c.post(mixed, 422).await;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM timetable_templates")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
     c.post(series.clone(), 422).await;
     c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-04","mode":"exclude"}))
         .await;
@@ -2330,7 +2381,7 @@ async fn depots_mogilev_is_separate_and_retains_source_data(app: Application) ->
         .assert_json_path("demo", false)
         .assert_json_path("role", "admin")
         .assert_json_count_at("stops", 329)
-        .assert_json_count_at("network.batches.0.routes", 88)
+        .assert_json_path("network.batches.0.directions", 88)
         .assert_json_count_at("trips", 0)
         .assert_json_count_at("buses", 0)
         .assert_json_count_at("office.people", 0)
@@ -2339,8 +2390,16 @@ async fn depots_mogilev_is_separate_and_retains_source_data(app: Application) ->
     let board = res.json();
     assert_ne!(board["depot_id"], old["depot_id"]);
     let snapshot: Value = serde_json::from_str(include_str!("../database/data/mogilev-20261217.json"))?;
-    assert_eq!(board["network"]["batches"][0]["routes"], snapshot["routes"]);
+    assert!(board["network"]["batches"][0].get("routes").is_none());
     let batch = &board["network"]["batches"][0]["id"];
+    let source = format!("/api/v1/depots/{}/network-imports/{batch}", board["depot_id"]);
+    let data = app.get(&source).acting_as(&c.user).await;
+    data.assert_ok();
+    assert_eq!(data.json(), snapshot["routes"]);
+    app.get(format!("/api/v1/depots/{}/network-imports/{batch}", old["depot_id"]))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
     let preview = format!("/api/v1/depots/{}/passenger-preview/{batch}", board["depot_id"]);
     let schedule = app.get(&preview).acting_as(&c.user).await;
     schedule.assert_ok();
@@ -2353,6 +2412,7 @@ async fn depots_mogilev_is_separate_and_retains_source_data(app: Application) ->
         json!({"depot":board["depot"], "retrieved":snapshot["retrieved"],"routes":routes})
     );
     let stranger = User::factory().create().await?;
+    app.get(&source).acting_as(&stranger).await.assert_status(404);
     app.get(&preview).acting_as(&stranger).await.assert_status(404);
     app.get(format!("/api/v1/depots/{}/passenger-preview/{batch}", old["depot_id"]))
         .acting_as(&c.user)
@@ -2535,8 +2595,8 @@ async fn mogilev_populates_existing_depot_once(app: Application) -> laravel::Res
     let b = c.board().await;
     assert_eq!(b["mogilev_populated"], true);
     assert_eq!(
-        b["network"]["batches"][0]["routes"],
-        before["network"]["batches"][0]["routes"]
+        b["network"]["batches"][0]["fingerprint"],
+        before["network"]["batches"][0]["fingerprint"]
     );
     for (field, total) in [
         ("buses", 233),
@@ -2642,5 +2702,58 @@ async fn mogilev_full_preset_links_public_departures_and_model_records(app: Appl
         AND EXISTS(SELECT FROM fuel_statements f JOIN shifts s ON s.id=f.shift_id WHERE s.depot_id={depot})")
         .scalar::<bool>().await?;
     assert_eq!(valid, Some(true));
+    Ok(())
+}
+
+#[laravel::test]
+async fn numbered_sale_must_not_freeze_an_unusable_assignment(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let trip = &b["trips"][0]["id"];
+    db::query!("UPDATE buses SET seated=20,capacity=25 WHERE number='103'")
+        .update()
+        .await?;
+    c.post(json!({"type":"sell","channel":"qr","trip":trip,"seat":1}), 422)
+        .await;
+    c.ok(json!({"type":"sell","channel":"qr","trip":trip})).await;
+    let current = c.board().await;
+    assert_eq!(current["trips"][0]["pinned"], false);
+    assert_eq!(current["trips"][0]["sold"], 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn document_correction_replaces_coverage_and_keeps_history(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["crews"][0];
+    let bus = &crew["bus_id"];
+    let doc = c
+        .ok(vehicle(
+            json!({"action":"document","bus":bus,"kind":"Страховка","number":"А-1",
+        "issued":"2000-01-01","expires":"2099-01-01","mandatory":true}),
+        ))
+        .await;
+    let correct = |bus: &Value, expires: &str| {
+        vehicle(
+            json!({"action":"correct_document","bus":bus,"document":doc["id"],"expires":expires,"reason":"Опечатка в годе"}),
+        )
+    };
+    c.post(correct(&b["crews"][1]["bus_id"], "2001-01-01"), 422).await;
+    c.post(correct(bus, "1999-01-01"), 422).await;
+    c.ok(correct(bus, "2001-01-01")).await;
+    c.post(correct(bus, "2001-01-01"), 422).await;
+    let blocked=c.post(json!({"type":"crew","bus":bus,"driver":crew["driver_id"],"location":crew["location"],"available":395,"until":540,"reserve":false}),422).await;
+    assert!(blocked.to_string().contains("Страховка"), "{blocked}");
+    let url = format!("/api/v1/shifts/{}/vehicles/{}", c.sid, bus);
+    let response = app.get(&url).acting_as(&c.user).await;
+    response
+        .assert_ok()
+        .assert_json_count_at("documents", 1)
+        .assert_json_path("documents.0.expires", "2001-01-01")
+        .assert_json_path("events.0.details.previous.expires", "2099-01-01")
+        .assert_json_path("events.0.details.reason", "Опечатка в годе");
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    c.post(correct(bus, "2099-01-01"), 403).await;
     Ok(())
 }

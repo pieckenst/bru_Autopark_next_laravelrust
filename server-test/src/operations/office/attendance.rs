@@ -61,6 +61,12 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
         }
         Hours{employee,date,start,end,pause,kind,note}=>{
             catalog::date_ok(date).await?;
+            let closed = db::query!("SELECT to_char(period,'MM.YYYY') FROM payroll
+                WHERE depot_id={d} AND employee_id={employee} AND approved_at IS NOT NULL
+                AND period=date_trunc('month',{date}::text::date::timestamp)::date").scalar::<String>().await?;
+            if let Some(period) = closed {
+                laravel::abort!(422, "Табель за {} закрыт после утверждения начислений",period);
+            }
             interval(*start,*end)?;
             ensure(*start<1440 && end-start<=1440 && *pause>=0 && *pause<end-start,"Проверь время перерыва и границы рабочего дня")?;
             ensure(matches!(kind.as_str(),"regular"|"overtime"|"training"|"standby"|"repair"),"Неизвестный вид времени")?;

@@ -118,6 +118,16 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             reserve,
         } => {
             interval(*available, *until)?;
+            let issue=db::query!(
+                "SELECT coalesce(vehicle_issue(b.id,s.service_date+{available}::int/1440,s.service_date+({until}::int-1)/1440),'')
+                 FROM buses b JOIN shifts s ON s.depot_id=b.depot_id
+                 WHERE b.id={bus} AND b.depot_id={d} AND s.id={sid}"
+            ).scalar::<String>().await?;
+            if let Some(reason) = issue
+                && !reason.is_empty()
+            {
+                laravel::abort!(422, "Выпуск запрещён · {}", reason);
+            }
             let new = db::query!(
                 "INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve)
                 SELECT {d},{sid},b.id,r.id,s.id,{available},{until},{reserve} FROM buses b,drivers r,stops s
@@ -145,6 +155,14 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             interval(*start, *end)?;
             positive(*demand)?;
             positive(*fare)?;
+            let fits = db::query!(
+                "SELECT route_fits(l.id,s.service_date,{end}::int-{start}::int)
+                 FROM lines l JOIN shifts s ON s.depot_id=l.depot_id
+                 WHERE l.id={line} AND l.depot_id={d} AND s.id={sid}"
+            )
+            .scalar::<bool>()
+            .await?;
+            ensure(fits != Some(false), "Время рейса меньше времени объезда")?;
             db::query!(
                 "INSERT INTO trips(depot_id,shift_id,label,line_id,start_min,end_min,demand,fare)
                 SELECT {d},{sid},{label},id,{start},{end},{demand},{fare} FROM lines WHERE id={line} AND depot_id={d}
