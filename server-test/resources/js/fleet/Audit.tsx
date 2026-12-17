@@ -72,6 +72,8 @@ const fields: Record<string, string> = {
     grant: 'Выдать',
     enabled: 'Доступ',
     target: 'Пользователь',
+    directions: 'Направлений',
+    retrieved: 'Дата источника',
     employee: 'Сотрудник',
     basis: 'Основание',
     hourly: 'Тариф',
@@ -169,7 +171,10 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
             if (k === 'weekdays') return weekdaysLabel(v);
             const lookup: Record<string, () => string | undefined> = {
                 template: () => b.timetable.find((t) => t.id === v)?.label,
-                line: () => b.lines.find((l) => l.id === v)?.code,
+                line: () => {
+                    const l = b.lines.find((l) => l.id === v);
+                    return l && '№' + l.code + ' · вариант ' + l.variant;
+                },
                 origin: () => b.stops.find((s) => s.id === v)?.name,
                 destination: () => b.stops.find((s) => s.id === v)?.name,
                 location: () => b.stops.find((s) => s.id === v)?.name,

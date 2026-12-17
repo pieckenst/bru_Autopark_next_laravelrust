@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Vehicle, FleetFilter, filterBuses, states } from './Vehicle';
 import {
     Consumption,
     Substitute,
@@ -31,6 +33,14 @@ import {
 } from './model';
 
 export function Catalog({ b, open }: Tools) {
+    const [selected, select] = useState<number>();
+    const [query, search] = useState(''),
+        [scope, filter] = useState('current'),
+        [order, sort] = useState('number');
+    const buses = filterBuses(b, query, scope, order);
+    const chosen = b.buses.find((x) => x.id === selected);
+    const records = ['catalog', 'mechanic', 'dispatcher', 'finance'].some((r) => can(b, r));
+    if (chosen && records) return <Vehicle b={b} open={open} bus={chosen} close={() => select(undefined)} />;
     const admin = can(b, 'catalog'),
         dispatch = can(b, 'dispatcher'),
         mechanic = can(b, 'mechanic');
@@ -41,7 +51,7 @@ export function Catalog({ b, open }: Tools) {
                 'bus',
                 'Автобус',
                 b.buses
-                    .filter((x) => !b.crews.some((c) => c.bus_id === x.id))
+                    .filter((x) => !['idle', 'archived'].includes(x.state) && !b.crews.some((c) => c.bus_id === x.id))
                     .map((x) => [x.id, '№' + x.number + ' · ' + x.model]),
             ),
             {
@@ -104,6 +114,7 @@ export function Catalog({ b, open }: Tools) {
             </div>
             <section className="panel">
                 <h2>Подвижной состав и экипажи</h2>
+                <FleetFilter {...{ b, buses, query, search, scope, filter, order, sort }} />
                 <div className="scroll">
                     <table>
                         <thead>
@@ -117,13 +128,20 @@ export function Catalog({ b, open }: Tools) {
                             </tr>
                         </thead>
                         <tbody>
-                            {b.buses.map((x) => {
+                            {buses.map((x) => {
                                 const c = b.crews.find((c) => c.bus_id === x.id),
                                     ban = b.incidents.some((i) => i.bus_id === x.id && !i.closed_at);
                                 return (
                                     <tr key={x.id}>
                                         <td data-label="Автобус">
-                                            <b>№{x.number}</b>
+                                            {records ? (
+                                                <button onClick={() => select(x.id)}>№{x.number} · Карточка</button>
+                                            ) : (
+                                                <b>№{x.number}</b>
+                                            )}
+                                            <small>
+                                                {x.plate} · {states[x.state]}
+                                            </small>
                                             <small>{x.model}</small>
                                         </td>
                                         <td data-label="Характеристики">
@@ -589,6 +607,24 @@ export function Sales({ b, open }: Tools) {
                                 [
                                     pick('trip', 'Рейс', trips),
                                     pick('channel', 'Канал продажи', Object.entries(channels)),
+                                    {
+                                        ...optional(pick('seat', 'Место с фиксацией автобуса', [])),
+                                        optionsFor: ({ trip }) => {
+                                            const id = Number(trip ?? trips[0]?.[0]);
+                                            const crew = b.trips.find((t) => t.id === id)?.crew_id;
+                                            const vehicle = b.buses.find(
+                                                (v) => v.id === b.crews.find((c) => c.id === crew)?.bus_id,
+                                            );
+                                            const sold = new Set(
+                                                b.tickets
+                                                    .filter((t) => t.trip_id === id && !t.refunded_at)
+                                                    .map((t) => t.seat),
+                                            );
+                                            return Array.from({ length: vehicle?.seated ?? 0 }, (_, i) => i + 1)
+                                                .filter((n) => !sold.has(n))
+                                                .map((n) => [n, '№' + n]);
+                                        },
+                                    },
                                     pick('method', 'Способ оплаты', Object.entries(payments)),
                                     {
                                         ...optional(pick('tariff', 'Тариф вместо базового', [])),
@@ -630,7 +666,8 @@ export function Sales({ b, open }: Tools) {
                         <article className="row between" key={k.id}>
                             <div>
                                 <b>
-                                    Билет №{k.id} · рейс {t?.label} · {money(k.fare)} BYN
+                                    Билет №{k.id}
+                                    {k.seat && ' · место ' + k.seat} · рейс {t?.label} · {money(k.fare)} BYN
                                 </b>
                                 <small>
                                     {stamp(k.sold_at)} · {channels[k.channel]} ·{' '}

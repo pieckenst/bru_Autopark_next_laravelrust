@@ -56,6 +56,7 @@ function validNewPassword(value: string) {
 }
 function control(f: Field) {
     const props = { name: f.name, required: !f.optional, defaultValue: f.value == null ? undefined : String(f.value) };
+    if (f.kind === 'decimal') return <input {...props} type="number" step="any" />;
     if (f.kind === 'path') return <PathInput field={f} />;
     if (f.options)
         return (
@@ -112,7 +113,7 @@ function value(f: Field, data: FormData) {
         const [h, m] = raw.split(':').map(Number);
         return h * 60 + m;
     }
-    if (f.kind === 'number' || typeof f.options?.[0]?.[0] === 'number') return Number(raw);
+    if (f.kind === 'number' || f.kind === 'decimal' || typeof f.options?.[0]?.[0] === 'number') return Number(raw);
     return raw;
 }
 export function Dialog({
@@ -139,33 +140,37 @@ export function Dialog({
     async function submit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
         if (busy || pending === null) return;
-        const data = new FormData(e.currentTarget),
-            cmd = { ...editor.command };
-        for (const f of fields) cmd[f.name] = value(f, data);
-        if (fields.some((f) => f.kind === 'weekdays' && !cmd[f.name])) {
-            setError('Выбери хотя бы один день недели.');
-            return;
-        }
-        if (typeof cmd.password === 'string' && !validNewPassword(cmd.password)) {
-            setError('Пароль должен содержать минимум 10 символов, максимум 72 байта.');
-            return;
-        }
-        if ('confirm' in cmd) {
-            if (cmd.password !== cmd.confirm) {
-                setError('Пароли не совпадают');
+        const cmd = pending ?? { ...editor.command };
+        if (!pending) {
+            const data = new FormData(e.currentTarget);
+            for (const f of fields) cmd[f.name] = value(f, data);
+            if (fields.some((f) => f.kind === 'weekdays' && !cmd[f.name])) {
+                setError('Выбери хотя бы один день недели.');
                 return;
             }
-            delete cmd.confirm;
-        }
-        if (cmd.type === 'calculate' && cmd.crew != null) {
-            cmd.requested = { trip: cmd.trip, crew: cmd.crew };
-            delete cmd.trip;
-            delete cmd.crew;
+            if (cmd.type === 'network' && cmd.action === 'stop' && cmd.accessible != null)
+                cmd.accessible = cmd.accessible === 'yes';
+            if (typeof cmd.password === 'string' && !validNewPassword(cmd.password)) {
+                setError('Пароль должен содержать минимум 10 символов, максимум 72 байта.');
+                return;
+            }
+            if ('confirm' in cmd) {
+                if (cmd.password !== cmd.confirm) {
+                    setError('Пароли не совпадают');
+                    return;
+                }
+                delete cmd.confirm;
+            }
+            if (cmd.type === 'calculate' && cmd.crew != null) {
+                cmd.requested = { trip: cmd.trip, crew: cmd.crew };
+                delete cmd.trip;
+                delete cmd.crew;
+            }
         }
         setBusy(true);
         setError('');
         try {
-            await save(pending ?? cmd, editor.key);
+            await save(cmd, editor.key);
         } catch (err) {
             if (err instanceof UncertainSave) setPending(err.retryable ? (pending ?? cmd) : null);
             setError((err as Error).message);

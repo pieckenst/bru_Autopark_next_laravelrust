@@ -1,11 +1,13 @@
+import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { useState } from 'react';
 import { Plus, Search, Printer } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, km, num, pick, status, stop } from './model';
 
-type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> & {
-    office: Pick<Board['office'], 'permissions'>;
-};
+type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
+    Partial<Pick<Board, 'date' | 'network'>> & {
+        office: Pick<Board['office'], 'permissions'>;
+    };
 type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
 type Variant = Board['lines'][number];
 
@@ -53,6 +55,9 @@ export function addTrip(b: Pick<Board, 'lines' | 'stops'>, open: Open, selected?
 
 export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
     const [query, setQuery] = useState('');
+    const [source, showSource] = useState(false);
+    const [current, select] = useState<number>();
+    const focused = b.lines.find((l) => l.id === current);
     const [stopQuery, setStopQuery] = useState('');
     const edit = can(b, 'catalog');
     const stops = b.stops.map((s): [number, string] => [s.id, s.name]);
@@ -65,7 +70,12 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
     );
     const filteredStops = [...b.stops]
         .sort((a, c) => a.name.localeCompare(c.name, 'ru'))
-        .filter((s) => s.name.toLocaleLowerCase('ru').includes(stopQuery.trim().toLocaleLowerCase('ru')));
+        .filter((s) =>
+            [s.name, s.code, s.address]
+                .join(' ')
+                .toLocaleLowerCase('ru')
+                .includes(stopQuery.trim().toLocaleLowerCase('ru')),
+        );
     return (
         <>
             <div className="row between heading">
@@ -91,172 +101,237 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     </button>
                 )}
             </div>
-            <section className="panel">
-                <div className="row between">
-                    <h2>Реестр маршрутов и направлений</h2>
-                    <label className="search">
-                        <Search />
-                        <input
-                            aria-label="Поиск маршрута"
-                            placeholder="Номер или остановка"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                        />
-                    </label>
-                </div>
-                <p>
-                    {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
-                    {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
-                    {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
-                </p>
-                <div className="scroll">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Маршрут</th>
-                                <th>Вариант</th>
-                                <th>Направление и остановки</th>
-                                <th>Расстояние</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map((l) => (
-                                <tr key={l.id}>
-                                    <td data-label="Маршрут">
-                                        <b>№{l.code}</b>
-                                    </td>
-                                    <td data-label="Вариант">{l.variant}</td>
-                                    <td data-label="Направление">
-                                        <b>{direction(b, l)}</b>
-                                        <details className="route-stops">
-                                            <summary>
-                                                {quantity(l.path.length, ['остановка', 'остановки', 'остановок'])}
-                                            </summary>
-                                            <ol>
-                                                {l.path.map((id, index) => (
-                                                    <li key={index}>{stop(b, id)}</li>
-                                                ))}
-                                            </ol>
-                                        </details>
-                                    </td>
-                                    <td data-label="Расстояние">{km(l.meters)}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-                {!filtered.length && (
-                    <p>{lines.length ? 'По запросу маршруты не найдены.' : 'Маршруты ещё не внесены в реестр.'}</p>
-                )}
-            </section>
-            <section className="panel">
-                <div className="row between">
-                    <h2>Справочник остановок</h2>
-                    <div className="row">
-                        <label className="search">
-                            <Search />
-                            <input
-                                aria-label="Поиск остановки"
-                                placeholder="Название остановки"
-                                value={stopQuery}
-                                onChange={(e) => setStopQuery(e.target.value)}
-                            />
-                        </label>
-                        {edit && (
-                            <button
-                                onClick={() => open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])}
-                            >
-                                <Plus /> Остановка
-                            </button>
+            <div className="subtabs">
+                <button aria-pressed={!source} onClick={() => showSource(false)}>
+                    Реестр
+                </button>
+                <button aria-pressed={source} onClick={() => showSource(true)}>
+                    Могилёв · источники и импорт
+                </button>
+            </div>
+            {source ? (
+                <Imports b={b} open={open} />
+            ) : (
+                <>
+                    {focused && <Editions key={focused.id} b={b} open={open} line={focused} />}
+                    <section className="panel">
+                        <div className="row between">
+                            <h2>Реестр маршрутов и направлений</h2>
+                            <label className="search">
+                                <Search />
+                                <input
+                                    aria-label="Поиск маршрута"
+                                    placeholder="Номер или остановка"
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                />
+                            </label>
+                        </div>
+                        <p>
+                            {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
+                            {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
+                            {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
+                        </p>
+                        <div className="scroll">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Маршрут</th>
+                                        <th>Вариант</th>
+                                        <th>Направление и остановки</th>
+                                        <th>Расстояние</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {filtered.map((l) => (
+                                        <tr key={l.id}>
+                                            <td data-label="Маршрут">
+                                                <b>№{l.code}</b>
+                                            </td>
+                                            <td data-label="Вариант">
+                                                {l.variant}{' '}
+                                                <button onClick={() => select(current === l.id ? undefined : l.id)}>
+                                                    {current === l.id ? 'Закрыть' : 'Версии и объезды'}
+                                                </button>
+                                            </td>
+                                            <td data-label="Направление">
+                                                <b>{direction(b, l)}</b>
+                                                <details className="route-stops">
+                                                    <summary>
+                                                        {quantity(l.path.length, [
+                                                            'остановка',
+                                                            'остановки',
+                                                            'остановок',
+                                                        ])}
+                                                    </summary>
+                                                    <ol>
+                                                        {l.path.map((id, index) => (
+                                                            <li key={index}>{stop(b, id)}</li>
+                                                        ))}
+                                                    </ol>
+                                                </details>
+                                            </td>
+                                            <td data-label="Расстояние">{km(l.meters)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        {!filtered.length && (
+                            <p>
+                                {lines.length ? 'По запросу маршруты не найдены.' : 'Маршруты ещё не внесены в реестр.'}
+                            </p>
                         )}
-                    </div>
-                </div>
-                <div className="scroll">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Остановка</th>
-                                <th>Маршруты</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredStops.map((s) => (
-                                <tr key={s.id}>
-                                    <td data-label="Остановка">
-                                        <b>{s.name}</b>
-                                    </td>
-                                    <td data-label="Маршруты">
-                                        {[
-                                            ...new Set(
-                                                lines.filter((l) => l.path.includes(s.id)).map((l) => '№' + l.code),
-                                            ),
-                                        ].join(', ') || '—'}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-                {!filteredStops.length && (
-                    <p>
-                        {b.stops.length ? 'По запросу остановки не найдены.' : 'Остановки ещё не внесены в справочник.'}
-                    </p>
-                )}
-            </section>
-            <section className="panel">
-                <div className="row between">
-                    <h2>Подача между остановками</h2>
-                    {edit && (
-                        <button
-                            onClick={() =>
-                                open(
-                                    'Задать подачу',
-                                    { type: 'transfer' },
-                                    [
-                                        pick('origin', 'Откуда', stops),
-                                        pick('destination', 'Куда', stops),
-                                        num('minutes', 'Время, мин'),
-                                        num('meters', 'Расстояние, м'),
-                                    ],
-                                    'Обновит только указанное направление. Обратный путь задаётся отдельно.',
-                                )
-                            }
-                            disabled={stops.length < 2}
-                        >
-                            <Plus /> Путь
-                        </button>
-                    )}
-                </div>
-                <div className="scroll">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Откуда</th>
-                                <th>Куда</th>
-                                <th>Время</th>
-                                <th>Расстояние</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {b.transfers.map((x) => (
-                                <tr key={x.origin + '-' + x.destination}>
-                                    <td data-label="Откуда">{stop(b, x.origin)}</td>
-                                    <td data-label="Куда">{stop(b, x.destination)}</td>
-                                    <td data-label="Время">{x.minutes} мин</td>
-                                    <td data-label="Расстояние">{km(x.meters)}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-                {!b.transfers.length && <p>Перегоны между остановками не заданы.</p>}
-            </section>
+                    </section>
+                    <section className="panel">
+                        <div className="row between">
+                            <h2>Справочник остановок</h2>
+                            <div className="row">
+                                <label className="search">
+                                    <Search />
+                                    <input
+                                        aria-label="Поиск остановки"
+                                        placeholder="Название остановки"
+                                        value={stopQuery}
+                                        onChange={(e) => setStopQuery(e.target.value)}
+                                    />
+                                </label>
+                                {edit && (
+                                    <button
+                                        onClick={() =>
+                                            open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
+                                        }
+                                    >
+                                        <Plus /> Остановка
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                        <div className="scroll">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Остановка</th>
+                                        <th>Маршруты</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {filteredStops.map((s) => (
+                                        <tr key={s.id}>
+                                            <td data-label="Остановка">
+                                                <b>{s.name}</b>
+                                                <small>
+                                                    {[
+                                                        s.code,
+                                                        s.address,
+                                                        s.zone,
+                                                        s.accessible == null
+                                                            ? null
+                                                            : s.accessible
+                                                              ? 'Доступна'
+                                                              : 'Нет безбарьерной посадки',
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                </small>
+                                                {s.latitude != null && s.longitude != null && (
+                                                    <a
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        href={
+                                                            'https://www.openstreetmap.org/?mlat=' +
+                                                            s.latitude +
+                                                            '&mlon=' +
+                                                            s.longitude +
+                                                            '#map=17/' +
+                                                            s.latitude +
+                                                            '/' +
+                                                            s.longitude
+                                                        }
+                                                    >
+                                                        {s.latitude}, {s.longitude}
+                                                    </a>
+                                                )}
+                                                {edit && <button onClick={() => stopForm(s, open)}>Реквизиты</button>}
+                                            </td>
+                                            <td data-label="Маршруты">
+                                                {[
+                                                    ...new Set(
+                                                        lines
+                                                            .filter((l) => l.path.includes(s.id))
+                                                            .map((l) => '№' + l.code),
+                                                    ),
+                                                ].join(', ') || '—'}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        {!filteredStops.length && (
+                            <p>
+                                {b.stops.length
+                                    ? 'По запросу остановки не найдены.'
+                                    : 'Остановки ещё не внесены в справочник.'}
+                            </p>
+                        )}
+                    </section>
+                    <section className="panel">
+                        <div className="row between">
+                            <h2>Подача между остановками</h2>
+                            {edit && (
+                                <button
+                                    onClick={() =>
+                                        open(
+                                            'Задать подачу',
+                                            { type: 'transfer' },
+                                            [
+                                                pick('origin', 'Откуда', stops),
+                                                pick('destination', 'Куда', stops),
+                                                num('minutes', 'Время, мин'),
+                                                num('meters', 'Расстояние, м'),
+                                            ],
+                                            'Обновит только указанное направление. Обратный путь задаётся отдельно.',
+                                        )
+                                    }
+                                    disabled={stops.length < 2}
+                                >
+                                    <Plus /> Путь
+                                </button>
+                            )}
+                        </div>
+                        <div className="scroll">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Откуда</th>
+                                        <th>Куда</th>
+                                        <th>Время</th>
+                                        <th>Расстояние</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {b.transfers.map((x) => (
+                                        <tr key={x.origin + '-' + x.destination}>
+                                            <td data-label="Откуда">{stop(b, x.origin)}</td>
+                                            <td data-label="Куда">{stop(b, x.destination)}</td>
+                                            <td data-label="Время">{x.minutes} мин</td>
+                                            <td data-label="Расстояние">{km(x.meters)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        {!b.transfers.length && <p>Перегоны между остановками не заданы.</p>}
+                    </section>
+                </>
+            )}
         </>
     );
 }
 
 export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
-    const [mode, setMode] = useState<'daily' | 'calendar'>('daily');
+    const [mode, setMode] = useState<'daily' | 'calendar' | 'source'>('daily');
     const [code, setCode] = useState('');
     const [variant, setVariant] = useState('');
     const lines = orderedVariants(b.lines);
@@ -298,8 +373,13 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                 <button aria-pressed={mode === 'calendar'} onClick={() => setMode('calendar')}>
                     Календарные шаблоны
                 </button>
+                <button aria-pressed={mode === 'source'} onClick={() => setMode('source')}>
+                    Могилёв · отправления
+                </button>
             </div>
-            {mode === 'calendar' ? (
+            {mode === 'source' ? (
+                <Imports b={b} open={open} readOnly />
+            ) : mode === 'calendar' ? (
                 <Timetable b={b} open={open} options={lines.map((l) => [l.id, variantLabel(b, l, true)])} />
             ) : (
                 <>
@@ -351,7 +431,9 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                                 <div className="row between">
                                     <h2>{variantLabel(b, l)}</h2>
                                     <span>
-                                        {quantity(trips.length, ['рейс', 'рейса', 'рейсов'])} · {km(l.meters)}
+                                        {quantity(trips.length, ['рейс', 'рейса', 'рейсов'])} ·{' '}
+                                        {trips.some((t) => t.edition_id) ? 'Базовый путь ' : ''}
+                                        {km(l.meters)}
                                     </span>
                                 </div>
                                 <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>
@@ -373,6 +455,7 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                                                     <tr key={t.id}>
                                                         <td data-label="Рейс">
                                                             <b>{t.label}</b>
+                                                            <TripPath b={b} t={t} />
                                                         </td>
                                                         <td data-label="Отправление">{clock(t.start_min)}</td>
                                                         <td data-label="Прибытие">{clock(t.end_min)}</td>

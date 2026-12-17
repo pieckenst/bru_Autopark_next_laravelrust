@@ -15,6 +15,7 @@ import {
     MapPin,
     CalendarClock,
     Ticket,
+    Wallet,
     Wrench,
     ArrowRight,
     Users,
@@ -29,6 +30,7 @@ import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
 import { Routes, Schedules } from '../fleet/Network';
+import { Ledger } from '../fleet/Ledger';
 import { Reports, History } from '../fleet/Reports';
 
 import { Personnel } from '../fleet/office/Personnel';
@@ -111,6 +113,7 @@ const pages = [
     ['Ремонт', Wrench, Workshop],
     ['Склад', Boxes, Stock],
     ['Билеты', Ticket, Sales],
+    ['Расчёты', Wallet, Ledger],
     ['Отчёты', ChartNoAxesCombined, Reports],
     ['Журнал', ClipboardClock, History],
     ['Сотрудники', Users, Personnel],
@@ -128,6 +131,7 @@ function visible(b: Board | undefined, index: number) {
         Автопарк: [],
         Маршруты: [],
         Расписания: [],
+        Расчёты: ['finance', 'stock'],
         Отчёты: [],
         'Мой профиль': [],
         Ремонт: ['mechanic', 'stock', 'finance'],
@@ -206,7 +210,7 @@ function Console({ user }: { user: string }) {
             result = await request<typeof result>(url + '/operations', {
                 key,
                 revision: b.revision,
-                command: type === 'office' ? { type, change: data } : command,
+                command: ['office', 'vehicle', 'network', 'ledger'].includes(type) ? { type, change: data } : command,
             });
         edit(undefined);
         if (command.type === 'calculate' || command.type === 'approve')

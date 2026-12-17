@@ -339,6 +339,9 @@ export function Reports({ b }: Tools) {
     );
 }
 const actions: Record<string, string> = {
+    vehicle: 'Карточка автобуса',
+    network: 'Маршрутная сеть',
+    ledger: 'Расчёты и снабжение',
     service_plan: 'Регламент ТО',
     service_start: 'Плановое ТО',
     technician: 'Механик',

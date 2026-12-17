@@ -1,7 +1,17 @@
 import type { Office } from './office/types';
 export type Shift = { id: number; date: string; depot: string };
-type Bus = { id: number; number: string; model: string; capacity: number; odometer: number; norm_ml_km: number };
-export type Crew = Omit<Bus, 'id'> & {
+export type Bus = {
+    id: number;
+    number: string;
+    model: string;
+    capacity: number;
+    odometer: number;
+    norm_ml_km: number;
+    plate: string | null;
+    state: string;
+    seated: number | null;
+};
+export type Crew = Omit<Bus, 'id' | 'state' | 'plate' | 'seated'> & {
     id: number;
     bus_id: number;
     driver_id: number;
@@ -21,6 +31,7 @@ export type Crew = Omit<Bus, 'id'> & {
 };
 export type Trip = {
     conflict: string | null;
+    edition_id?: number | null;
     line_id: number;
     id: number;
     label: string;
@@ -86,13 +97,23 @@ export type Board = Shift & {
     trips: Trip[];
     timetable: TimetableTemplate[];
     buses: Bus[];
+    cards: import('./Vehicle').Card[];
+    ledger: import('./Ledger').LedgerData;
+    network: import('./RouteData').NetworkData;
     drivers: (Item & {
         windows: { first: number; last: number }[];
         replacement_for: number[];
         license_until: string;
         issue: string | null;
     })[];
-    stops: Item[];
+    stops: (Item & {
+        code?: string;
+        address?: string;
+        zone?: string;
+        accessible?: boolean | null;
+        latitude?: number | null;
+        longitude?: number | null;
+    })[];
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
     transfers: { origin: number; destination: number; minutes: number; meters: number }[];
     calculation: { id: number; alternatives: Alternatives; revision: number } | null;
@@ -140,6 +161,7 @@ export type Board = Shift & {
     tickets: {
         id: number;
         channel: string;
+        seat: number | null;
         payment_method: string;
         tariff_id: number | null;
         trip_id: number;
@@ -161,7 +183,7 @@ export type Option = [string | number, string];
 export type Field = {
     name: string;
     label: string;
-    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email' | 'weekdays';
+    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email' | 'weekdays' | 'decimal';
     value?: string | number | boolean;
     options?: Option[];
     optionsFor?: (values: Record<string, string>) => Option[];

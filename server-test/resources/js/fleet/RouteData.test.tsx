@@ -1,0 +1,62 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vite-plus/test';
+import raw from '../../../database/data/mogilev-20261217.json?raw';
+import type { Board, Trip } from './model';
+import { parsePack, TripPath } from './RouteData';
+import { filterBuses } from './Vehicle';
+
+describe('Публикация сети', () => {
+    it('различает трассы, отправления и дни движения в снимке Могилёва', () => {
+        const { routes } = parsePack(raw);
+        expect(routes).toHaveLength(88);
+        expect(new Set(routes.map((r) => r.code)).size).toBe(44);
+        expect(routes.filter((r) => r.schedules.length)).toHaveLength(81);
+        expect(routes.find((r) => r.external_id === '6-1')?.schedules).toEqual([
+            { days: 31, minutes: [395, 469, 538, 987, 1053] },
+        ]);
+        expect(routes.some((r) => r.schedules.some((t) => t.days === 96))).toBe(true);
+    });
+    it('отклоняет повтор идентификатора, пересечение дней и дубли времени', () => {
+        const pack = parsePack(raw);
+        const first = pack.routes[0];
+        const rejects = (routes: typeof pack.routes) =>
+            expect(() => parsePack(JSON.stringify({ ...pack, routes }))).toThrow();
+        rejects([first, first]);
+        rejects([
+            {
+                ...first,
+                schedules: [
+                    { days: 31, minutes: [12] },
+                    { days: 4, minutes: [56] },
+                ],
+            },
+        ]);
+        rejects([{ ...first, schedules: [{ days: 31, minutes: [12, 12] }] }]);
+    });
+    it('показывает промежуточную стоянку по сохранённой версии после полуночи', () => {
+        const b = {
+            stops: [{ id: 2, name: 'Центр' }],
+            network: {
+                editions: [
+                    {
+                        id: 5,
+                        detour: true,
+                        reason: 'Ремонт',
+                        points: [{ stop: 2, arrival: 15, departure: 17, meters: 700 }],
+                    },
+                ],
+            },
+        } as unknown as Board;
+        const t = { edition_id: 5, meters: 2000, start_min: 1430, end_min: 1460 } as Trip;
+        const html = renderToStaticMarkup(<TripPath b={b} t={t} />);
+        expect(html).toContain('Объезд №5');
+        expect(html).toContain('Центр · 24:05 – 24:07');
+        expect(renderToStaticMarkup(<TripPath b={b} t={{ ...t, edition_id: null }} />)).toBe('');
+    });
+});
+it('сопоставляет буквы госномера и разделяет архив и текущий парк', () => {
+    const bus = { id: 1, number: '103', model: 'МАЗ', plate: 'AE12346', state: 'active' };
+    const b = { cards: [], buses: [bus, { ...bus, id: 2, state: 'archived' }] } as unknown as Board;
+    expect(filterBuses(b, 'ае 1234-6', 'current', 'number')).toEqual([bus]);
+    expect(filterBuses(b, 'AE', 'archived', 'number').map((x) => x.id)).toEqual([2]);
+});

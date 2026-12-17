@@ -983,3 +983,31 @@ dialog {
     flex-direction: row;
     gap: 5px;
 }
+
+.seats {
+    display: grid;
+    gap: 6px;
+    margin: 12px 0;
+}
+.seats .badge {
+    text-align: center;
+}
+.route-entry {
+    display: grid;
+    grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(80px, 1fr)) auto;
+    gap: 8px;
+    align-items: end;
+    margin: 10px 0;
+}
+.route-entry :is(select, input) {
+    width: 100%;
+    min-width: 0;
+}
+@media (max-width: 760px) {
+    .route-entry {
+        grid-template-columns: 1fr 1fr;
+    }
+    .route-entry label:first-child {
+        grid-column: 1/-1;
+    }
+}
