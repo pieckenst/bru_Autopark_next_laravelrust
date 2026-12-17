@@ -81,6 +81,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             'depot_id',s.depot_id,'calculation',calc.proposal,'calculation_projection',calc.projection,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
+            'mogilev_populated',EXISTS(SELECT FROM security_events WHERE depot_id=s.depot_id AND action='populate_mogilev'),
             'timetable',timetable_register(s.depot_id),
             'cards',ARRAY(SELECT details FROM vehicle_cards WHERE depot_id=s.depot_id
                 AND a.permissions && ARRAY['catalog','mechanic','dispatcher','finance'] ORDER BY bus_id),

@@ -2470,3 +2470,177 @@ async fn depots_require_separate_active_memberships_and_admin_grants(app: Applic
     assert_eq!(list.json().as_array().unwrap().len(), 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn mogilev_protects_active_depot_and_requires_admin(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let old = c.board().await;
+    let created = app
+        .post("/api/v1/depots")
+        .acting_as(&c.user)
+        .json(json!({"source":old["depot_id"],"name":"Мой парк","preset":"mogilev"}))
+        .await;
+    created.assert_ok();
+    c.sid = created.json()["id"].as_i64().unwrap();
+    let staff = User::factory().create().await?;
+    let uid = staff.id as i64;
+    let depot = c.board().await["depot_id"].as_i64().unwrap();
+    db::query!("INSERT INTO depot_access(depot_id,user_id,role) VALUES({depot},{uid},'dispatcher')")
+        .insert()
+        .await?;
+    let populate = json!({"type":"populate_mogilev"});
+    app.post(format!("/api/v1/shifts/{}/operations", c.sid))
+        .acting_as(&staff)
+        .json(json!({"key":"attempt","revision":1,"command":populate}))
+        .await
+        .assert_status(403);
+    c.ok(json!({"type":"bus","number":"301","model":"203","capacity":90,"odometer":0,"norm":320}))
+        .await;
+    c.post(populate, 422).await;
+    let board = c.board().await;
+    assert_eq!(board["buses"].as_array().unwrap().len(), 1);
+    assert_eq!(board["buses"][0]["number"], "301");
+    assert_eq!(board["mogilev_populated"], false);
+    assert_eq!(board["office"]["people"], json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn mogilev_populates_existing_depot_once(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let old = c.board().await;
+    let original_sid = c.sid;
+    let op = json!({"type":"populate_mogilev"});
+    c.post(op.clone(), 422).await;
+    let created = app
+        .post("/api/v1/depots")
+        .acting_as(&c.user)
+        .json(json!({"source":old["depot_id"],"name":"Могилёв","preset":"mogilev"}))
+        .await;
+    created.assert_ok();
+    c.sid = created.json()["id"].as_i64().unwrap();
+    let before = c.board().await;
+    let counts = c.ok(op.clone()).await;
+    assert_eq!(counts["buses"], 233);
+    assert_eq!(counts["staff"], 976);
+    assert_eq!(counts["templates"], 3150);
+    assert_eq!(counts["trips"], 120);
+    app.post(format!("/api/v1/shifts/{}/operations", c.sid))
+        .acting_as(&c.user)
+        .json(json!({"key":c.seq.to_string(),"revision":1,"command":op}))
+        .await
+        .assert_ok()
+        .assert_json_path("buses", 233);
+    c.post(op, 422).await;
+    let b = c.board().await;
+    assert_eq!(b["mogilev_populated"], true);
+    assert_eq!(
+        b["network"]["batches"][0]["routes"],
+        before["network"]["batches"][0]["routes"]
+    );
+    for (field, total) in [
+        ("buses", 233),
+        ("lines", 88),
+        ("timetable", 3150),
+        ("cards", 233),
+        ("crews", 120),
+        ("trips", 120),
+        ("drivers", 500),
+    ] {
+        assert_eq!(b[field].as_array().unwrap().len(), total, "{field}");
+    }
+    assert!(
+        b["trips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["crew_id"].is_number() && t["conflict"].is_null())
+    );
+    assert_eq!(b["office"]["people"].as_array().unwrap().len(), 976);
+    assert_eq!(b["office"]["users"].as_array().unwrap().len(), 1);
+    c.ok(json!({"type":"calculate","reserve":false})).await;
+    c.sid = original_sid;
+    let still = c.board().await;
+    for key in ["buses", "lines", "trips", "revision"] {
+        assert_eq!(old[key], still[key], "{key}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn mogilev_full_preset_links_public_departures_and_model_records(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let old = c.board().await;
+    let created = app
+        .post("/api/v1/depots")
+        .acting_as(&c.user)
+        .json(json!({"source":old["depot_id"],"name":"Городской парк","preset":"mogilev_full"}))
+        .await;
+    created.assert_ok();
+    c.sid = created.json()["id"].as_i64().unwrap();
+    let b = c.board().await;
+    let depot = b["depot_id"].as_i64().unwrap();
+    let roster: Value = serde_json::from_str(include_str!("../database/data/mogilev-vehicles-20261217.json"))?;
+    let cards = b["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 233);
+    for source in roster.as_array().unwrap() {
+        let card = cards.iter().find(|x| x["sourcePlate"] == source["plate"]).unwrap();
+        assert_eq!(card["model"], source["model"]);
+        assert_eq!(card["year"], source["year"]);
+        assert!(card["vin"].is_null());
+        if source["status"] != "operating" {
+            assert_eq!(card["state"], "idle");
+        }
+    }
+    let mut card = cards.iter().find(|x| x["year"].is_null()).unwrap().clone();
+    let source_plate = card["sourcePlate"].take();
+    let obj = card.as_object_mut().unwrap();
+    for field in ["sourcePlate", "sourceStatus"] {
+        obj.remove(field);
+    }
+    card["reason"] = json!("Изменение комплектации без VIN");
+    card["wifi"] = json!(true);
+    c.ok(vehicle(card.clone())).await;
+    card["vin"] = json!("Y3M20300000000001");
+    card["year"] = json!(2016);
+    c.ok(vehicle(card.clone())).await;
+    card["vin"] = Value::Null;
+    c.post(vehicle(card.clone()), 422).await;
+    let bus = card["bus"].as_i64().unwrap();
+    let saved = db::query!("SELECT details FROM vehicle_cards WHERE bus_id={bus}")
+        .scalar::<Value>()
+        .await?
+        .unwrap();
+    assert_eq!(saved["sourcePlate"], source_plate);
+    assert_eq!(saved["vin"], "Y3M20300000000001");
+    let valid=db::query!("WITH source AS (
+        SELECT p.line_id,minutes.value::int AS minute,bit_or(x.days) AS mask
+        FROM network_imports i CROSS JOIN LATERAL jsonb_array_elements(i.routes) r
+        JOIN network_promotions p ON p.external_id=r->>'external_id'
+        CROSS JOIN LATERAL jsonb_to_recordset(r->'schedules') x(days int,minutes jsonb)
+        CROSS JOIN LATERAL jsonb_array_elements_text(x.minutes) minutes
+        WHERE i.depot_id={depot} AND p.batch=i.id GROUP BY p.line_id,minutes.value
+    )
+    SELECT NOT EXISTS(SELECT FROM source s FULL JOIN (SELECT * FROM timetable_templates WHERE depot_id={depot}) t
+        ON t.line_id=s.line_id AND t.start_min=s.minute AND t.weekdays=s.mask WHERE s.line_id IS NULL OR t.id IS NULL)
+        AND NOT EXISTS(SELECT FROM trips t JOIN shifts sh ON t.shift_id=sh.id
+            LEFT JOIN source s ON s.line_id=t.line_id AND s.minute=t.start_min
+            AND s.mask & (1 << (extract(isodow FROM sh.service_date)::int-1)) <> 0
+            WHERE t.depot_id={depot} AND s.line_id IS NULL)
+        AND (SELECT count(*) FROM shifts WHERE depot_id={depot})=3
+        AND (SELECT count(*) FROM vehicle_documents WHERE depot_id={depot})=699
+        AND (SELECT count(*) FROM service_plans WHERE depot_id={depot})=233
+        AND (SELECT count(*) FROM work_orders WHERE depot_id={depot} AND finished_at IS NOT NULL)=466
+        AND (SELECT count(*) FROM work_orders WHERE depot_id={depot} AND finished_at IS NULL)=3
+        AND NOT EXISTS(SELECT FROM work_orders a JOIN work_orders b ON a.id<b.id AND
+            (a.bay_id=b.bay_id OR a.technician=b.technician) AND tsrange(a.starts,a.ends) && tsrange(b.starts,b.ends)
+            WHERE a.depot_id={depot})
+        AND (SELECT count(*) FROM stock_moves WHERE depot_id={depot} AND kind='consume')=466
+        AND EXISTS(SELECT FROM purchase_balance WHERE depot_id={depot} AND debt>0)
+        AND EXISTS(SELECT FROM payroll WHERE depot_id={depot} AND net>0 AND approved_at IS NULL)
+        AND EXISTS(SELECT FROM payments p JOIN tickets k ON k.id=p.ticket_id JOIN trips t ON t.id=k.trip_id WHERE t.depot_id={depot} AND p.amount=105)
+        AND EXISTS(SELECT FROM fuel_statements f JOIN shifts s ON s.id=f.shift_id WHERE s.depot_id={depot})")
+        .scalar::<bool>().await?;
+    assert_eq!(valid, Some(true));
+    Ok(())
+}

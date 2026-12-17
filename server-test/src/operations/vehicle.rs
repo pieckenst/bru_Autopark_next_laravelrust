@@ -89,20 +89,32 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 modification,
                 ..
             } = profile.as_ref();
-            for s in [number, plate, vin, maker, model, category, owner, reason] {
+            for s in [number, plate, maker, model, category, owner, reason] {
                 text(s)?;
             }
             if let Some(s) = modification {
                 text(s)?;
             }
-            let vin = vin.trim().to_ascii_uppercase();
+            // Keep source metadata server-owned. Missing registry fields can be completed later,
+            // but verified identifiers cannot be cleared or omitted on a new manual card.
+            let card = &previous["card"];
+            let imported = card["sourcePlate"].is_string();
+            if imported {
+                event["sourcePlate"] = card["sourcePlate"].clone();
+                event["sourceStatus"] = card["sourceStatus"].clone();
+            }
+            let vin = vin.as_deref().map(|v| v.trim().to_ascii_uppercase());
             let plate = plate_key(plate);
             let number = number.trim();
             ensure(
-                vin.len() == 17
-                    && vin
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() && !matches!(c, b'I' | b'O' | b'Q')),
+                match vin.as_deref() {
+                    Some(v) => {
+                        v.len() == 17
+                            && v.bytes()
+                                .all(|c| c.is_ascii_alphanumeric() && !matches!(c, b'I' | b'O' | b'Q'))
+                    }
+                    None => imported && card["vin"].is_null(),
+                },
                 "VIN должен содержать 17 латинских букв и цифр без I, O и Q",
             )?;
             ensure(
@@ -111,7 +123,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             )?;
             ensure(
                 matches!(state.as_str(), "active" | "reserve" | "idle" | "archived")
-                    && (1900..=9999).contains(year)
+                    && year.map_or(imported && card["year"].is_null(), |y| (1900..=9999).contains(&y))
                     && (0..=500).contains(seated)
                     && (0..=500).contains(standing)
                     && seated + standing > 0
@@ -139,7 +151,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 .any(|k| previous["card"][k] != event[k]);
             let capacity = seated + standing;
             let id=db::query!("UPDATE buses SET number={number},plate={plate},model={model},state={state},capacity={capacity},seated={seated}
-                WHERE depot_id={d} AND id={bus} AND {year}<=extract(year FROM current_date)+1
+                WHERE depot_id={d} AND id={bus} AND coalesce({year}::bigint,1900)<=extract(year FROM current_date)+1
                 AND NOT EXISTS(SELECT 1 FROM buses x LEFT JOIN vehicle_cards v ON v.bus_id=x.id WHERE x.depot_id={d}
                     AND x.id<>{bus} AND (x.number={number} OR x.plate={plate} OR v.vin={vin}))
                 AND NOT EXISTS(SELECT 1 FROM crews c JOIN trip_status t ON t.crew_id=c.id
@@ -244,11 +256,11 @@ pub struct Profile {
     bus: i64,
     number: String,
     plate: String,
-    vin: String,
+    vin: Option<String>,
     maker: String,
     model: String,
     modification: Option<String>,
-    year: i64,
+    year: Option<i64>,
     category: String,
     owner: String,
     state: String,

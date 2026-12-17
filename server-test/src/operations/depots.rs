@@ -30,7 +30,10 @@ pub(crate) async fn create(uid: i64, source: i64, name: &str, preset: &str) -> l
         !name.is_empty() && !name.chars().any(char::is_control),
         "Проверь название автопарка",
     )?;
-    ensure(matches!(preset, "empty" | "mogilev"), "Неизвестный набор данных")?;
+    ensure(
+        matches!(preset, "empty" | "mogilev" | "mogilev_full"),
+        "Неизвестный набор данных",
+    )?;
     db::transaction(async |_| {
         lock_admin(uid, source, source).await?;
         let depot = db::query!("INSERT INTO depots(name) VALUES({name}) ON CONFLICT(name) DO NOTHING RETURNING id")
@@ -47,7 +50,7 @@ pub(crate) async fn create(uid: i64, source: i64, name: &str, preset: &str) -> l
             .await?
             .or_abort(500)?;
         let mut details = json!({"preset":preset});
-        if preset == "mogilev" {
+        if preset != "empty" {
             let ctx = Context {
                 uid,
                 sid,
@@ -55,6 +58,16 @@ pub(crate) async fn create(uid: i64, source: i64, name: &str, preset: &str) -> l
                 revision: 1,
             };
             details["batch"] = json!(network::install_mogilev(&ctx).await?);
+            if preset == "mogilev_full" {
+                let summary = mogilev::populate(&ctx).await?;
+                let payload = json!({"type":"populate_mogilev"});
+                db::query!(
+                    "INSERT INTO operations(shift_id,actor,operation_key,action,payload,result)
+                    VALUES({sid},{uid},'initial-mogilev','populate_mogilev',{payload},{summary})"
+                )
+                .insert()
+                .await?;
+            }
         }
         db::query!(
             "INSERT INTO security_events(depot_id,actor,target,action,details)

@@ -5,6 +5,7 @@ mod catalog;
 pub(crate) mod depots;
 mod dispatch;
 mod ledger;
+mod mogilev;
 mod network;
 pub(crate) mod office;
 mod resources;
@@ -15,6 +16,7 @@ mod workshop;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    PopulateMogilev {},
     Vehicle {
         change: vehicle::Change,
     },
@@ -245,6 +247,7 @@ impl Command {
         use Command::*;
         match self {
             Vehicle { change } => change.permission(),
+            PopulateMogilev {} => "admin",
             Network { .. } => "catalog",
             Ledger { change } => change.permission(),
             Office { change } => change.permission(),
@@ -349,6 +352,7 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         use Command::*;
         let result = match &command {
             Vehicle { change } => vehicle::record(&ctx, change).await?,
+            PopulateMogilev {} => mogilev::populate(&ctx).await?,
             Network { change } => network::record(&ctx, change).await?,
             Ledger { change } => ledger::record(&ctx, change).await?,
             Office { change } => {
