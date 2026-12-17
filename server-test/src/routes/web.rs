@@ -13,6 +13,7 @@ pub fn routes(route: &mut Router) {
         route.get("/api/v1/shifts/{id}", shifts::show);
         route.get("/api/v1/shifts/{id}/calculations/{calculation}", shifts::proposal);
         route.get("/api/v1/shifts/{id}/timetable/{first}/{last}", shifts::timetable);
+        route.get("/api/v1/shifts/{id}/vehicles/{bus}", shifts::vehicle);
         route.get("/api/v1/shifts/{id}/employees/{employee}/history", shifts::history);
         route.post("/api/v1/shifts/{id}/operations", shifts::store);
     });

@@ -2072,3 +2072,203 @@ async fn timetable_direction_filter_and_batch_bound(app: Application) -> laravel
     .await;
     Ok(())
 }
+
+fn vehicle(change: Value) -> Value {
+    json!({"type":"vehicle","change":change})
+}
+fn network(change: Value) -> Value {
+    json!({"type":"network","change":change})
+}
+fn ledger(change: Value) -> Value {
+    json!({"type":"ledger","change":change})
+}
+
+#[laravel::test]
+async fn extension_vehicle_history_documents_and_numbered_tickets(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let trip = &b["trips"][0];
+    let crew = b["crews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == trip["crew_id"])
+        .unwrap();
+    let bus = &crew["bus_id"];
+    let mut card = json!({"action":"card","bus":bus,"number":"103","plate":"АЕ 1234-6","vin":"Y3M20300000000001",
+        "maker":"МАЗ","model":"203","category":"городской","owner":"Парк","year":2020,"state":"active",
+        "seated":30,"standing":60,"columns":4,"exits":3,"accessible":"1,2","ramp":true,"ac":false,"wifi":true,"charging":false,"reason":"Паспорт"});
+    c.ok(vehicle(card.clone())).await;
+    assert_eq!(c.board().await["cards"][0]["plate"], "AE12346");
+    let mut second = card.clone();
+    second["bus"] = b["buses"][0]["id"].clone();
+    second["number"] = json!("101");
+    second["plate"] = json!("AA1111-6");
+    c.post(vehicle(second.clone()), 422).await;
+    second["vin"] = json!("Y3M20300000000002");
+    second["plate"] = json!("AE12346");
+    c.post(vehicle(second), 422).await;
+    let sell = json!({"type":"sell","channel":"qr","trip":trip["id"],"seat":2});
+    let ticket = c.ok(sell.clone()).await;
+    c.post(sell.clone(), 422).await;
+    c.post(json!({"type":"pin","trip":trip["id"],"pinned":false}), 422)
+        .await;
+    card["seated"] = json!(29);
+    c.post(vehicle(card.clone()), 422).await;
+    c.ok(json!({"type":"refund","ticket":ticket["id"],"note":"Ошибка"}))
+        .await;
+    c.ok(vehicle(card)).await;
+    c.ok(vehicle(json!({"action":"document","bus":bus,"kind":"Страховка","number":"1","issued":"2000-01-01","expires":"2001-01-01","mandatory":true}))).await;
+    c.post(sell.clone(), 422).await;
+    c.post(
+        json!({"type":"event","trip":trip["id"],"kind":"depart","minute":420}),
+        422,
+    )
+    .await;
+    c.ok(vehicle(json!({"action":"document","bus":bus,"kind":"Страховка","number":"2","issued":b["date"],"expires":b["date"],"mandatory":true}))).await;
+    c.ok(sell).await;
+    let component = c
+        .ok(vehicle(
+            json!({"action":"install","bus":bus,"title":"Шина","serial":"001"}),
+        ))
+        .await;
+    let remove = vehicle(json!({"action":"remove","bus":bus,"component":component["id"],"reason":"Износ"}));
+    c.ok(remove.clone()).await;
+    c.post(remove, 422).await;
+    c.ok(vehicle(
+        json!({"action":"position","bus":bus,"location":b["stops"][0]["id"],"source":"Диспетчер","fuel_ml":20000}),
+    ))
+    .await;
+    let url = format!("/api/v1/shifts/{}/vehicles/{}", c.sid, bus);
+    let response = app.get(&url).acting_as(&c.user).await;
+    response
+        .assert_ok()
+        .assert_json_count_at("events", 7)
+        .assert_json_count_at("documents", 2);
+    assert_eq!(response.json()["events"][0]["details"]["place"], b["stops"][0]["name"]);
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    app.get(&url).acting_as(&c.user).await.assert_status(404);
+    assert_eq!(c.board().await["cards"], json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn extension_mogilev_import_and_publish(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let mut data: Value = serde_json::from_str(include_str!("../database/data/mogilev-20261217.json"))?;
+    data["action"] = json!("import");
+    assert_eq!(data["routes"].as_array().unwrap().len(), 88);
+    let mut invalid = data.clone();
+    invalid["routes"][0]["schedules"][0]["minutes"] = json!([30, 30]);
+    c.post(network(invalid), 422).await;
+    let batch = c.ok(network(data.clone())).await["id"].clone();
+    data["version"] = json!("new");
+    c.post(network(data.clone()), 422).await;
+    let b = c.board().await;
+    assert_eq!(b["lines"].as_array().unwrap().len(), 2);
+    let logged = &b["history"][0]["payload"]["change"];
+    assert_eq!(logged["directions"], 88);
+    assert!(logged.get("routes").is_none());
+    let route = data["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["external_id"] == "6-1")
+        .unwrap();
+    let publish = network(
+        json!({"action":"publish","batch":batch,"external_id":"6-1","names":route["stops"],
+        "meters":15000,"duration":40,"demand":20,"fare":100,"first":"2027-01-04","last":"2027-01-10"}),
+    );
+    let line = c.ok(publish.clone()).await["id"].clone();
+    c.post(publish, 422).await;
+    c.post(network(json!({"action":"discard","batch":batch})), 422).await;
+    let b = c.board().await;
+    assert_eq!(b["lines"][2]["path"].as_array().unwrap().len(), 17);
+    assert_eq!(b["network"]["batches"][0]["published"]["6-1"], line);
+    assert_eq!(b["timetable"][0]["start_min"], 395);
+    assert_eq!(timetable_preview(&c).await["new"], 25);
+    Ok(())
+}
+
+#[laravel::test]
+async fn extension_routing_freezes_distance_and_checks_offset(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let line = &b["lines"][0]["id"];
+    let stop = &b["stops"][0]["id"];
+    let mut location = json!({"action":"stop","stop":stop,"code":"A","latitude":100.0,"longitude":30.0});
+    c.post(network(location.clone()), 422).await;
+    location["latitude"] = json!(53.9);
+    c.ok(network(location)).await;
+    let mut edition = json!({"action":"edition","line":line,"starts":b["date"],"ends":b["date"],"detour":false,"reason":"График","meters":14000,
+        "points":[{"stop":stop,"arrival":15,"departure":17,"meters":7500}]});
+    c.ok(network(edition.clone())).await;
+    c.post(network(edition.clone()), 422).await;
+    edition["detour"] = json!(true);
+    edition["meters"] = json!(16000);
+    let id = c.ok(network(edition)).await["id"].clone();
+    let mut trip = json!({"type":"trip","line":line,"label":"Объезд","start":600,"end":617,"demand":5,"fare":10});
+    c.post(trip.clone(), 422).await;
+    trip["end"] = json!(640);
+    c.ok(trip).await;
+    let b = c.board().await;
+    assert_eq!(b["trips"][0]["meters"], 12500);
+    assert_eq!(b["trips"][3]["meters"], 16000);
+    assert_eq!(b["trips"][3]["edition_id"], id);
+    assert_eq!(b["stops"][0]["latitude"], 53.9);
+    Ok(())
+}
+
+#[laravel::test]
+async fn extension_purchases_and_payroll(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let purchase = c
+        .ok(ledger(
+            json!({"action":"purchase","part":b["parts"][0]["id"],"supplier":"Поставщик","reference":"З-1",
+        "qty":10,"price":700,"due":b["date"]}),
+        ))
+        .await["id"]
+        .clone();
+    let receive = |qty: i64, r: &str| ledger(json!({"action":"receive","purchase":purchase,"qty":qty,"reference":r}));
+    c.ok(receive(3, "1")).await;
+    c.post(receive(3, "1"), 422).await;
+    c.post(receive(8, "2"), 422).await;
+    let payment =
+        |amount: i64| ledger(json!({"action":"pay_supplier","purchase":purchase,"reference":"П-1","amount":amount}));
+    c.post(payment(2101), 422).await;
+    c.ok(payment(1400)).await;
+    let updated = c.board().await;
+    assert_eq!(updated["ledger"]["purchases"][0]["debt"], 700);
+    assert_eq!(updated["parts"][0]["on_hand"], 6);
+    let employee = &b["crews"][0]["employee_id"];
+    let prepare =
+        ledger(json!({"action":"prepare","employee":employee,"bonus":1000,"deduction":100,"reason":"Доплата"}));
+    let hours = |start: i64| {
+        office(
+            json!({"action":"hours","employee":employee,"date":b["date"],"start":start,"end":start+60,"pause":0,"kind":"regular"}),
+        )
+    };
+    let confirm = |h: Value| office(json!({"action":"approve_hours","employee":employee,"id":h["id"]}));
+    let h = c.ok(hours(400)).await;
+    c.post(prepare.clone(), 422).await;
+    c.ok(confirm(h)).await;
+    let sheet = c.ok(prepare.clone()).await["id"].clone();
+    let h = c.ok(hours(500)).await;
+    c.ok(confirm(h)).await;
+    let approve = ledger(json!({"action":"approve","sheet":sheet}));
+    c.post(approve.clone(), 422).await;
+    assert_eq!(c.ok(prepare.clone()).await["id"], sheet);
+    c.ok(approve).await;
+    c.post(hours(600), 422).await;
+    c.post(prepare, 422).await;
+    let pay = ledger(json!({"action":"pay","sheet":sheet,"reference":"В-1"}));
+    c.ok(pay.clone()).await;
+    c.post(pay.clone(), 422).await;
+    let wages = &c.board().await["ledger"]["wages"][0];
+    assert_eq!(wages["sheet"]["net"], wages["base"].as_i64().unwrap() + 900);
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    assert_eq!(c.board().await["ledger"], json!({"purchases":[],"wages":[]}));
+    c.post(pay, 403).await;
+    Ok(())
+}

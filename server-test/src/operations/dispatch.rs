@@ -95,7 +95,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
     let id=match command {
         Pin{trip,pinned}=>{
             db::query!("UPDATE trips SET pinned={pinned} FROM trip_status t WHERE trips.id=t.id AND t.id={trip} AND t.shift_id={sid}
-                AND t.crew_id IS NOT NULL AND t.departed IS NULL AND t.cancelled IS NULL RETURNING t.id")
+                AND t.crew_id IS NOT NULL AND t.departed IS NULL AND t.cancelled IS NULL
+                AND ({pinned} OR NOT EXISTS(SELECT FROM tickets k WHERE k.trip_id=t.id AND k.refunded_at IS NULL AND k.seat IS NOT NULL)) RETURNING t.id")
                 .scalar::<i64>().await?
         }
         Availability{crew,available,absent,break_start,break_end}=>{
@@ -150,18 +151,24 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             }
             result
         }
-        Sell{trip,channel,method,tariff}=>{
+        Sell{trip,channel,method,tariff,seat}=>{
             let method=method.as_deref().unwrap_or("unknown");
             ensure(matches!(method,"cash"|"bank"|"mobile"|"card"|"pass"|"unknown"),"Проверь вид оплаты")?;
             ensure(matches!(channel.as_str(),"cashdesk"|"conductor"|"validator"|"qr"|"online"),"Неизвестный канал")?;
-            db::query!("INSERT INTO tickets(trip_id,channel,fare,actor,tariff_id,payment_method)
-                SELECT t.id,{channel},coalesce(r.price,t.fare),{uid},r.id,{method}
+            let sale=db::query!("INSERT INTO tickets(trip_id,channel,fare,actor,tariff_id,payment_method,seat)
+                SELECT t.id,{channel},coalesce(r.price,t.fare),{uid},r.id,{method},{seat}
                 FROM trip_status t JOIN crew_status c ON c.id=t.crew_id JOIN shifts s ON t.shift_id=s.id
                 LEFT JOIN tariffs r ON r.id={tariff} AND r.active AND r.depot_id=s.depot_id AND (r.line_id IS NULL OR r.line_id=t.line_id)
                     AND s.service_date BETWEEN r.starts AND r.ends
                 WHERE ({tariff}::bigint IS NULL OR r.id IS NOT NULL) AND t.shift_id={sid} AND t.id={trip} AND t.cancelled IS NULL AND t.arrived IS NULL
-                AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed AND c.service_issue IS NULL RETURNING id")
-                .scalar::<i64>().await?
+                AND t.sold-t.refunds<c.capacity AND c.ban IS NULL AND NOT c.absent AND c.licensed AND c.service_issue IS NULL
+                AND ({seat}::bigint IS NULL OR {seat} BETWEEN 1 AND (SELECT seated FROM buses WHERE id=c.bus_id))
+                ON CONFLICT DO NOTHING RETURNING id")
+                .scalar::<i64>().await?;
+            if seat.is_some() && sale.is_some(){
+                db::query!("UPDATE trips SET pinned=true WHERE id={trip} AND shift_id={sid}").update().await?;
+            }
+            sale
         }
         Refund{ticket,note}=>{
             text(note)?;

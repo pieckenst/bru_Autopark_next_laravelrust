@@ -41,6 +41,19 @@ pub async fn timetable(
     Ok(Json(data).with_header("cache-control", "private, no-store"))
 }
 
+pub async fn vehicle(
+    Authenticated(user): Authenticated<User>,
+    Params((id, bus)): Params<(i64, i64)>,
+) -> laravel::Result<Response> {
+    let uid = user.id as i64;
+    let data =
+        db::query!("SELECT data FROM (SELECT vehicle_record({id},{uid},{bus}) AS data) q WHERE data IS NOT NULL")
+            .scalar::<Value>()
+            .await?
+            .or_abort(404)?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
 pub async fn history(
     Authenticated(user): Authenticated<User>,
     Params((id, employee)): Params<(i64, i64)>,
@@ -68,9 +81,17 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
             'timetable',timetable_register(s.depot_id),
+            'cards',ARRAY(SELECT details FROM vehicle_cards WHERE depot_id=s.depot_id
+                AND a.permissions && ARRAY['catalog','mechanic','dispatcher','finance'] ORDER BY bus_id),
+            'network',network_register(s.depot_id),
+            'ledger',ledger_register(s.id,{uid}),
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
-                SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor
+                SELECT o.id,o.action,o.created_at,u.name,
+                    CASE WHEN o.action='network' AND o.payload->'change'->>'action'='import'
+                        THEN jsonb_build_object('type',o.action,'change',((o.payload->'change')-'routes'::text)
+                               ||jsonb_build_object('directions',jsonb_array_length(o.payload->'change'->'routes')))
+                        ELSE o.payload END AS payload,o.result FROM operations o JOIN users u ON u.id=o.actor
                 WHERE o.shift_id=s.id AND o.action<>'office' AND 'audit'=ANY(a.permissions)
                 ORDER BY o.id DESC LIMIT 100
             ) e))

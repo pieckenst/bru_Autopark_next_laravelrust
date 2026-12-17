@@ -68,6 +68,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<i6
                 INSERT INTO work_time(depot_id,employee_id,work_date,start_min,end_min,pause,kind,rate,note,actor)
                 SELECT {d},{employee},t.dt,t.a,t.b,{pause},{kind},j.rate,{note},{uid} FROM times t,employment j
                 WHERE j.employee_id={employee} AND contracted({employee},t.dt) AND contracted({employee},t.dt+((t.b-1)/1440)::int)
+                AND NOT EXISTS(SELECT FROM payroll p WHERE p.employee_id={employee} AND p.depot_id={d} AND p.approved_at IS NOT NULL AND p.period=date_trunc('month',t.dt::timestamp)::date)
                 AND j.starts<=t.dt AND (j.ends IS NULL OR j.ends>t.dt+((t.b-1)/1440)::int)
                 AND NOT EXISTS(SELECT 1 FROM leave_requests l WHERE l.employee_id={employee} AND l.status='approved'
                   AND l.starts<=t.dt+((t.b-1)/1440)::int AND l.ends>=t.dt)

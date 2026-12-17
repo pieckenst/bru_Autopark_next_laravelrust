@@ -3,14 +3,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod catalog;
 mod dispatch;
+mod ledger;
+mod network;
 pub(crate) mod office;
 mod resources;
 pub(crate) mod timetable;
+mod vehicle;
 mod workshop;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Vehicle {
+        change: vehicle::Change,
+    },
+    Network {
+        change: network::Change,
+    },
+    Ledger {
+        change: ledger::Change,
+    },
     Office {
         change: office::Change,
     },
@@ -131,6 +143,8 @@ pub enum Command {
         trip: i64,
         channel: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        seat: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         tariff: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         method: Option<String>,
@@ -229,6 +243,9 @@ impl Command {
     fn role(&self) -> &'static str {
         use Command::*;
         match self {
+            Vehicle { change } => change.permission(),
+            Network { .. } => "catalog",
+            Ledger { change } => change.permission(),
             Office { change } => change.permission(),
             ServicePlan { .. }
             | ServiceStart { .. }
@@ -330,6 +347,9 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         };
         use Command::*;
         let result = match &command {
+            Vehicle { change } => vehicle::record(&ctx, change).await?,
+            Network { change } => network::record(&ctx, change).await?,
+            Ledger { change } => ledger::record(&ctx, change).await?,
             Office { change } => {
                 let result = office::record(&ctx, change).await?;
                 if change.permission() == "admin" {
