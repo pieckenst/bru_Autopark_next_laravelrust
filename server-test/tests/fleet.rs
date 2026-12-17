@@ -2187,6 +2187,20 @@ async fn extension_mogilev_import_and_publish(app: Application) -> laravel::Resu
     assert_eq!(b["network"]["batches"][0]["published"]["6-1"], line);
     assert_eq!(b["timetable"][0]["start_min"], 395);
     assert_eq!(timetable_preview(&c).await["new"], 25);
+    let no_times = data["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["external_id"] == "3-2")
+        .unwrap();
+    let route_only = c
+        .ok(network(json!({"action":"publish","batch":batch,"external_id":"3-2",
+        "names":no_times["stops"],"meters":12000})))
+        .await;
+    let b = c.board().await;
+    assert_eq!(b["network"]["batches"][0]["published"]["3-2"], route_only["id"]);
+    assert_eq!(b["timetable"].as_array().unwrap().len(), 5);
+    assert_eq!(timetable_preview(&c).await["new"], 25);
     Ok(())
 }
 
@@ -2270,5 +2284,33 @@ async fn extension_purchases_and_payroll(app: Application) -> laravel::Result<()
     db::query!("UPDATE depot_access SET role='viewer'").update().await?;
     assert_eq!(c.board().await["ledger"], json!({"purchases":[],"wages":[]}));
     c.post(pay, 403).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn series_checks_effective_dates_and_actual_last_departure(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let line = &b["lines"][0]["id"];
+    let template = c.ok(timetable_template(line, "Ночь 47:30")).await["id"].clone();
+    let mut series = json!({"type":"timetable_series","line":line,"label":"Ночь",
+        "start":2850,"last_start":2879,"duration":30,"headway":30,"demand":20,"fare":100,
+        "first":"2027-01-04","last":"2027-01-04","weekdays":1});
+    c.post(series.clone(), 422).await;
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-04","mode":"exclude"}))
+        .await;
+    assert_eq!(c.ok(series.clone()).await["created"], 1);
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-10","mode":"include"}))
+        .await;
+    series["weekdays"] = json!(64);
+    series["last"] = json!("2027-01-10");
+    c.post(series.clone(), 422).await;
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-10","mode":"normal"}))
+        .await;
+    assert_eq!(c.ok(series.clone()).await["created"], 1);
+    series["label"] = json!("Длинный");
+    series["duration"] = json!(31);
+    c.post(series, 422).await;
+    assert_eq!(timetable_preview(&c).await["conflicts"], 0);
     Ok(())
 }

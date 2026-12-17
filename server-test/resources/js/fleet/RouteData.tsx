@@ -136,7 +136,7 @@ function DirectionDetails({ r, batch, open, b }: { r: Direction; batch?: Batch }
     const [mapping, map] = useState(false);
     const [names, rename] = useState(r.stops);
     const published = batch?.published[r.external_id];
-    const editable = batch && can(b, 'catalog') && can(b, 'dispatcher') && !published && r.schedules.length > 0;
+    const editable = batch && can(b, 'catalog') && can(b, 'dispatcher') && !published;
     return (
         <article>
             <div className="row between">
@@ -200,13 +200,19 @@ function DirectionDetails({ r, batch, open, b }: { r: Direction; batch?: Batch }
                                 action('publish', { batch: batch.id, external_id: r.external_id, names }),
                                 [
                                     num('meters', 'Протяжённость, м'),
-                                    num('duration', 'Время в пути, мин'),
-                                    num('demand', 'Минимум мест'),
-                                    num('fare', 'Тариф, коп.'),
-                                    day('first', 'Действует с', b.date),
-                                    day('last', 'По дату включительно'),
+                                    ...(r.schedules.length
+                                        ? [
+                                              num('duration', 'Время в пути, мин'),
+                                              num('demand', 'Минимум мест'),
+                                              num('fare', 'Тариф, коп.'),
+                                              day('first', 'Действует с', b.date),
+                                              day('last', 'По дату включительно'),
+                                          ]
+                                        : []),
                                 ],
-                                'Укажи эксплуатационные параметры по путевым документам. Будут созданы направление и шаблоны. Рейсы формируются отдельно по календарю.',
+                                r.schedules.length
+                                    ? 'Укажи эксплуатационные параметры по путевым документам. Будут созданы направление и шаблоны. Рейсы формируются отдельно по календарю.'
+                                    : 'Будут созданы направление и остановки. Отправления добавь в календаре после сверки расписания.',
                             )
                         }
                     >

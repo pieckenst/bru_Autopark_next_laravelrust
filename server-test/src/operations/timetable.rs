@@ -97,8 +97,8 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 (0..2880).contains(start)
                     && (*start..2880).contains(last_start)
                     && (1..=2880).contains(duration)
-                    && last_start + duration <= 2880
-                    && (1..=2880).contains(headway),
+                    && (1..=2880).contains(headway)
+                    && start + ((last_start - start) / headway) * headway + duration <= 2880,
                 "Проверь время отправления, время в пути и интервал",
             )?;
             ensure((last_start - start) / headway < 250, "Не более 250 рейсов в одном ряду")?;
@@ -115,9 +115,22 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                     FROM lines l CROSS JOIN departures p
                     WHERE l.id={line} AND l.depot_id={d} AND NOT EXISTS(
                         SELECT 1 FROM timetable_templates t JOIN departures e ON e.label=t.label
-                        WHERE t.depot_id={d} AND t.active AND (t.weekdays & {weekdays}::int)<>0
-                            AND (t.last_date IS NULL OR t.last_date>={first}::text::date)
-                            AND ({last}::text::date IS NULL OR t.first_date<={last}::text::date))
+                        CROSS JOIN LATERAL (SELECT greatest(t.first_date,{first}::text::date) lo,
+                            least(t.last_date,{last}::text::date) hi) bounds
+                        WHERE t.depot_id={d} AND t.active AND (hi IS NULL OR lo<=hi) AND (
+                            EXISTS (SELECT FROM timetable_exceptions x WHERE x.template_id=t.id AND x.included
+                                AND x.service_date>=lo AND (hi IS NULL OR x.service_date<=hi)
+                                AND ({weekdays}::int & (1 << (extract(isodow FROM x.service_date)::int-1)))<>0)
+                            OR EXISTS (
+                                -- Count weekly occurrences against exclusions without expanding an unbounded calendar.
+                                SELECT FROM generate_series(0,6) offsets(n)
+                                CROSS JOIN LATERAL (SELECT lo+n AS day,extract(isodow FROM lo+n)::int AS dow) slot
+                                WHERE (t.weekdays & {weekdays}::int & (1 << (dow-1)))<>0
+                                AND (hi IS NULL OR (day<=hi AND (hi-day)/7 >= (
+                                    SELECT count(*) FROM timetable_exceptions x WHERE x.template_id=t.id AND NOT x.included
+                                    AND x.service_date BETWEEN day AND hi AND extract(isodow FROM x.service_date)=dow
+                                )))
+                            )))
                     ORDER BY p.m RETURNING id
                 ) SELECT count(*) FROM added"
             ).scalar::<i64>().await?.or_abort(500)?;

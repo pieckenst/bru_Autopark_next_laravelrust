@@ -59,11 +59,11 @@ pub enum Change {
         external_id: String,
         names: Vec<String>,
         meters: i64,
-        duration: i64,
-        demand: i64,
-        fare: i64,
-        first: String,
-        last: String,
+        duration: Option<i64>,
+        demand: Option<i64>,
+        fare: Option<i64>,
+        first: Option<String>,
+        last: Option<String>,
     },
 }
 fn validate(routes: &[Direction]) -> laravel::Result<()> {
@@ -214,11 +214,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 laravel::abort!(403, "Для публикации нужны также права диспетчера")
             }
             text(external_id)?;
-            for n in [meters, duration, demand, fare] {
-                positive(*n)?;
-            }
-            catalog::date_ok(first).await?;
-            catalog::date_ok(last).await?;
+            positive(*meters)?;
             let row = db::query!(
                 "SELECT r FROM network_imports i,jsonb_array_elements(i.routes) r WHERE i.depot_id={d}
                 AND i.id={batch} AND r->>'external_id'={external_id} AND NOT EXISTS(
@@ -228,15 +224,26 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             .await?
             .or_abort(422)?;
             let r: Direction = serde_json::from_value(row)?;
-            ensure(
-                first <= last
-                    && names.len() == r.stops.len()
-                    && !r.schedules.is_empty()
-                    && r.schedules
-                        .iter()
-                        .all(|t| t.minutes.last().is_some_and(|m| m + duration <= 2880)),
-                "Проверь остановки, календарь и длительность до 48:00",
-            )?;
+            ensure(names.len() == r.stops.len(), "Проверь число остановок")?;
+            let calendar = match (duration, demand, fare, first, last) {
+                (None, None, None, None, None) if r.schedules.is_empty() => None,
+                (Some(duration), Some(demand), Some(fare), Some(first), Some(last)) if !r.schedules.is_empty() => {
+                    for n in [duration, demand, fare] {
+                        positive(*n)?;
+                    }
+                    catalog::date_ok(first).await?;
+                    catalog::date_ok(last).await?;
+                    ensure(
+                        first <= last
+                            && r.schedules
+                                .iter()
+                                .all(|t| t.minutes.last().is_some_and(|m| m + duration <= 2880)),
+                        "Проверь календарь и длительность до 48:00",
+                    )?;
+                    Some((duration, demand, fare, first, last))
+                }
+                _ => laravel::abort!(422, "Проверь параметры календаря и наличие отправлений в пакете"),
+            };
             for s in names {
                 text(s)?;
                 ensure(s == s.trim(), "Убери пробелы по краям названия")?;
@@ -276,12 +283,14 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             )
             .await?;
             let line = added["id"].as_i64().or_abort(422)?;
-            let times = json!(r.schedules);
             db::query!("INSERT INTO network_promotions(depot_id,batch,external_id,line_id) VALUES({d},{batch},{external_id},{line})").insert().await?;
-            db::query!("INSERT INTO timetable_templates(depot_id,line_id,label,start_min,end_min,demand,fare,first_date,last_date,weekdays)
+            if let Some((duration, demand, fare, first, last)) = calendar {
+                let times = json!(r.schedules);
+                db::query!("INSERT INTO timetable_templates(depot_id,line_id,label,start_min,end_min,demand,fare,first_date,last_date,weekdays)
                 SELECT {d},{line},'МГ-'||{line}::bigint::text||'-'||m::text,m,m+{duration}::int,{demand},{fare},{first}::text::date,{last}::text::date,bit_or(days)
                 FROM jsonb_to_recordset({times}) t(days int,minutes jsonb),LATERAL
                 (SELECT value::int AS m FROM jsonb_array_elements_text(minutes)) dep GROUP BY m ORDER BY m").insert().await?;
+            }
             Some(line)
         }
     };
