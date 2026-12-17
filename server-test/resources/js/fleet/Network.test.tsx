@@ -34,6 +34,9 @@ const trip = (id: number, label: string, start_min: number, departed: number | n
     revenue: 0,
 });
 const b = {
+    id: 1,
+    revision: 1,
+    timetable: [],
     role: 'viewer',
     office: { permissions: [] },
     stops: [
@@ -47,7 +50,10 @@ const b = {
     depot: 'Автопарк №1',
     crews: [],
     trips: [trip(1, 'Ночной', 1500, null), trip(2, 'Дневной', 420, 1600)],
-} satisfies Pick<Board, 'role' | 'stops' | 'lines' | 'transfers' | 'date' | 'depot' | 'crews' | 'trips'> & {
+} satisfies Pick<
+    Board,
+    'id' | 'revision' | 'timetable' | 'role' | 'stops' | 'lines' | 'transfers' | 'date' | 'depot' | 'crews' | 'trips'
+> & {
     office: Pick<Board['office'], 'permissions'>;
 };
 

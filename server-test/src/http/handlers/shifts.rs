@@ -27,6 +27,20 @@ pub async fn proposal(
     board(user.id as i64, id, Some(calculation)).await
 }
 
+#[laravel::query]
+pub struct TimetableFilter {
+    line: Option<i64>,
+}
+
+pub async fn timetable(
+    Authenticated(user): Authenticated<User>,
+    Params((id, first, last)): Params<(i64, String, String)>,
+    Query(filter): Query<TimetableFilter>,
+) -> laravel::Result<Response> {
+    let data = operations::timetable::preview(user.id as i64, id, &first, &last, filter.line).await?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
 pub async fn history(
     Authenticated(user): Authenticated<User>,
     Params((id, employee)): Params<(i64, i64)>,
@@ -53,6 +67,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             'calculation',calc.proposal,'calculation_projection',calc.projection,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
+            'timetable',timetable_register(s.depot_id),
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
                 SELECT o.id,o.action,o.created_at,u.name,o.payload,o.result FROM operations o JOIN users u ON u.id=o.actor

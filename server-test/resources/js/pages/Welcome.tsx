@@ -194,7 +194,7 @@ function Console({ user }: { user: string }) {
         if (!b) return;
         const { type, ...data } = command;
         const url = api + '/' + b.id;
-        let result: { id?: number; calculation?: number } = {};
+        let result: { id?: number; calculation?: number; created?: number; new_shifts?: number } = {};
         if (type === 'user_create') await request(url + '/users', { revision: b.security_revision, ...data });
         else if (type === 'user_reset')
             await request(url + '/users/' + data.target + '/password', {
@@ -203,7 +203,7 @@ function Console({ user }: { user: string }) {
             });
         else if (type === 'password') await request('/api/v1/password', data);
         else
-            result = await request<{ id?: number; calculation?: number }>(url + '/operations', {
+            result = await request<typeof result>(url + '/operations', {
                 key,
                 revision: b.revision,
                 command: type === 'office' ? { type, change: data } : command,
@@ -217,7 +217,11 @@ function Console({ user }: { user: string }) {
                 ? 'Сохранён расчёт №' + result.calculation
                 : command.type === 'approve'
                   ? 'Новая версия плана утверждена'
-                  : 'Операция выполнена',
+                  : command.type === 'timetable_generate'
+                    ? 'Создано рейсов: ' + result.created + ' · смен: ' + result.new_shifts
+                    : command.type === 'timetable_series'
+                      ? 'Создано шаблонов: ' + result.created
+                      : 'Операция выполнена',
         );
         const reviewedCalculation =
             command.type === 'approve' && typeof command.calculation === 'number'

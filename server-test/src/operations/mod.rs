@@ -5,6 +5,7 @@ mod catalog;
 mod dispatch;
 pub(crate) mod office;
 mod resources;
+pub(crate) mod timetable;
 mod workshop;
 
 #[derive(Serialize, Deserialize)]
@@ -179,6 +180,45 @@ pub enum Command {
         demand: i64,
         fare: i64,
     },
+    TimetableTemplate {
+        template: Option<i64>,
+        line: i64,
+        label: String,
+        start: i64,
+        end: i64,
+        demand: i64,
+        fare: i64,
+        first: String,
+        last: Option<String>,
+        weekdays: i64,
+    },
+    TimetableSeries {
+        line: i64,
+        label: String,
+        start: i64,
+        last_start: i64,
+        duration: i64,
+        headway: i64,
+        demand: i64,
+        fare: i64,
+        first: String,
+        last: Option<String>,
+        weekdays: i64,
+    },
+    TimetableActive {
+        template: i64,
+        active: bool,
+    },
+    TimetableException {
+        template: i64,
+        date: String,
+        mode: String,
+    },
+    TimetableGenerate {
+        first: String,
+        last: String,
+        line: Option<i64>,
+    },
     Shift {
         date: String,
         copy: bool,
@@ -324,9 +364,19 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
             | Movement { .. }
             | Part { .. }
             | Bay { .. } => workshop::record(&ctx, &command).await?,
+            TimetableTemplate { .. }
+            | TimetableSeries { .. }
+            | TimetableActive { .. }
+            | TimetableException { .. }
+            | TimetableGenerate { .. } => timetable::record(&ctx, &command).await?,
             _ => catalog::record(&ctx, &command).await?,
         };
-        if !matches!(command, Calculate { .. }) {
+        let changes_revision = match command {
+            Calculate { .. } => false,
+            TimetableGenerate { .. } => result["created"].as_u64() != Some(0),
+            _ => true,
+        };
+        if changes_revision {
             db::query!("UPDATE depots SET revision=revision+1 WHERE id={depot}")
                 .update()
                 .await?;

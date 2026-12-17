@@ -1767,3 +1767,308 @@ async fn approved_calculation_remains_linked_to_its_plan_version(app: Applicatio
     assert_eq!(history.json()["plans"][1]["version"], 2);
     Ok(())
 }
+
+fn timetable_template(line: &Value, label: &str) -> Value {
+    json!({"type":"timetable_template","line":line,"label":label,"start":1500,"end":1560,
+        "demand":50,"fare":100,"first":"2027-01-04","last":"2027-01-10","weekdays":31})
+}
+fn timetable_command() -> Value {
+    json!({"type":"timetable_generate","first":"2027-01-04","last":"2027-01-10"})
+}
+async fn timetable_preview(c: &Client<'_>) -> Value {
+    let r = c
+        .app
+        .get(format!("/api/v1/shifts/{}/timetable/2027-01-04/2027-01-10", c.sid))
+        .acting_as(&c.user)
+        .await;
+    r.assert_ok();
+    r.json().clone()
+}
+
+#[laravel::test]
+async fn timetable_generates_calendar_once_and_preserves_existing_trips(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let line = &b["lines"][0]["id"];
+    let mut rule = timetable_template(line, "Н-01");
+    rule["weekdays"] = json!(0);
+    c.post(rule.clone(), 422).await;
+    rule["weekdays"] = json!(31);
+    let template = c.ok(rule.clone()).await["id"].clone();
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-05","mode":"exclude"}))
+        .await;
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-09","mode":"include"}))
+        .await;
+    c.post(
+        json!({"type":"timetable_exception","template":template,"date":"2027-02-01","mode":"include"}),
+        422,
+    )
+    .await;
+    let source = c.sid;
+    c.sid = c.ok(json!({"type":"shift","date":"2027-01-06","copy":false})).await["id"]
+        .as_i64()
+        .unwrap();
+    let manual = c
+        .ok(json!({"type":"trip","label":"Н-01","line":line,"start":1500,"end":1560,"demand":50,"fare":100}))
+        .await["id"]
+        .clone();
+    let manual_shift = c.sid;
+    c.sid = source;
+    let preview = timetable_preview(&c).await;
+    assert_eq!(preview["revision"], c.rev);
+    assert_eq!(preview["new"], 4);
+    assert_eq!(preview["existing"], 1);
+    assert_eq!(preview["new_shifts"], 4);
+    assert_eq!(preview["conflicts"], 0);
+    assert_eq!(
+        preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["day"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["2027-01-04", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM shifts").scalar::<i64>().await?,
+        Some(2)
+    );
+
+    let old_rev = c.rev;
+    let result = c.ok(timetable_command()).await;
+    assert_eq!(result["created"], 4);
+    assert_eq!(result["existing"], 1);
+    assert_eq!(result["new_shifts"], 4);
+    let run = result["run"].as_i64().unwrap();
+    let generated =
+        db::query!("SELECT count(*) FROM trips WHERE timetable_run_id={run} AND start_min=1500 AND end_min=1560")
+            .scalar::<i64>()
+            .await?;
+    assert_eq!(generated, Some(4));
+    let replay = app
+        .post(format!("/api/v1/shifts/{source}/operations"))
+        .acting_as(&c.user)
+        .json(json!({"key":c.seq.to_string(),"revision":old_rev,"command":timetable_command()}))
+        .await;
+    replay.assert_ok();
+    assert_eq!(replay.json(), result);
+    let again = timetable_preview(&c).await;
+    assert_eq!(again["new"], 0);
+    assert_eq!(again["existing"], 5);
+    assert_eq!(again["rows"][1]["trip_id"], manual);
+    let revision = c.rev;
+    let repeat = c.ok(timetable_command()).await;
+    assert_eq!(repeat["created"], 0);
+    c.rev = revision; // No-op generation must not invalidate calculations.
+    assert_eq!(c.board().await["revision"], revision);
+    assert_eq!(
+        db::query!("SELECT count(*) FROM timetable_runs")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+    c.sid = manual_shift;
+    let unchanged = c.board().await;
+    assert_eq!(unchanged["trips"][0]["id"], manual);
+    assert_eq!(unchanged["trips"][0]["start_min"], 1500);
+    c.sid = source;
+    rule["template"] = template.clone();
+    rule["label"] = json!("Н-02");
+    c.ok(rule).await;
+    let changed = timetable_preview(&c).await;
+    assert_eq!(changed["conflicts"], 4);
+    c.post(timetable_command(), 422).await;
+    c.ok(json!({"type":"timetable_active","template":template,"active":false}))
+        .await;
+    assert_eq!(timetable_preview(&c).await["new"], 0);
+    assert_eq!(
+        db::query!("SELECT count(*) FROM trips WHERE timetable_run_id={run}")
+            .scalar::<i64>()
+            .await?,
+        Some(4)
+    );
+    c.ok(json!({"type":"timetable_exception","template":template,"date":"2027-01-05","mode":"normal"}))
+        .await;
+    let board = c.board().await;
+    assert_eq!(board["timetable"][0]["exceptions"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn timetable_conflicts_permissions_and_stale_preview_are_enforced(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let line = &b["lines"][0]["id"];
+    let first = c.ok(timetable_template(line, "Н-01")).await["id"].clone();
+    let old_rev = c.rev;
+    let preview = timetable_preview(&c).await;
+    assert_eq!(preview["conflicts"], 0);
+    let second = c.ok(timetable_template(line, "Н-01")).await["id"].clone();
+    let r = app
+        .post(format!("/api/v1/shifts/{}/operations", c.sid))
+        .acting_as(&c.user)
+        .json(json!({"key":"stale-calendar","revision":old_rev,"command":timetable_command()}))
+        .await;
+    r.assert_status(409);
+    assert_eq!(timetable_preview(&c).await["conflicts"], 10);
+    c.post(timetable_command(), 422).await;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM shifts").scalar::<i64>().await?,
+        Some(1)
+    );
+    c.ok(json!({"type":"timetable_active","template":second,"active":false}))
+        .await;
+    let source = c.sid;
+    c.sid = c.ok(json!({"type":"shift","date":"2027-01-06","copy":false})).await["id"]
+        .as_i64()
+        .unwrap();
+    c.ok(json!({"type":"trip","label":"Н-01","line":line,"start":1510,"end":1560,"demand":50,"fare":100}))
+        .await;
+    c.sid = source;
+    let conflict = timetable_preview(&c).await;
+    assert_eq!(conflict["conflicts"], 1);
+    assert_eq!(conflict["new"], 4);
+    c.post(timetable_command(), 422).await;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM shifts").scalar::<i64>().await?,
+        Some(2)
+    );
+    let other = db::query!("INSERT INTO depots(name) VALUES('Другой парк') RETURNING id")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let other_line = db::query!("INSERT INTO lines(depot_id,code,meters) VALUES({other},'99',5000) RETURNING id")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let other_template = db::query!(
+        "INSERT INTO timetable_templates(depot_id,line_id,label,start_min,end_min,demand,fare,first_date,weekdays)
+        VALUES({other},{other_line},'Другой рейс',420,450,50,100,'2027-01-04',127) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    c.post(timetable_template(&json!(other_line), "Чужой"), 422).await;
+    c.post(
+        json!({"type":"timetable_active","template":other_template,"active":false}),
+        422,
+    )
+    .await;
+    c.post(
+        json!({"type":"timetable_exception","template":other_template,"date":"2027-01-04","mode":"exclude"}),
+        422,
+    )
+    .await;
+    assert_eq!(c.board().await["timetable"].as_array().unwrap().len(), 2);
+    assert_eq!(timetable_preview(&c).await["rows"].as_array().unwrap().len(), 5);
+    let viewer = User::factory().create().await?;
+    let uid = viewer.id as i64;
+    let sid = c.sid;
+    db::query!(
+        "INSERT INTO depot_access(depot_id,user_id,role) SELECT depot_id,{uid},'viewer' FROM shifts WHERE id={sid}"
+    )
+    .insert()
+    .await?;
+    let url = format!("/api/v1/shifts/{sid}");
+    app.get(format!("{url}/timetable/2027-01-04/2027-01-10"))
+        .acting_as(&viewer)
+        .await
+        .assert_status(404);
+    for command in [
+        timetable_template(line, "Запрет"),
+        timetable_command(),
+        json!({"type":"timetable_active","template":first,"active":false}),
+        json!({"type":"timetable_exception","template":first,"date":"2027-01-04","mode":"exclude"}),
+    ] {
+        app.post(format!("{url}/operations"))
+            .acting_as(&viewer)
+            .json(json!({"key":"denied","revision":c.rev,"command":command}))
+            .await
+            .assert_status(403);
+    }
+    app.get(format!("{url}/timetable/2027-01-04/2027-02-04"))
+        .acting_as(&c.user)
+        .await
+        .assert_status(422);
+    app.get(format!("{url}/timetable/2027-02-30/2027-03-02"))
+        .acting_as(&c.user)
+        .await
+        .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn timetable_series_supports_peak_and_overnight_departures(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let line = &b["lines"][0]["id"];
+    let mut series = json!({"type":"timetable_series","line":line,"label":"Ночной",
+        "start":1430,"last_start":1490,"duration":35,"headway":20,"demand":30,"fare":100,
+        "first":"2027-01-04","last":"2027-01-04","weekdays":1});
+    let created = c.ok(series.clone()).await;
+    assert_eq!(created["created"], 4);
+    let preview = timetable_preview(&c).await;
+    assert_eq!(preview["new"], 4);
+    let rows = preview["rows"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r["label"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Ночной 23:50", "Ночной 24:10", "Ночной 24:30", "Ночной 24:50"]
+    );
+    assert_eq!(rows[3]["end_min"], 1525);
+    c.post(series.clone(), 422).await;
+    series["headway"] = json!(0);
+    c.post(series.clone(), 422).await;
+    series["headway"] = json!(1);
+    series["last_start"] = json!(2800);
+    c.post(series, 422).await;
+    assert_eq!(c.board().await["timetable"].as_array().unwrap().len(), 4);
+    Ok(())
+}
+
+#[laravel::test]
+async fn timetable_direction_filter_and_batch_bound(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let a = &b["lines"][0]["id"];
+    let z = &b["lines"][1]["id"];
+    c.ok(timetable_template(a, "Первый")).await;
+    let other = c.ok(timetable_template(z, "Первый")).await["id"].clone();
+    let url = format!("/api/v1/shifts/{}/timetable/2027-01-04/2027-01-10?line={a}", c.sid);
+    let response = app.get(&url).acting_as(&c.user).await;
+    response
+        .assert_ok()
+        .assert_json_path("conflicts", 5)
+        .assert_json_count_at("rows", 5);
+    c.ok(json!({"type":"timetable_active","template":other,"active":false}))
+        .await;
+    c.ok(timetable_template(z, "Второй")).await;
+    let response = app.get(&url).acting_as(&c.user).await;
+    response
+        .assert_ok()
+        .assert_json_path("new", 5)
+        .assert_json_count_at("rows", 5);
+    let mut command = timetable_command();
+    command["line"] = a.clone();
+    assert_eq!(c.ok(command).await["created"], 5);
+    assert_eq!(timetable_preview(&c).await["new"], 5);
+    let sid = c.sid;
+    let line = a.as_i64().unwrap();
+    // 162 daily rules exceed 5000 candidates across 31 days.
+    db::query!(
+        "INSERT INTO timetable_templates(depot_id,line_id,label,start_min,end_min,demand,fare,first_date,weekdays)
+        SELECT s.depot_id,{line},'Массовый '||n,420,450,50,100,'2027-01-01',127
+        FROM shifts s CROSS JOIN generate_series(1,162) n WHERE s.id={sid}"
+    )
+    .insert()
+    .await?;
+    app.get(format!("/api/v1/shifts/{sid}/timetable/2027-01-01/2027-01-31"))
+        .acting_as(&c.user)
+        .await
+        .assert_status(422);
+    c.post(
+        json!({"type":"timetable_generate","first":"2027-01-01","last":"2027-01-31"}),
+        422,
+    )
+    .await;
+    Ok(())
+}

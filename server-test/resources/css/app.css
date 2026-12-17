@@ -969,3 +969,17 @@ dialog {
     padding-left: 1.5rem;
     margin-top: 8px;
 }
+
+.weekdays {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+}
+.weekdays legend {
+    color: var(--soft);
+    margin-bottom: 9px;
+}
+.weekdays .toggle {
+    flex-direction: row;
+    gap: 5px;
+}

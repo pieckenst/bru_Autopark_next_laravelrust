@@ -1,4 +1,4 @@
-import { type Board, roles, clock, date, money, channels, methods } from './model';
+import { type Board, roles, clock, date, money, channels, methods, weekdaysLabel } from './model';
 const fields: Record<string, string> = {
     id: 'Запись',
     trip: 'Рейс',
@@ -112,6 +112,16 @@ const fields: Record<string, string> = {
     pattern: 'График',
     source: 'Источник',
     count: 'Количество',
+    template: 'Шаблон расписания',
+    weekdays: 'Дни недели',
+    mode: 'Исключение',
+    run: 'Пакет',
+    created: 'Создано записей',
+    existing: 'Уже существует',
+    new_shifts: 'Создано смен',
+    last_start: 'Последнее отправление',
+    headway: 'Интервал, мин',
+    duration: 'Время в пути, мин',
 };
 const names: Record<string, string> = {
     ...methods,
@@ -142,6 +152,9 @@ const names: Record<string, string> = {
     safety: 'Инструктаж',
     medical: 'Медосмотр',
     sick: 'Больничный',
+    include: 'Включить дату',
+    exclude: 'Исключить дату',
+    normal: 'По шаблону',
 };
 export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | null }) {
     if (!data) return null;
@@ -150,10 +163,13 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
     function display(k: string, v: unknown): string {
         if (typeof v === 'boolean') return v ? 'Да' : 'Нет';
         if (typeof v === 'number') {
-            if (['start', 'end', 'minute', 'available', 'break_start', 'break_end', 'until'].includes(k))
+            if (['start', 'end', 'minute', 'available', 'break_start', 'break_end', 'until', 'last_start'].includes(k))
                 return clock(v);
             if (['price', 'cost', 'hourly', 'labor', 'fare'].includes(k)) return money(v) + ' BYN';
+            if (k === 'weekdays') return weekdaysLabel(v);
             const lookup: Record<string, () => string | undefined> = {
+                template: () => b.timetable.find((t) => t.id === v)?.label,
+                line: () => b.lines.find((l) => l.id === v)?.code,
                 origin: () => b.stops.find((s) => s.id === v)?.name,
                 destination: () => b.stops.find((s) => s.id === v)?.name,
                 location: () => b.stops.find((s) => s.id === v)?.name,
@@ -191,7 +207,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
                 /^\d{4}-\d{2}-\d{2}$/.test(v)
             )
                 return date(v);
-            return ['method', 'kind', 'status', 'channel'].includes(k) ? (names[v] ?? v) : v;
+            return ['method', 'kind', 'status', 'channel', 'mode'].includes(k) ? (names[v] ?? v) : v;
         }
         if (Array.isArray(v)) {
             if (k === 'path') return v.map((id) => b.stops.find((s) => s.id === id)?.name ?? String(id)).join(' → ');

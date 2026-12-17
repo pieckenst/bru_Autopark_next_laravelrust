@@ -371,6 +371,11 @@ const actions: Record<string, string> = {
     crew: 'Экипаж',
     trip: 'Рейс',
     shift: 'Смена',
+    timetable_template: 'Шаблон расписания',
+    timetable_series: 'Интервальный ряд',
+    timetable_active: 'Действие шаблона',
+    timetable_exception: 'Календарное исключение',
+    timetable_generate: 'Формирование расписания',
 };
 export function History({ b }: Tools) {
     const [query, filter] = useState(''),

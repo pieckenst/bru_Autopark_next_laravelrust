@@ -57,6 +57,24 @@ type Alternatives = {
     limited: boolean;
 };
 type Item = { id: number; name: string };
+export type TimetableTemplate = {
+    id: number;
+    line_id: number;
+    label: string;
+    start_min: number;
+    end_min: number;
+    demand: number;
+    fare: number;
+    first_date: string;
+    last_date: string | null;
+    weekdays: number;
+    active: boolean;
+    exceptions: { date: string; included: boolean }[];
+};
+export const weekdayNames = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+export function weekdaysLabel(mask: number) {
+    return weekdayNames.filter((_, i) => mask & (1 << i)).join(', ');
+}
 export type Board = Shift & {
     demo: boolean;
     office: Office;
@@ -66,6 +84,7 @@ export type Board = Shift & {
     prep: number;
     crews: Crew[];
     trips: Trip[];
+    timetable: TimetableTemplate[];
     buses: Bus[];
     drivers: (Item & {
         windows: { first: number; last: number }[];
@@ -142,7 +161,7 @@ export type Option = [string | number, string];
 export type Field = {
     name: string;
     label: string;
-    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email';
+    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email' | 'weekdays';
     value?: string | number | boolean;
     options?: Option[];
     optionsFor?: (values: Record<string, string>) => Option[];

@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import { Plus, Search, Printer } from 'lucide-react';
+import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, km, num, pick, status, stop } from './model';
 
 type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> & {
     office: Pick<Board['office'], 'permissions'>;
 };
-type ScheduleBoard = NetworkBoard & Pick<Board, 'date' | 'depot' | 'trips' | 'crews'>;
+type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
 type Variant = Board['lines'][number];
+
+function quantity(n: number, forms: [string, string, string]) {
+    const mod = n % 100;
+    return n + ' ' + forms[mod >= 11 && mod <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2];
+}
 
 function direction(b: Pick<Board, 'stops'>, l: Variant) {
     return stop(b, l.path[0]) + ' → ' + stop(b, l.path[l.path.length - 1]);
@@ -99,8 +105,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     </label>
                 </div>
                 <p>
-                    {new Set(lines.map((l) => l.code)).size} маршрутов · {lines.length} направлений · {b.stops.length}{' '}
-                    остановок
+                    {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
+                    {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
+                    {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
                 </p>
                 <div className="scroll">
                     <table>
@@ -122,7 +129,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                     <td data-label="Направление">
                                         <b>{direction(b, l)}</b>
                                         <details className="route-stops">
-                                            <summary>{l.path.length} остановок</summary>
+                                            <summary>
+                                                {quantity(l.path.length, ['остановка', 'остановки', 'остановок'])}
+                                            </summary>
                                             <ol>
                                                 {l.path.map((id, index) => (
                                                     <li key={index}>{stop(b, id)}</li>
@@ -247,6 +256,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
 }
 
 export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
+    const [mode, setMode] = useState<'daily' | 'calendar'>('daily');
     const [code, setCode] = useState('');
     const [variant, setVariant] = useState('');
     const lines = orderedVariants(b.lines);
@@ -264,7 +274,7 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                     <button onClick={() => window.print()}>
                         <Printer /> Печать
                     </button>
-                    {can(b, 'dispatcher') && (
+                    {mode === 'daily' && can(b, 'dispatcher') && (
                         <button
                             className="primary"
                             disabled={!selected.length}
@@ -281,96 +291,111 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                     )}
                 </div>
             </div>
-            <section className="panel">
-                <div className="row between">
-                    <h2>
-                        {date(b.date)} · {b.depot}
-                    </h2>
-                    <div className="row no-print">
-                        <select
-                            aria-label="Маршрут"
-                            value={currentCode}
-                            onChange={(e) => {
-                                setCode(e.target.value);
-                                setVariant('');
-                            }}
-                        >
-                            <option value="">Все маршруты</option>
-                            {codes.map((c) => (
-                                <option key={c} value={c}>
-                                    №{c}
-                                </option>
-                            ))}
-                        </select>
-                        <select
-                            aria-label="Направление"
-                            value={currentVariant}
-                            onChange={(e) => setVariant(e.target.value)}
-                        >
-                            <option value="">Все направления</option>
-                            {variants.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                    {variantLabel(b, l)}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-                <p>
-                    {selected.length} направлений · {count} рейсов. Время после полуночи относится к следующим
-                    календарным суткам (24:00 и далее).
-                </p>
-            </section>
-            {selected.map((l) => {
-                const trips = scheduledTrips(b.trips, l.id);
-                return (
-                    <section className="panel" key={l.id}>
+            <div className="subtabs no-print">
+                <button aria-pressed={mode === 'daily'} onClick={() => setMode('daily')}>
+                    По дате
+                </button>
+                <button aria-pressed={mode === 'calendar'} onClick={() => setMode('calendar')}>
+                    Календарные шаблоны
+                </button>
+            </div>
+            {mode === 'calendar' ? (
+                <Timetable b={b} open={open} options={lines.map((l) => [l.id, variantLabel(b, l, true)])} />
+            ) : (
+                <>
+                    <section className="panel">
                         <div className="row between">
-                            <h2>{variantLabel(b, l)}</h2>
-                            <span>
-                                {trips.length} рейсов · {km(l.meters)}
-                            </span>
-                        </div>
-                        <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>
-                        {trips.length ? (
-                            <div className="scroll">
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>Рейс</th>
-                                            <th>Отправление по плану</th>
-                                            <th>Прибытие по плану</th>
-                                            <th>Время в пути</th>
-                                            <th>Автобус</th>
-                                            <th>Состояние</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {trips.map((t) => (
-                                            <tr key={t.id}>
-                                                <td data-label="Рейс">
-                                                    <b>{t.label}</b>
-                                                </td>
-                                                <td data-label="Отправление">{clock(t.start_min)}</td>
-                                                <td data-label="Прибытие">{clock(t.end_min)}</td>
-                                                <td data-label="Время в пути">{t.end_min - t.start_min} мин</td>
-                                                <td data-label="Автобус">{bus(b, t.crew_id)}</td>
-                                                <td data-label="Состояние">{status(b, t)}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
+                            <h2>
+                                {date(b.date)} · {b.depot}
+                            </h2>
+                            <div className="row no-print">
+                                <select
+                                    aria-label="Маршрут"
+                                    value={currentCode}
+                                    onChange={(e) => {
+                                        setCode(e.target.value);
+                                        setVariant('');
+                                    }}
+                                >
+                                    <option value="">Все маршруты</option>
+                                    {codes.map((c) => (
+                                        <option key={c} value={c}>
+                                            №{c}
+                                        </option>
+                                    ))}
+                                </select>
+                                <select
+                                    aria-label="Направление"
+                                    value={currentVariant}
+                                    onChange={(e) => setVariant(e.target.value)}
+                                >
+                                    <option value="">Все направления</option>
+                                    {variants.map((l) => (
+                                        <option key={l.id} value={l.id}>
+                                            {variantLabel(b, l)}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
-                        ) : (
-                            <p>На выбранную дату рейсы не запланированы.</p>
-                        )}
+                        </div>
+                        <p>
+                            {quantity(selected.length, ['направление', 'направления', 'направлений'])} ·{' '}
+                            {quantity(count, ['рейс', 'рейса', 'рейсов'])}. Время после полуночи относится к следующим
+                            календарным суткам (24:00 и далее).
+                        </p>
                     </section>
-                );
-            })}
-            {!selected.length && (
-                <section className="panel">
-                    <p>Для составления расписания добавь маршрут в реестр.</p>
-                </section>
+                    {selected.map((l) => {
+                        const trips = scheduledTrips(b.trips, l.id);
+                        return (
+                            <section className="panel" key={l.id}>
+                                <div className="row between">
+                                    <h2>{variantLabel(b, l)}</h2>
+                                    <span>
+                                        {quantity(trips.length, ['рейс', 'рейса', 'рейсов'])} · {km(l.meters)}
+                                    </span>
+                                </div>
+                                <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>
+                                {trips.length ? (
+                                    <div className="scroll">
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>Рейс</th>
+                                                    <th>Отправление по плану</th>
+                                                    <th>Прибытие по плану</th>
+                                                    <th>Время в пути</th>
+                                                    <th>Автобус</th>
+                                                    <th>Состояние</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {trips.map((t) => (
+                                                    <tr key={t.id}>
+                                                        <td data-label="Рейс">
+                                                            <b>{t.label}</b>
+                                                        </td>
+                                                        <td data-label="Отправление">{clock(t.start_min)}</td>
+                                                        <td data-label="Прибытие">{clock(t.end_min)}</td>
+                                                        <td data-label="Время в пути">{t.end_min - t.start_min} мин</td>
+                                                        <td data-label="Автобус">{bus(b, t.crew_id)}</td>
+                                                        <td data-label="Состояние">{status(b, t)}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                ) : (
+                                    <p>На выбранную дату рейсы не запланированы.</p>
+                                )}
+                            </section>
+                        );
+                    })}
+                    {!selected.length && (
+                        <section className="panel">
+                            <p>Для составления расписания добавь маршрут в реестр.</p>
+                        </section>
+                    )}
+                </>
             )}
         </>
     );

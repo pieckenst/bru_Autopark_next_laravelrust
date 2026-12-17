@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { X, Plus, ChevronRight } from 'lucide-react';
-import { UncertainSave, type Command, type Field } from './model';
+import { UncertainSave, weekdayNames, type Command, type Field } from './model';
 export type Editor = { title: string; command: Command; fields: Field[]; description?: string; key: string };
 function PathInput({ field }: { field: Field }) {
     const [nodes, setNodes] = useState<number[]>([]);
@@ -103,6 +103,7 @@ function value(f: Field, data: FormData) {
     const entry = data.get(f.name);
     const raw = typeof entry === 'string' ? entry.trim() : '';
     if (f.kind === 'check') return data.has(f.name);
+    if (f.kind === 'weekdays') return data.getAll(f.name).reduce<number>((mask, day) => mask | Number(day), 0);
     if (f.kind === 'password') return entry;
     if (raw === '' && f.optional) return null;
     if (f.kind === 'path') return raw ? raw.split(',').map(Number) : [];
@@ -141,6 +142,10 @@ export function Dialog({
         const data = new FormData(e.currentTarget),
             cmd = { ...editor.command };
         for (const f of fields) cmd[f.name] = value(f, data);
+        if (fields.some((f) => f.kind === 'weekdays' && !cmd[f.name])) {
+            setError('Выбери хотя бы один день недели.');
+            return;
+        }
         if (typeof cmd.password === 'string' && !validNewPassword(cmd.password)) {
             setError('Пароль должен содержать минимум 10 символов, максимум 72 байта.');
             return;
@@ -196,12 +201,31 @@ export function Dialog({
                 </div>
                 {editor.description && <p>{editor.description}</p>}
                 <fieldset disabled={locked} style={{ display: 'contents' }}>
-                    {fields.map((f) => (
-                        <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
-                            {f.label}
-                            {control(f)}
-                        </label>
-                    ))}
+                    {fields.map((f) =>
+                        f.kind === 'weekdays' ? (
+                            <fieldset key={f.name} className="weekdays">
+                                <legend>{f.label}</legend>
+                                <div className="row">
+                                    {weekdayNames.map((day, i) => (
+                                        <label key={day} className="toggle">
+                                            <input
+                                                type="checkbox"
+                                                name={f.name}
+                                                value={1 << i}
+                                                defaultChecked={Boolean(Number(f.value) & (1 << i))}
+                                            />
+                                            {day}
+                                        </label>
+                                    ))}
+                                </div>
+                            </fieldset>
+                        ) : (
+                            <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
+                                {f.label}
+                                {control(f)}
+                            </label>
+                        ),
+                    )}
                 </fieldset>
                 {fields.some((f) => f.kind === 'password') && (
                     <small>Новый пароль — минимум 10 символов, максимум 72 байта.</small>
