@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { usePage } from './usePage';
+import { PlanMileage } from './PlanMileage';
+import { type PlanBoard, distanceLabel, estimatedLines, planIndex, sumMileage } from './mileage';
 import { addTrip } from './Network';
 import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
 import {
@@ -12,7 +15,6 @@ import {
     pick,
     at,
     clock,
-    km,
     bus,
     status,
     stop,
@@ -22,9 +24,10 @@ import {
 } from './model';
 
 type PlanningTools = {
-    b: Pick<Board, 'calculation' | 'plans' | 'revision' | 'crews' | 'trips' | 'role'> & {
-        office: Pick<Board['office'], 'permissions'>;
-    };
+    b: PlanBoard &
+        Pick<Board, 'id' | 'calculation' | 'plans' | 'revision' | 'role'> & {
+            office: Pick<Board['office'], 'permissions'>;
+        };
     open: Tools['open'];
 };
 
@@ -163,6 +166,7 @@ function Controls({ b, open, t }: { t: Trip } & Tools) {
 }
 export function Dispatch({ b, open }: Tools) {
     const [query, filter] = useState('');
+    const estimates = estimatedLines(b);
     const problems = b.trips.filter((t) => trouble(status(b, t)));
     const active = b.trips.filter((t) => t.cancelled == null);
     const filtered = b.trips.filter((t) =>
@@ -171,6 +175,7 @@ export function Dispatch({ b, open }: Tools) {
             .toLowerCase()
             .includes(query.toLowerCase()),
     );
+    const page = usePage(filtered, query, 15);
     return (
         <>
             <div className="row between heading">
@@ -228,6 +233,7 @@ export function Dispatch({ b, open }: Tools) {
                         Рейсы <small>{filtered.length}</small>
                     </h2>
                     <div className="row">
+                        {page.navigation}
                         <label className="search">
                             <Search />
                             <input
@@ -258,7 +264,7 @@ export function Dispatch({ b, open }: Tools) {
                             </tr>
                         </thead>
                         <tbody>
-                            {filtered.map((t) => (
+                            {page.rows.map((t) => (
                                 <tr key={t.id}>
                                     <td data-label="Рейс">
                                         <b>{line(t)}</b>
@@ -266,7 +272,9 @@ export function Dispatch({ b, open }: Tools) {
                                     </td>
                                     <td data-label="Направление">
                                         {stop(b, t.origin)} <ArrowRight /> {stop(b, t.destination)}
-                                        <small>{km(t.meters)}</small>
+                                        <small>
+                                            {distanceLabel(t.meters, t.edition_id == null && estimates.has(t.line_id))}
+                                        </small>
                                     </td>
                                     <td data-label="План">
                                         {clock(t.start_min)} – {clock(t.end_min)}
@@ -301,6 +309,7 @@ export function Dispatch({ b, open }: Tools) {
                         </tbody>
                     </table>
                 </div>
+                {page.navigation}
                 {!filtered.length && (
                     <p>{b.trips.length ? 'Совпадений нет' : 'Добавь рейсы и экипажи, затем рассчитай назначения.'}</p>
                 )}
@@ -315,6 +324,28 @@ export function Planning({ b, open }: PlanningTools) {
     const currentPlan = b.plans[0];
     const activeApproval = approved && approved.version === currentPlan?.version;
     const stale = Boolean(calc && !approved && calc.revision !== b.revision);
+    const [selected, select] = useState('');
+    const context = [currentPlan?.version, calc?.id].join('/') + '/';
+    const measure = planIndex(b);
+    const variants = (['baseline', 'greedy', 'best'] as const).map((method) => {
+        const p = sol?.[method];
+        const rows = p && calc ? measure(p.rows, calc.id) : [];
+        return {
+            method,
+            p,
+            rows,
+            key: 'calc-' + calc?.id + '-' + method,
+            title: method === 'baseline' ? 'Проверка прежнего плана' : methods[method],
+        };
+    });
+    const versions = b.plans.map((plan) => ({
+        key: 'plan-' + plan.version,
+        title: 'Версия ' + plan.version + ' · ' + methods[plan.method],
+        plan,
+    }));
+    const options = [...versions, ...variants.filter((v) => v.p)];
+    const choice = options.find((v) => context + v.key === selected) ?? options[0];
+    const plan = choice && 'plan' in choice ? choice.plan : undefined;
     const active = sol?.active_trips ?? b.trips.filter((t) => t.cancelled == null).length;
     return (
         <>
@@ -365,7 +396,8 @@ export function Planning({ b, open }: PlanningTools) {
             {sol && calc ? (
                 <>
                     <p>
-                        Расчёт №{calc.id} · {sol.allow_reserve ? 'с резервом' : 'без резерва'} · {sol.visited} узлов ·{' '}
+                        Расчёт №{calc.id} · {sol.allow_reserve ? 'с резервом' : 'без резерва'} · узлов поиска{' '}
+                        {sol.visited} ·{' '}
                         {sol.limited
                             ? 'лимит поиска, оптимальность не доказана'
                             : sol.best
@@ -394,33 +426,45 @@ export function Planning({ b, open }: PlanningTools) {
                         <p className="alert">Данные парка изменились после расчёта. Для утверждения пересчитай план.</p>
                     ) : null}
                     <div className="comparison">
-                        {(['baseline', 'greedy', 'best'] as const).map((method) => {
-                            const p = sol[method];
+                        {variants.map(({ method, p, rows, key, title }) => {
+                            const sum = sumMileage(rows);
                             return (
                                 <section key={method} className={'panel ' + (method === 'best' ? 'best' : '')}>
-                                    <h2>{method === 'baseline' ? 'Проверка прежнего плана' : methods[method]}</h2>
+                                    <h2>{title}</h2>
                                     {p ? (
                                         <>
                                             <strong className="big">
                                                 {active - p.score.missed} / {active} <em>рейсов</em>
                                             </strong>
+                                            <dl className="plan-comparison">
+                                                <dt>По маршрутам</dt>
+                                                <dd>
+                                                    {sum.assigned ? distanceLabel(sum.service, sum.estimated) : '—'}
+                                                </dd>
+                                                <dt>Подача</dt>
+                                                <dd>{sum.assigned ? distanceLabel(sum.deadhead) : '—'}</dd>
+                                                <dt>Всего</dt>
+                                                <dd>
+                                                    <b>
+                                                        {sum.assigned ? distanceLabel(sum.total, sum.estimated) : '—'}
+                                                    </b>
+                                                </dd>
+                                            </dl>
                                             <p>
-                                                {km(p.score.meters)} подачи · замен {p.score.changes} · резерв{' '}
-                                                {p.score.reserves}
+                                                Замен {p.score.changes} · резерв {p.score.reserves}
                                             </p>
-                                            {p.rows.map((r) => (
-                                                <div className="assignment" key={r.trip_id}>
-                                                    <div className="row between">
-                                                        <b>{b.trips.find((t) => t.id === r.trip_id)?.label}</b>
-                                                        <span>
-                                                            {bus(b, r.crew_id)} · {km(r.deadhead)}
-                                                        </span>
-                                                    </div>
-                                                    {r.reason && (
-                                                        <small className={!r.crew_id ? 'danger' : ''}>{r.reason}</small>
-                                                    )}
-                                                </div>
-                                            ))}
+                                            <button
+                                                aria-pressed={choice?.key === key}
+                                                aria-controls="plan-details"
+                                                onClick={() => {
+                                                    select(context + key);
+                                                    const table = document.getElementById('plan-details');
+                                                    table?.focus({ preventScroll: true });
+                                                    table?.scrollIntoView({ block: 'start' });
+                                                }}
+                                            >
+                                                Рейсы варианта
+                                            </button>
                                             {approved?.method === method && (
                                                 <span className={'badge' + (activeApproval ? ' green' : '')}>
                                                     Выбран при утверждении
@@ -451,29 +495,67 @@ export function Planning({ b, open }: PlanningTools) {
                         })}
                     </div>
                 </>
-            ) : (
+            ) : !currentPlan ? (
                 <p>Расчёт сравнит действующий план, первый доступный экипаж и поиск по цепочкам рейсов.</p>
-            )}
-            <section className="panel">
-                <h2>История планов</h2>
-                {b.plans.map((p) => (
-                    <article key={p.version}>
-                        <b>
-                            Версия {p.version} · {methods[p.method]}
-                        </b>
-                        <small>{stamp(p.created_at)}</small>
-                        <p>{p.reason}</p>
-                        <div className="row">
-                            {p.rows.map((r) => (
-                                <span className="badge" key={r.trip_id}>
-                                    {b.trips.find((t) => t.id === r.trip_id)?.label} → {bus(b, r.crew_id)} ·{' '}
-                                    {km(r.deadhead)}
-                                </span>
-                            ))}
-                        </div>
-                    </article>
-                ))}
-                {!b.plans.length && <p>План ещё не утверждён.</p>}
+            ) : null}
+            <section id="plan-details" tabIndex={-1} className="panel plan-details">
+                <div className="row between">
+                    <div>
+                        <h2>{plan || !choice ? 'История планов' : 'Расчёт №' + calc?.id + ' · ' + choice.title}</h2>
+                        {plan && (
+                            <small>
+                                {plan === currentPlan ? 'Действующий план' : 'На дату утверждения'} ·{' '}
+                                {stamp(plan.created_at)} · {plan.reason}
+                            </small>
+                        )}
+                        {!plan && choice && <small>На момент расчёта</small>}
+                    </div>
+                    {choice && (
+                        <select
+                            aria-label="Версия плана"
+                            value={choice.key}
+                            onChange={(e) => select(context + e.target.value)}
+                        >
+                            {versions.length > 0 && (
+                                <optgroup label="История планов">
+                                    {versions.map((v) => (
+                                        <option key={v.key} value={v.key}>
+                                            {v.title}
+                                            {v.plan === currentPlan ? ' · действует' : ''}
+                                        </option>
+                                    ))}
+                                </optgroup>
+                            )}
+                            {variants.some((v) => v.p) && (
+                                <optgroup label={'Расчёт №' + calc?.id}>
+                                    {variants.map(
+                                        (v) =>
+                                            v.p && (
+                                                <option key={v.key} value={v.key}>
+                                                    {v.title}
+                                                </option>
+                                            ),
+                                    )}
+                                </optgroup>
+                            )}
+                        </select>
+                    )}
+                </div>
+                {choice ? (
+                    <PlanMileage
+                        name={'shift-' + b.id + '-' + choice.key}
+                        rows={
+                            'plan' in choice
+                                ? measure(
+                                      choice.plan.rows,
+                                      choice.plan === currentPlan ? undefined : choice.plan.calculation_id,
+                                  )
+                                : choice.rows
+                        }
+                    />
+                ) : (
+                    <p>План ещё не утверждён.</p>
+                )}
             </section>
         </>
     );

@@ -2231,6 +2231,25 @@ async fn extension_mogilev_import_and_publish(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn plan_snapshots_keep_their_own_cancellations(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let trip = &b["trips"][0]["id"];
+    let command = json!({"type":"calculate","reserve":false});
+    let before = c.ok(command.clone()).await["calculation"].clone();
+    c.ok(json!({"type":"approve","method":"best","calculation":before,"reason":"Утренний план"}))
+        .await;
+    c.ok(json!({"type":"event","trip":trip,"kind":"cancel","minute":425,"note":"Нет экипажа"}))
+        .await;
+    let after = c.ok(command).await["calculation"].to_string();
+    let b = c.board().await;
+    assert_eq!(b["cancelled_by_calculation"][before.to_string()], json!([]));
+    assert_eq!(b["cancelled_by_calculation"][&after], json!([trip]));
+    assert_eq!(b["calculation"]["alternatives"]["active_trips"], 2);
+    Ok(())
+}
+
+#[laravel::test]
 async fn extension_routing_freezes_distance_and_checks_offset(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;
     let b = c.board().await;
@@ -2640,6 +2659,21 @@ async fn mogilev_full_preset_links_public_departures_and_model_records(app: Appl
     c.sid = created.json()["id"].as_i64().unwrap();
     let b = c.board().await;
     let depot = b["depot_id"].as_i64().unwrap();
+    let rows = b["plans"][0]["rows"].as_array().unwrap();
+    let trips = b["trips"].as_array().unwrap();
+    assert_eq!(rows.len(), 120);
+    for row in rows {
+        let trip = trips.iter().find(|t| t["id"] == row["trip_id"]).unwrap();
+        let line = b["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == trip["line_id"])
+            .unwrap();
+        assert_eq!(row["deadhead"], 0);
+        assert!(row["crew_id"].is_number() && trip["meters"].as_i64().unwrap() > 0);
+        assert_eq!(trip["meters"], line["meters"]);
+    }
     let roster: Value = serde_json::from_str(include_str!("../database/data/mogilev-vehicles-20261217.json"))?;
     let cards = b["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 233);

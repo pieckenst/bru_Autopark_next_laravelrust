@@ -1,3 +1,4 @@
+import { estimatedLines, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
 import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
@@ -184,7 +185,11 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             note: 'Норма рассчитана по пробегу. Заправленный объём не показывает фактический расход без остатков в баке.',
         };
     }
-    const deadhead = (t: (typeof trips)[number]) => (t.cancelled == null ? t.deadhead : 0);
+    const estimates = estimatedLines(b);
+    const distances = trips.map((t) => mileage(t, t, t.edition_id == null && estimates.has(t.line_id)));
+    const totals = sumMileage(distances);
+    const columns = (d: (typeof distances)[number]['distance']) =>
+        d ? [d.service ?? 'Нет данных', d.deadhead ?? 'Нет данных', d.total ?? 'Нет данных'] : ['—', '—', '—'];
     return {
         title: 'План и факт по рейсам',
         headers: [
@@ -195,12 +200,14 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             'План',
             'Факт',
             'Состояние',
+            'По маршруту, м',
             'Подача, м',
+            'Всего, м',
             'Продажи',
             'Возвраты',
             'BYN',
         ],
-        rows: trips.map((t) => [
+        rows: trips.map((t, i) => [
             line(t),
             stop(b, t.origin),
             stop(b, t.destination),
@@ -212,7 +219,7 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
                   ? '—'
                   : clock(t.departed) + (t.arrived == null ? '' : '–' + clock(t.arrived)),
             status(b, t),
-            deadhead(t),
+            ...columns(distances[i].distance),
             t.sold,
             t.refunds,
             money(t.revenue),
@@ -225,12 +232,14 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             '',
             trips.filter((t) => t.arrived != null).length,
             'выполнено',
-            sum(trips.map(deadhead)),
+            ...columns(totals.assigned ? totals : null),
             sum(trips.map((t) => t.sold)),
             sum(trips.map((t) => t.refunds)),
             money(sum(trips.map((t) => t.revenue))),
         ],
-        note: 'Подача по плану без отменённых рейсов. Сумма продаж учитывает возвраты.',
+        note:
+            'Пробег по плану включает маршрут и подачу для назначенных рейсов без отмен.' +
+            (totals.estimated ? ' Включены оценочные длины направлений.' : ''),
     };
 }
 export function Reports({ b }: Tools) {
@@ -254,7 +263,8 @@ export function Reports({ b }: Tools) {
         data.headers.splice(-3);
         data.rows.forEach((r) => r.splice(-3));
         data.totals.splice(-3);
-        data.note = 'Подача по плану без отменённых рейсов.';
+    } else if (mode === 'trips') {
+        data.note += ' Сумма продаж учитывает возвраты.';
     }
     const { title, headers, rows, totals, note } = data;
     const caption =

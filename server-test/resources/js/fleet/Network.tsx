@@ -1,3 +1,5 @@
+import { usePage } from './usePage';
+import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { useState } from 'react';
 import { Plus, Search, Printer } from 'lucide-react';
@@ -5,7 +7,7 @@ import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, km, num, pick, status, stop } from './model';
 
 type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
-    Partial<Pick<Board, 'date' | 'network' | 'depot_id'>> & {
+    Partial<Pick<Board, 'date' | 'network' | 'depot_id' | 'mogilev_populated'>> & {
         office: Pick<Board['office'], 'permissions'>;
     };
 type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
@@ -59,6 +61,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
     const [current, select] = useState<number>();
     const focused = b.lines.find((l) => l.id === current);
     const [stopQuery, setStopQuery] = useState('');
+    const estimates = estimatedLines(b);
     const edit = can(b, 'catalog');
     const stops = b.stops.map((s): [number, string] => [s.id, s.name]);
     const lines = orderedVariants(b.lines);
@@ -76,6 +79,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                 .toLocaleLowerCase('ru')
                 .includes(stopQuery.trim().toLocaleLowerCase('ru')),
         );
+    const directions = usePage(filtered, query, 12);
+    const stationPage = usePage(filteredStops, stopQuery, 12);
+    const transfers = usePage(b.transfers, '', 12);
     return (
         <>
             <div className="row between heading">
@@ -117,6 +123,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     <section className="panel">
                         <div className="row between">
                             <h2>Реестр маршрутов и направлений</h2>
+                            {directions.navigation}
                             <label className="search">
                                 <Search />
                                 <input
@@ -143,7 +150,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filtered.map((l) => (
+                                    {directions.rows.map((l) => (
                                         <tr key={l.id}>
                                             <td data-label="Маршрут">
                                                 <b>№{l.code}</b>
@@ -171,7 +178,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                                     </ol>
                                                 </details>
                                             </td>
-                                            <td data-label="Расстояние">{km(l.meters)}</td>
+                                            <td data-label="Расстояние">
+                                                {distanceLabel(l.meters, estimates.has(l.id))}
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -186,6 +195,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     <section className="panel">
                         <div className="row between">
                             <h2>Справочник остановок</h2>
+                            {stationPage.navigation}
                             <div className="row">
                                 <label className="search">
                                     <Search />
@@ -216,7 +226,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredStops.map((s) => (
+                                    {stationPage.rows.map((s) => (
                                         <tr key={s.id}>
                                             <td data-label="Остановка">
                                                 <b>{s.name}</b>
@@ -279,6 +289,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     <section className="panel">
                         <div className="row between">
                             <h2>Подача между остановками</h2>
+                            {transfers.navigation}
                             {edit && (
                                 <button
                                     onClick={() =>
@@ -311,7 +322,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {b.transfers.map((x) => (
+                                    {transfers.rows.map((x) => (
                                         <tr key={x.origin + '-' + x.destination}>
                                             <td data-label="Откуда">{stop(b, x.origin)}</td>
                                             <td data-label="Куда">{stop(b, x.destination)}</td>
@@ -337,6 +348,7 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
     const [code, setCode] = useState('');
     const [variant, setVariant] = useState('');
     const lines = orderedVariants(b.lines);
+    const estimates = estimatedLines(b);
     const codes = [...new Set(lines.map((l) => l.code))];
     const currentCode = codes.includes(code) ? code : '';
     const variants = lines.filter((l) => !currentCode || l.code === currentCode);
@@ -435,7 +447,7 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                                     <span>
                                         {quantity(trips.length, ['рейс', 'рейса', 'рейсов'])} ·{' '}
                                         {trips.some((t) => t.edition_id) ? 'Базовый путь ' : ''}
-                                        {km(l.meters)}
+                                        {distanceLabel(l.meters, estimates.has(l.id))}
                                     </span>
                                 </div>
                                 <p>{l.path.map((id) => stop(b, id)).join(' → ')}</p>

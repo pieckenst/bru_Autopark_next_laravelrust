@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
 import { Planning } from './Dispatch';
-import type { Board } from './model';
+import type { Board, Trip } from './model';
+import { distanceLabel, mileage, planIndex, sumMileage } from './mileage';
 
 const proposal = { rows: [], score: { missed: 0, meters: 0, changes: 0, reserves: 0 } };
 const calculation = {
@@ -34,6 +35,10 @@ function render(
     permissions: string[] = ['dispatcher'],
 ) {
     const b = {
+        id: 1,
+        network: { editions: [], batches: [] },
+        mogilev_populated: false,
+        stops: [],
         role: 'viewer',
         office: { permissions },
         revision,
@@ -105,5 +110,114 @@ describe('Planning calculation status', () => {
         const html = render(8, [], null);
         expect(html).not.toContain('Данные парка изменились после расчёта');
         expect(approvalButtons(html)).toHaveLength(0);
+    });
+});
+
+describe('Assignment distance', () => {
+    const row = { trip_id: 2, crew_id: 7, deadhead: 2354 };
+    const trip = {
+        id: 2,
+        code: '1',
+        variant: 2,
+        line_id: 5,
+        label: 'МГ-1-2-298',
+        meters: 12567,
+        deadhead: 9000,
+        start_min: 298,
+        end_min: 330,
+        origin: 1,
+        destination: 3,
+        crew_id: null,
+        cancelled: null,
+        conflict: null,
+        required: 40,
+        fare: 105,
+        pinned: false,
+        departed: null,
+        arrived: null,
+        cancel_reason: null,
+        sold: 0,
+        refunds: 0,
+        revenue: 0,
+    } satisfies Trip;
+    const board = {
+        id: 10,
+        revision: 1,
+        trips: [trip],
+        crews: [],
+        stops: [],
+        role: 'viewer',
+        office: { permissions: [] },
+        calculation: null,
+        mogilev_populated: true,
+        network: {
+            editions: [],
+            batches: [
+                {
+                    id: 3,
+                    version: 'mogilev-btrans-20261217',
+                    directions: 1,
+                    retrieved: '2026-12-17',
+                    fingerprint: 'sample',
+                    published: { '1-2': 5 },
+                },
+            ],
+        },
+    };
+    it('sums integer metres from each assignment, including short transfers, without counting cancelled or missed trips', () => {
+        const sum = sumMileage([
+            mileage(trip, row),
+            mileage(trip, { ...row, deadhead: 1 }),
+            mileage({ ...trip, cancelled: 0 }, row),
+            mileage(trip, { ...row, crew_id: null }),
+        ]);
+        expect(sum).toEqual({ assigned: 2, service: 25134, deadhead: 2355, total: 27489, estimated: false });
+        expect(distanceLabel(sum.total)).toBe('27,489 км');
+    });
+    it('keeps missing lengths unknown and distinguishes a zero transfer', () => {
+        const atStart = mileage(trip, { ...row, deadhead: 0 });
+        expect(atStart.distance?.total).toBe(12567);
+        for (const t of [undefined, { ...trip, meters: 0 }, { ...trip, meters: NaN }]) {
+            const sum = sumMileage([atStart, mileage(t, row)]);
+            expect(sum.total).toBeNull();
+            expect(sum.deadhead).toBe(2354);
+            expect(distanceLabel(sum.service)).toBe('Нет данных');
+        }
+    });
+    it('uses the saved inbound leg, frozen edition and cancellations as of each version', () => {
+        const measure = planIndex({
+            ...board,
+            trips: [{ ...trip, cancelled: 310, edition_id: 4, meters: 16201 }],
+            cancelled_by_calculation: { 8: [], 9: [2] },
+        });
+        expect(sumMileage(measure([row], 8))).toEqual({
+            assigned: 1,
+            service: 16201,
+            deadhead: 2354,
+            total: 18555,
+            estimated: false,
+        });
+        expect(sumMileage(measure([row], null)).total).toBe(18555);
+        expect(sumMileage(measure([row], 9)).assigned).toBe(0);
+        expect(sumMileage(measure([row])).assigned).toBe(0);
+    });
+    it('renders only the first page in time order but counts the full release', () => {
+        const trips = Array.from({ length: 120 }, (_, i) => ({
+            ...trip,
+            id: i + 1,
+            label: 'Рейс-' + (i + 1) + '!',
+            start_min: 420 + i,
+            meters: 17500,
+        }));
+        const rows = trips.map((t) => ({ ...row, trip_id: t.id, deadhead: 0 })).reverse();
+        const b = { ...board, trips, plans: [{ ...plan, rows }] };
+        const html = renderToStaticMarkup(<Planning b={b} open={() => undefined} />);
+        expect(html).toContain('≈ 2100 км');
+        expect(html).toContain('≈ 17,5 км');
+        expect(html).toContain('Без подачи');
+        expect(html).toContain('1–12 из 120');
+        expect(html).toContain('Рейс-1!');
+        expect(html).not.toContain('Рейс-13!');
+        expect(html.match(/<tr>/g)).toHaveLength(13);
     });
 });

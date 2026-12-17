@@ -79,6 +79,14 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let mut board = db::query!(
         "SELECT shift_board({id},{uid}) || jsonb_build_object(
             'depot_id',s.depot_id,'calculation',calc.proposal,'calculation_projection',calc.projection,
+            'cancelled_by_calculation',CASE WHEN EXISTS(
+                SELECT FROM trip_events e WHERE e.shift_id=s.id AND e.kind='cancel'
+            ) THEN (SELECT jsonb_object_agg(c.id,ARRAY(
+                SELECT t.id FROM jsonb_to_recordset(c.snapshot->'trips') t(id bigint,cancelled integer)
+                WHERE t.cancelled IS NOT NULL
+            )) FROM calculations c WHERE c.shift_id=s.id AND (
+                c.id=calc.id OR EXISTS(SELECT FROM plans p WHERE p.shift_id=s.id AND p.calculation_id=c.id)
+            )) END,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
             'mogilev_populated',EXISTS(SELECT FROM security_events WHERE depot_id=s.depot_id AND action='populate_mogilev'),
@@ -101,7 +109,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
                 ORDER BY o.id DESC LIMIT 100
             ) e))
             FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
-            LEFT JOIN LATERAL (SELECT to_jsonb(c)-'snapshot' AS proposal,
+            LEFT JOIN LATERAL (SELECT c.id,to_jsonb(c)-'snapshot' AS proposal,
                 planning_projection(c.snapshot,a.permissions,a.employee_id) AS projection
                 FROM calculations c WHERE c.shift_id=s.id AND ({calculation}::bigint IS NULL OR c.id={calculation})
                 ORDER BY c.id DESC LIMIT 1) calc ON true

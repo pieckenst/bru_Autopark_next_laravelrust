@@ -408,12 +408,75 @@ em {
     display: flex;
     flex-direction: column;
 }
-.assignment {
-    border-top: 1px solid var(--border);
-    padding: 12px 0;
+.plan-comparison {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 5px;
+    margin: 14px 0 0;
 }
-.comparison .panel button {
+.plan-comparison dt {
+    color: var(--soft);
+}
+.plan-comparison dd {
+    margin: 0;
+    text-align: right;
+}
+.comparison .panel button:first-of-type {
     margin-top: auto;
+}
+.comparison .panel button + * {
+    margin-top: 8px;
+}
+.comparison button[aria-pressed='true'] {
+    background: var(--green);
+    color: var(--accent);
+}
+.plan-details {
+    scroll-margin-top: 16px;
+}
+.plan-filters input {
+    width: 253px;
+}
+.plan-details .plan-stats {
+    margin-top: 16px;
+    background: var(--bg);
+    padding-block: 15px;
+}
+.plan-details .plan-stats strong {
+    font-size: clamp(17px, 2vw, 25px);
+    margin-top: 3px;
+}
+.plan-stats > :last-child strong {
+    color: var(--accent);
+}
+.plan-info {
+    margin: 15px 0;
+}
+.plan-details td:nth-child(-n + 3) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.plan-details td {
+    padding-block: 9px;
+}
+.plan-details td:nth-child(2) {
+    max-width: 27em;
+}
+@media (min-width: 761px) {
+    .plan-details :is(th, td):nth-last-child(-n + 3) {
+        text-align: right;
+    }
+}
+@media screen {
+    .timeline .scroll {
+        max-height: min(45vh, 390px);
+    }
+    .timeline .lane:first-child {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--surface);
+    }
 }
 .best {
     background: linear-gradient(145deg, #222e22, var(--surface));
@@ -676,6 +739,15 @@ dialog p {
     .comparison,
     .split {
         grid-template-columns: minmax(0, 1fr);
+    }
+    .plan-filters > .row {
+        width: 100%;
+    }
+    .plan-filters input {
+        width: 100%;
+    }
+    .plan-filters select {
+        flex: 1;
     }
     .search input {
         width: 166px;

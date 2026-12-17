@@ -55,7 +55,7 @@ export type Trip = {
     refunds: number;
     revenue: number;
 };
-type Assignment = { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
+export type Assignment = { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
 type Proposal = { rows: Assignment[]; score: { missed: number; meters: number; changes: number; reserves: number } };
 type Alternatives = {
     active_trips: number;
@@ -116,6 +116,7 @@ export type Board = Shift & {
     })[];
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
     transfers: { origin: number; destination: number; minutes: number; meters: number }[];
+    cancelled_by_calculation?: Record<number, number[]> | null;
     calculation: { id: number; alternatives: Alternatives; revision: number } | null;
     plans: {
         version: number;
