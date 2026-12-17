@@ -7,7 +7,8 @@ use serde_json::Value;
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let uid = user.id as i64;
     let data = db::query!(
-        "SELECT coalesce(jsonb_agg(jsonb_build_object('id',s.id,'date',s.service_date,'depot',d.name)
+        "SELECT coalesce(jsonb_agg(jsonb_build_object('id',s.id,'date',s.service_date,
+        'depot',d.name,'depot_id',d.id,'role',a.role)
         ORDER BY s.service_date DESC,d.name),'[]') FROM shifts s JOIN live_access a ON s.depot_id=a.depot_id
         JOIN depots d ON d.id=s.depot_id WHERE a.user_id={uid}"
     )
@@ -77,7 +78,7 @@ pub async fn history(
 async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<Response> {
     let mut board = db::query!(
         "SELECT shift_board({id},{uid}) || jsonb_build_object(
-            'calculation',calc.proposal,'calculation_projection',calc.projection,
+            'depot_id',s.depot_id,'calculation',calc.proposal,'calculation_projection',calc.projection,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
             'timetable',timetable_register(s.depot_id),
@@ -85,6 +86,9 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
                 AND a.permissions && ARRAY['catalog','mechanic','dispatcher','finance'] ORDER BY bus_id),
             'network',network_register(s.depot_id),
             'ledger',ledger_register(s.id,{uid}),
+            'shared_accounts',ARRAY(SELECT x.user_id FROM depot_access x
+                WHERE x.depot_id=s.depot_id AND a.role='admin' AND EXISTS(
+                    SELECT 1 FROM depot_access other WHERE other.user_id=x.user_id AND other.depot_id<>s.depot_id)),
             'office',office_data({id},{uid}) || registers({id},{uid}) || hr_records({id},{uid}) || economics({id},{uid}),
             'history',ARRAY(SELECT to_jsonb(e) FROM (
                 SELECT o.id,o.action,o.created_at,u.name,
@@ -107,6 +111,16 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     .or_abort(404)?;
     if calculation.is_some() && board["calculation"].is_null() {
         laravel::abort!(404)
+    }
+    let shared = board.as_object_mut().and_then(|b| b.remove("shared_accounts"));
+    if let Some(ids) = shared.as_ref().and_then(Value::as_array)
+        && let Some(users) = board["office"]["users"].as_array_mut()
+    {
+        for account in users.iter_mut().filter(|u| ids.contains(&u["id"])) {
+            account["shared"] = Value::Bool(true);
+            account["sessions"] = Value::Null;
+            account["last_login"] = Value::Null;
+        }
     }
     let saved_projection = board.as_object_mut().and_then(|b| b.remove("calculation_projection"));
     let dispatch_requirements = board.as_object_mut().and_then(|b| b.remove("dispatch_requirements"));

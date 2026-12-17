@@ -2314,3 +2314,159 @@ async fn series_checks_effective_dates_and_actual_last_departure(app: Applicatio
     assert_eq!(timetable_preview(&c).await["conflicts"], 0);
     Ok(())
 }
+
+#[laravel::test]
+async fn depots_mogilev_is_separate_and_retains_source_data(app: Application) -> laravel::Result<()> {
+    let c = Client::new(&app).await?;
+    let old = c.board().await;
+    let create = json!({"source":old["depot_id"],"name":"  Автопарк Могилёва  ","preset":"mogilev"});
+    let created = app.post("/api/v1/depots").acting_as(&c.user).json(create.clone()).await;
+    created.assert_ok();
+    let sid = created.json()["id"].as_i64().unwrap();
+    let current = format!("/api/v1/shifts/{sid}");
+    let res = app.get(&current).acting_as(&c.user).await;
+    res.assert_ok()
+        .assert_json_path("depot", "Автопарк Могилёва")
+        .assert_json_path("demo", false)
+        .assert_json_path("role", "admin")
+        .assert_json_count_at("stops", 329)
+        .assert_json_count_at("network.batches.0.routes", 88)
+        .assert_json_count_at("trips", 0)
+        .assert_json_count_at("buses", 0)
+        .assert_json_count_at("office.people", 0)
+        .assert_json_count_at("office.users", 1)
+        .assert_json_path("office.security.0.action", "depot_create");
+    let board = res.json();
+    assert_ne!(board["depot_id"], old["depot_id"]);
+    let snapshot: Value = serde_json::from_str(include_str!("../database/data/mogilev-20261217.json"))?;
+    assert_eq!(board["network"]["batches"][0]["routes"], snapshot["routes"]);
+    let batch = &board["network"]["batches"][0]["id"];
+    let preview = format!("/api/v1/depots/{}/passenger-preview/{batch}", board["depot_id"]);
+    let schedule = app.get(&preview).acting_as(&c.user).await;
+    schedule.assert_ok();
+    let mut routes = snapshot["routes"].clone();
+    for route in routes.as_array_mut().unwrap() {
+        route.as_object_mut().unwrap().remove("external_id");
+    }
+    assert_eq!(
+        schedule.json(),
+        json!({"depot":board["depot"], "retrieved":snapshot["retrieved"],"routes":routes})
+    );
+    let stranger = User::factory().create().await?;
+    app.get(&preview).acting_as(&stranger).await.assert_status(404);
+    app.get(format!("/api/v1/depots/{}/passenger-preview/{batch}", old["depot_id"]))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
+    assert_eq!(board["office"]["users"][0]["shared"], true);
+    assert!(board["office"]["users"][0]["sessions"].is_null());
+    app.post("/api/v1/depots")
+        .acting_as(&c.user)
+        .json(create)
+        .await
+        .assert_status(422);
+    let list = app.get("/api/v1/shifts").acting_as(&c.user).await;
+    let value = list.json();
+    let shifts = value.as_array().unwrap();
+    assert_eq!(shifts.len(), 2);
+    assert!(
+        shifts
+            .iter()
+            .any(|s| s["id"] == sid && s["role"] == "admin" && s["depot_id"] == board["depot_id"])
+    );
+    app.post(format!("{current}/operations"))
+        .acting_as(&c.user)
+        .json(json!({"key":"other","revision":1,"command":{"type":"stop","name":"Западная"}}))
+        .await
+        .assert_ok();
+    let after = c.board().await;
+    for field in [
+        "depot",
+        "revision",
+        "security_revision",
+        "stops",
+        "network",
+        "trips",
+        "buses",
+        "parts",
+        "history",
+    ] {
+        assert_eq!(after[field], old[field], "{field}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn depots_require_separate_active_memberships_and_admin_grants(app: Application) -> laravel::Result<()> {
+    let c = Client::new(&app).await?;
+    let before = c.board().await;
+    let source = before["depot_id"].as_i64().unwrap();
+    let other = User::factory().create().await?;
+    let target = other.id as i64;
+    db::query!("INSERT INTO depot_access(depot_id,user_id,role) VALUES({source},{target},'viewer')")
+        .insert()
+        .await?;
+    let create = json!({"source":source,"name":"Ещё один парк","preset":"empty"});
+    app.post("/api/v1/depots")
+        .acting_as(&other)
+        .json(create.clone())
+        .await
+        .assert_status(403);
+    app.post("/api/v1/depots")
+        .acting_as(&c.user)
+        .json(json!({"source":source,"name":"Ошибка","preset":"copy"}))
+        .await
+        .assert_status(422);
+    let res = app.post("/api/v1/depots").acting_as(&c.user).json(create).await;
+    res.assert_ok();
+    let sid = res.json()["id"].as_i64().unwrap();
+    let url = format!("/api/v1/shifts/{sid}");
+    let new = app.get(&url).acting_as(&c.user).await;
+    new.assert_ok()
+        .assert_json_count_at("stops", 0)
+        .assert_json_count_at("network.batches", 0);
+    let depot = new.json()["depot_id"].as_i64().unwrap();
+    let grant = format!("/api/v1/depots/{depot}/members");
+    let form = json!({"source":source,"target":target,"role":"viewer"});
+    let list = app.get("/api/v1/shifts").acting_as(&other).await;
+    assert_eq!(list.json().as_array().unwrap().len(), 1);
+    app.get(&url).acting_as(&other).await.assert_status(404);
+    db::query!("UPDATE depot_access SET role='admin' WHERE user_id={target}")
+        .update()
+        .await?;
+    app.post(&grant)
+        .acting_as(&other)
+        .json(json!({"source":source,"target":c.user.id,"role":"admin"}))
+        .await
+        .assert_status(403);
+    app.post(&grant).acting_as(&c.user).json(form.clone()).await.assert_ok();
+    app.post(&grant).acting_as(&c.user).json(form).await.assert_status(422);
+    app.get(&url)
+        .acting_as(&other)
+        .await
+        .assert_ok()
+        .assert_json_path("role", "viewer")
+        .assert_json_count_at("office.users", 0);
+    app.post(format!("{url}/operations"))
+        .acting_as(&other)
+        .json(json!({"key":"forbidden","revision":1,"command":{"type":"stop","name":"Чужая"}}))
+        .await
+        .assert_status(403);
+    app.post(format!("/api/v1/shifts/{}/users/{target}/password", c.sid))
+        .acting_as(&c.user)
+        .json(json!({"revision":before["security_revision"],"password":"denied-secret123"}))
+        .await
+        .assert_status(403);
+    db::query!("UPDATE depot_access SET enabled=false WHERE user_id={target} AND depot_id={depot}")
+        .update()
+        .await?;
+    app.get(&url).acting_as(&other).await.assert_status(404);
+    app.get(format!("/api/v1/shifts/{}", c.sid))
+        .acting_as(&other)
+        .await
+        .assert_ok()
+        .assert_json_path("role", "admin");
+    let list = app.get("/api/v1/shifts").acting_as(&other).await;
+    assert_eq!(list.json().as_array().unwrap().len(), 1);
+    Ok(())
+}

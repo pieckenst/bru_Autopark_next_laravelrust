@@ -2,6 +2,7 @@ use laravel::{db, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod catalog;
+pub(crate) mod depots;
 mod dispatch;
 mod ledger;
 mod network;

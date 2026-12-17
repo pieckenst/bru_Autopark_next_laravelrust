@@ -98,6 +98,25 @@ fn validate(routes: &[Direction]) -> laravel::Result<()> {
     }
     Ok(())
 }
+pub(super) async fn install_mogilev(ctx: &Context) -> laravel::Result<i64> {
+    let mut snapshot: Value = serde_json::from_str(include_str!("../../database/data/mogilev-20261217.json"))?;
+    snapshot["action"] = json!("import");
+    let change = serde_json::from_value(snapshot)?;
+    let batch = record(ctx, &change).await?["id"].as_i64().or_abort(500)?;
+    let d = ctx.depot;
+    // Keep repeated stops in each journey. The editable directory is keyed by name, not by platform.
+    db::query!(
+        "INSERT INTO stops(depot_id,name)
+        SELECT DISTINCT i.depot_id,n.name FROM network_imports i
+        CROSS JOIN LATERAL jsonb_array_elements(i.routes) r
+        CROSS JOIN LATERAL jsonb_array_elements_text(r->'stops') n(name)
+        WHERE i.depot_id={d} AND i.id={batch} ORDER BY n.name"
+    )
+    .insert()
+    .await?;
+    Ok(batch)
+}
+
 pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Value> {
     use Change::*;
     let Context { depot: d, uid, .. } = *ctx;
