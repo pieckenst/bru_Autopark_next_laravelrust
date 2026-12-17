@@ -66,7 +66,8 @@ function SourceNotice({ storageKey, profile }: { storageKey: string; profile: bo
 
 export function MogilevData({ b, open, profile = false }: Tools & { profile?: boolean }) {
     if (b.mogilev_populated) {
-        const key = 'autopark.sourceNotice.' + b.office.uid + '.' + b.depot_id;
+        const userId = b.office.uid;
+        const key = 'autopark.sourceNotice.' + userId + '.' + b.depot_id;
         return <SourceNotice key={key} storageKey={key} profile={profile} />;
     }
     if (

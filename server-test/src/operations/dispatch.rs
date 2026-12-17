@@ -89,6 +89,17 @@ pub(super) async fn approve(ctx: &Context, calculation: i64, method: &str, reaso
     Ok(json!({"plan":id,"score":plan.score}))
 }
 
+// A numbered ticket pins the current crew. Replay its duty before making that assignment mandatory.
+async fn check_numbered_sale(sid: i64, trip: i64) -> laravel::Result<()> {
+    let input: Input = serde_json::from_value(snapshot(sid).await?)?;
+    let index = input.trips.iter().position(|t| t.id == trip).or_abort(404)?;
+    let t = &input.trips[index];
+    ensure(
+        t.crew_id.is_some() && (t.departed.is_some() || input.conflicts()[index].is_none()),
+        "Нельзя закрепить место. Проверь назначение экипажа",
+    )
+}
+
 pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<Value> {
     use Command::*;
     let Context { sid, uid, .. } = *ctx;
@@ -155,6 +166,9 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             let method=method.as_deref().unwrap_or("unknown");
             ensure(matches!(method,"cash"|"bank"|"mobile"|"card"|"pass"|"unknown"),"Проверь вид оплаты")?;
             ensure(matches!(channel.as_str(),"cashdesk"|"conductor"|"validator"|"qr"|"online"),"Неизвестный канал")?;
+            if seat.is_some() {
+                check_numbered_sale(sid, *trip).await?;
+            }
             let sale=db::query!("INSERT INTO tickets(trip_id,channel,fare,actor,tariff_id,payment_method,seat)
                 SELECT t.id,{channel},coalesce(r.price,t.fare),{uid},r.id,{method},{seat}
                 FROM trip_status t JOIN crew_status c ON c.id=t.crew_id JOIN shifts s ON t.shift_id=s.id

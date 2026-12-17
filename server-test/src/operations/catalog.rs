@@ -3,7 +3,7 @@ use super::*;
 // Use absolute windows so a duty after midnight still conflicts with the following service date.
 pub(super) async fn check_window(sid: i64, crew: i64, start: i64, end: i64) -> laravel::Result<()> {
     interval(start, end)?;
-    let conflict=db::query!("SELECT EXISTS (
+    let conflict = db::query!("SELECT EXISTS (
         SELECT 1 FROM crews c JOIN shifts s ON c.shift_id=s.id
         JOIN crews other ON (c.driver_id=other.driver_id OR c.bus_id=other.bus_id) AND c.id<>other.id
         JOIN shifts os ON os.id=other.shift_id
@@ -118,7 +118,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             reserve,
         } => {
             interval(*available, *until)?;
-            let issue=db::query!(
+            let issue = db::query!(
                 "SELECT coalesce(vehicle_issue(b.id,s.service_date+{available}::int/1440,s.service_date+({until}::int-1)/1440),'')
                  FROM buses b JOIN shifts s ON s.depot_id=b.depot_id
                  WHERE b.id={bus} AND b.depot_id={d} AND s.id={sid}"
@@ -206,7 +206,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 db::query!("INSERT INTO crews(depot_id,shift_id,bus_id,driver_id,location,available,until_min,reserve,break_start,break_end)
                     SELECT {d},{n},bus_id,driver_id,location,available,until_min,reserve,break_start,break_end
                     FROM crews WHERE shift_id={sid} ORDER BY id").insert().await?;
-                let overlap=db::query!("SELECT EXISTS(SELECT 1 FROM crews c JOIN shifts s ON c.shift_id=s.id
+                let overlap = db::query!("SELECT EXISTS(SELECT 1 FROM crews c JOIN shifts s ON c.shift_id=s.id
                     JOIN crews o ON (o.driver_id=c.driver_id OR o.bus_id=c.bus_id) AND o.shift_id<>s.id
                     JOIN shifts os ON os.id=o.shift_id WHERE s.id={n}
                     AND tsrange(s.service_date+c.available*interval '1 minute',s.service_date+c.until_min*interval '1 minute')

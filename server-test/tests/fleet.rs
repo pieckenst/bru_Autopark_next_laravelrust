@@ -556,7 +556,9 @@ async fn role_matrix_delegation_and_blocking(app: Application) -> laravel::Resul
         .await
         .assert_authenticated_as(&staff);
     let r = app.get(&url).acting_as(&staff).await;
+    assert_ne!(b["office"]["uid"], uid);
     r.assert_ok()
+        .assert_json_path("office.uid", uid)
         .assert_json_count_at("office.people", 0)
         .assert_json_count_at("office.users", 0)
         .assert_json_count_at("office.credentials", 0)
@@ -2736,6 +2738,32 @@ async fn mogilev_full_preset_links_public_departures_and_model_records(app: Appl
         AND EXISTS(SELECT FROM fuel_statements f JOIN shifts s ON s.id=f.shift_id WHERE s.depot_id={depot})")
         .scalar::<bool>().await?;
     assert_eq!(valid, Some(true));
+    Ok(())
+}
+
+#[laravel::test]
+async fn numbered_sale_checks_driver_breaks_and_blocked_previous_trips(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let crew = &b["trips"][0]["crew_id"];
+    assert_eq!(b["trips"][2]["crew_id"], *crew);
+    db::query!("UPDATE buses SET seated=20 WHERE number='103'")
+        .update()
+        .await?;
+    c.ok(json!({"type":"availability","crew":crew,"available":395,"absent":false,"break_start":416,"break_end":430}))
+        .await;
+    let sale = |i: usize| json!({"type":"sell","channel":"qr","trip":b["trips"][i]["id"],"seat":1});
+    c.post(sale(0), 422).await;
+    c.post(sale(2), 422).await;
+    let board = c.board().await;
+    for i in [0, 2] {
+        assert_eq!(board["trips"][i]["sold"], 0);
+        assert_eq!(board["trips"][i]["pinned"], false);
+    }
+    c.ok(json!({"type":"availability","crew":crew,"available":395,"absent":false}))
+        .await;
+    c.ok(sale(0)).await;
+    assert_eq!(c.board().await["trips"][0]["pinned"], true);
     Ok(())
 }
 

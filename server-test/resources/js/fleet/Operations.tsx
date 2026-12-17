@@ -643,7 +643,8 @@ export function Sales({ b, open }: Tools) {
                                             );
                                             if (
                                                 !vehicle ||
-                                                (routeTrip.departed == null && vehicle.capacity < routeTrip.required)
+                                                (routeTrip.departed == null &&
+                                                    (routeTrip.conflict || vehicle.capacity < routeTrip.required))
                                             )
                                                 return [];
                                             const sold = new Set(

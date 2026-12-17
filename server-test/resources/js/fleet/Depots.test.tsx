@@ -47,7 +47,7 @@ it('предлагает заполнить только исходный пар
     expect(filled).not.toContain('Заполнить автопарк');
 });
 
-it('скрывает памятку только для выбранного пользователя и парка и сохраняет настройку профиля', () => {
+it('читает видимость памятки из настроек текущего пользователя и парка', () => {
     const render = (uid: number, depot: number, profile = false) => {
         const b = { office: { uid }, depot_id: depot, mogilev_populated: true } as Board;
         return renderToStaticMarkup(<MogilevData b={b} open={vi.fn()} profile={profile} />);
