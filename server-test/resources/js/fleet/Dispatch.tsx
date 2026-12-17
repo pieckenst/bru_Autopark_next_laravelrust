@@ -373,9 +373,12 @@ export function Planning({ b, open }: PlanningTools) {
                               : 'нет допустимого решения'}
                     </p>
                     {sol.requested && (
-                        <div className="row">
-                            Выбор диспетчера · рейс {b.trips.find((t) => t.id === sol.requested?.trip)?.label} →{' '}
-                            {bus(b, sol.requested.crew)}
+                        <div>
+                            <div className="row">
+                                Выбор диспетчера · рейс {b.trips.find((t) => t.id === sol.requested?.trip)?.label} →{' '}
+                                {bus(b, sol.requested.crew)}
+                            </div>
+                            <small>Действующий план — исходный вариант сравнения без обязательной замены.</small>
                         </div>
                     )}
                     {approved ? (

@@ -1,5 +1,5 @@
 -- Dispatchers may edit the current absence flag; saved diagnostics are still personnel-scoped.
-CREATE FUNCTION planning_projection(data jsonb,permissions text[],owner bigint,operational boolean)
+CREATE OR REPLACE FUNCTION planning_projection(data jsonb,permissions text[],owner bigint,operational boolean)
 RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
  SELECT CASE WHEN data IS NULL THEN NULL ELSE data || jsonb_build_object(
     'crews',coalesce((SELECT jsonb_agg(c.crew || jsonb_build_object(

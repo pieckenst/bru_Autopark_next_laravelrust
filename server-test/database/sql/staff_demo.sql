@@ -1,21 +1,27 @@
--- Synthetic cases for an explicitly selected demonstration depot. Never run on migrate.
+-- Synthetic personnel records for the initial dataset. Never run on migrate.
 DO $$
 DECLARE
     d bigint; admin_id bigint; work_day date; sector bigint; post_id bigint; eid bigint; course bigint;
     item record;
 BEGIN
-    SELECT id INTO STRICT d FROM depots WHERE demo FOR UPDATE;
+    BEGIN
+        SELECT id INTO STRICT d FROM depots WHERE demo FOR UPDATE;
+    EXCEPTION
+        WHEN no_data_found THEN RAISE EXCEPTION 'Парк с начальным набором записей не найден. Выполни fleet:demo.';
+        WHEN too_many_rows THEN RAISE EXCEPTION 'Найдено несколько парков с начальным набором записей. Уточни конфигурацию.';
+    END;
     IF EXISTS (SELECT 1 FROM security_events WHERE depot_id=d AND action='staff_demo') THEN RETURN; END IF;
-    SELECT user_id INTO STRICT admin_id FROM live_access WHERE depot_id=d AND role='admin' ORDER BY user_id LIMIT 1;
+    SELECT user_id INTO admin_id FROM live_access WHERE depot_id=d AND role='admin' ORDER BY user_id LIMIT 1;
+    IF admin_id IS NULL THEN RAISE EXCEPTION 'В парке нет действующей учётной записи администратора'; END IF;
     SELECT max(service_date) INTO work_day FROM shifts WHERE depot_id=d;
-    IF work_day IS NULL THEN RAISE EXCEPTION 'Нет смены в демонстрационном парке'; END IF;
+    IF work_day IS NULL THEN RAISE EXCEPTION 'В парке нет смены. Создай смену перед заполнением кадрового реестра.'; END IF;
 
     INSERT INTO departments(depot_id,name,code) VALUES(d,'Управление перевозками','EDU') RETURNING id INTO sector;
     INSERT INTO departments(depot_id,name,code,parent_id) VALUES
       (d,'Автоколонна №2','EDU-2',sector),(d,'Отдел кадров','EDU-HR',sector),
       (d,'Планово-экономический отдел','EDU-FIN',sector),(d,'Ремонтный участок','EDU-M',sector);
     INSERT INTO training_sessions(depot_id,title,kind,provider,starts,ends,capacity)
-        VALUES(d,'Охрана труда','safety','Учебный центр',work_day+7,work_day+7,4) RETURNING id INTO course;
+        VALUES(d,'Охрана труда','safety','Центр профессиональной подготовки',work_day+7,work_day+7,4) RETURNING id INTO course;
 
     FOR item IN SELECT * FROM (VALUES
        ('У-201','Волков','Сергей','Игоревич','EDU-2','Водитель резерва','driver',1250,4),

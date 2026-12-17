@@ -22,15 +22,20 @@ const plan = {
     version: 3,
     calculation_id: calculation.id,
     method: 'best',
-    reason: 'Учебный пример',
+    reason: 'Согласованное назначение',
     created_at: '2026-12-17T12:27:00Z',
     rows: [],
 } satisfies Board['plans'][number];
 
-function render(revision: number, plans: Board['plans'] = [], calc: Board['calculation'] = calculation) {
+function render(
+    revision: number,
+    plans: Board['plans'] = [],
+    calc: Board['calculation'] = calculation,
+    permissions: string[] = ['dispatcher'],
+) {
     const b = {
-        role: 'admin',
-        office: { permissions: ['dispatcher'] },
+        role: 'viewer',
+        office: { permissions },
         revision,
         plans,
         calculation: calc,
@@ -51,6 +56,20 @@ describe('Planning calculation status', () => {
         const buttons = approvalButtons(html);
         expect(buttons).toHaveLength(2);
         expect(buttons.every((attributes) => !attributes.includes('disabled'))).toBe(true);
+    });
+
+    it('identifies the comparison-only baseline during a replacement check', () => {
+        const requested = {
+            ...calculation,
+            alternatives: { ...calculation.alternatives, requested: { trip: 1, crew: 2 } },
+        };
+        expect(render(calculation.revision, [], requested)).toContain(
+            'исходный вариант сравнения без обязательной замены',
+        );
+    });
+
+    it('does not expose approval controls without the dispatcher permission', () => {
+        expect(approvalButtons(render(calculation.revision, [], calculation, []))).toHaveLength(0);
     });
 
     it('shows the confirmed active version after approval advances the revision', () => {

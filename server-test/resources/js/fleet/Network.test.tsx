@@ -59,7 +59,6 @@ describe('Route register and timetables', () => {
         expect(html).toContain('Восточная → Парк');
         expect(html).toContain('Парк → Восточная');
         expect(html).toContain('<li>Восточная</li><li>Центр</li><li>Парк</li>');
-        expect(html).not.toContain('Новая остановка');
     });
     it('sorts by planned departure, not actual departure, and handles next-day minutes', () => {
         expect(scheduledTrips(b.trips, 7).map((t) => t.id)).toEqual([2, 1]);
@@ -75,13 +74,23 @@ describe('Route register and timetables', () => {
         expect(open).toHaveBeenCalledWith(
             'Добавить рейс',
             { type: 'trip' },
-            expect.arrayContaining([expect.objectContaining({ name: 'line', value: 8 })]),
+            expect.arrayContaining([
+                expect.objectContaining({
+                    name: 'line',
+                    value: 8,
+                    options: expect.arrayContaining([
+                        [7, '№12 · вариант 1 · Парк → Центр → Восточная'],
+                        [8, '№12 · вариант 2 · Восточная → Центр → Парк'],
+                    ]),
+                }),
+            ]),
         );
     });
     it('shows mutation controls only to permitted operators', () => {
-        const admin = { ...b, role: 'admin' };
-        expect(renderToStaticMarkup(<Routes b={admin} open={vi.fn()} />)).toContain('Остановка</button>');
-        expect(renderToStaticMarkup(<Schedules b={admin} open={vi.fn()} />)).toContain('Рейс</button>');
+        const editor = { ...b, office: { permissions: ['catalog', 'dispatcher'] } };
+        expect(renderToStaticMarkup(<Routes b={editor} open={vi.fn()} />)).toContain('Остановка</button>');
+        expect(renderToStaticMarkup(<Routes b={b} open={vi.fn()} />)).not.toContain('Остановка</button>');
+        expect(renderToStaticMarkup(<Schedules b={editor} open={vi.fn()} />)).toContain('Рейс</button>');
         expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Рейс</button>');
     });
 });

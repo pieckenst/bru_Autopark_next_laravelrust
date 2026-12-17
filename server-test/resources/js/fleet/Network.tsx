@@ -12,8 +12,9 @@ function direction(b: Pick<Board, 'stops'>, l: Variant) {
     return stop(b, l.path[0]) + ' → ' + stop(b, l.path[l.path.length - 1]);
 }
 
-function variantLabel(b: Pick<Board, 'stops'>, l: Variant) {
-    return '№' + l.code + ' · вариант ' + l.variant + ' · ' + direction(b, l);
+function variantLabel(b: Pick<Board, 'stops'>, l: Variant, fullPath = false) {
+    const path = fullPath ? l.path.map((id) => stop(b, id)).join(' → ') : direction(b, l);
+    return '№' + l.code + ' · вариант ' + l.variant + ' · ' + path;
 }
 
 export function orderedVariants(lines: Board['lines']) {
@@ -34,7 +35,7 @@ export function addTrip(b: Pick<Board, 'lines' | 'stops'>, open: Open, selected?
         pick(
             'line',
             'Маршрут и вариант',
-            orderedVariants(b.lines).map((l) => [l.id, variantLabel(b, l)]),
+            orderedVariants(b.lines).map((l) => [l.id, variantLabel(b, l, true)]),
             selected,
         ),
         at('start', 'Начало'),

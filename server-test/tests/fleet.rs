@@ -290,6 +290,45 @@ async fn custom_service_day_and_cross_midnight(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
+async fn initial_personnel_register_requires_the_initial_depot(app: Application) {
+    app.command("fleet:people")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Парк с начальным набором записей не найден");
+}
+
+#[laravel::test]
+async fn initial_personnel_register_rejects_ambiguous_depots(app: Application) -> laravel::Result<()> {
+    db::query!("INSERT INTO depots(name,demo) VALUES('Первый',true),('Второй',true)")
+        .insert()
+        .await?;
+    app.command("fleet:people")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Найдено несколько парков с начальным набором записей");
+    app.assert_database_count("employees", 0).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn absence_projection_definition_can_be_reapplied(app: Application) -> laravel::Result<()> {
+    let (admin, sid) = setup().await?;
+    db::transaction(async |tx| {
+        tx.query(include_str!("../database/sql/absence_privacy.sql"))
+            .unprepared()
+            .await?;
+        Ok(())
+    })
+    .await?;
+    app.get(format!("/api/v1/shifts/{sid}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_count_at("trips", 3);
+    Ok(())
+}
+
+#[laravel::test]
 async fn legacy_depot_name_preserves_membership_and_other_depots(app: Application) -> laravel::Result<()> {
     let (admin, sid) = setup().await?;
     db::query!("UPDATE depots SET name='Учебный парк' WHERE demo")

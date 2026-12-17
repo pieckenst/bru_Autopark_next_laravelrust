@@ -2,7 +2,7 @@ use crate::models::User;
 use laravel::db;
 use laravel::model::create;
 
-/// Создать учебный парк и его администратора с переданными учётными данными.
+/// Создать парк с начальным набором синтетических записей и его администратора.
 pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
     db::transaction(async |tx| {
         crate::models::reserve_email(email).await?;
@@ -11,7 +11,7 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
             .await?
             .unwrap_or(false);
         if existing {
-            laravel::abort!(409, "Демонстрационный парк уже существует");
+            laravel::abort!(409, "Парк с начальным набором записей уже существует");
         }
         let user = create!(User {
             name: "Диспетчер",
