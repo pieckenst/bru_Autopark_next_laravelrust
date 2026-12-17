@@ -66,8 +66,7 @@ export function Personnel({ b, open }: Tools) {
             (state === 'all' ||
                 (state === 'active' ? x.position_id : state === 'issues' ? x.position_id && x.issue : !x.position_id)),
     );
-    const keyOf = (c: (typeof o.credentials)[number]) =>
-        JSON.stringify([c.employee_id, c.kind, c.title.trim().toLowerCase()]);
+    const keyOf = (c: (typeof o.credentials)[number]) => JSON.stringify([c.employee_id, c.kind, c.title.toLowerCase()]);
     const current = new Map<string, (typeof o.credentials)[number]>();
     for (const c of o.credentials) {
         if (c.issued > b.date || (c.revoked_at && c.revoked_at <= b.date)) continue;

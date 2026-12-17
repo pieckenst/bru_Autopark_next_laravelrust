@@ -1099,7 +1099,18 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
         json!({"action":"hours","employee":emp,"date":b["date"],"kind":"regular","start":400,"end":500,"pause":0}),
     ))
     .await;
+    c.ok(office(
+        json!({"action":"check","employee":emp,"passed":false,"note":"Не допущен"}),
+    ))
+    .await;
+    c.ok(json!({"type":"calculate","reserve":false})).await;
     let full = c.board().await;
+    assert_eq!(full["crews"][0]["personnel_issue"], "нет предсменного допуска");
+    assert!(
+        full["calculation"]["alternatives"]
+            .to_string()
+            .contains("нет предсменного допуска")
+    );
     assert_eq!(full["trips"][0]["required"], 2);
     assert!(full["office"]["hours"][0]["rate"].is_number());
     db::query!("UPDATE depot_access SET role='viewer'").update().await?;
@@ -1107,6 +1118,12 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
         .insert()
         .await?;
     let filtered = c.board().await;
+    assert_eq!(filtered["crews"][0]["personnel_issue"], "экипаж недоступен");
+    assert_eq!(filtered["crews"][0]["licensed"], false);
+    assert_eq!(filtered["office"]["checks"], json!([]));
+    let proposal = filtered["calculation"]["alternatives"].to_string();
+    assert!(proposal.contains("экипаж недоступен"));
+    assert!(!proposal.contains("нет предсменного допуска"));
     assert_eq!(filtered["office"]["drivers"], filtered["drivers"]);
     assert_eq!(filtered["trips"][0]["required"], 1);
     assert_eq!(filtered["tickets"], json!([]));
@@ -1115,6 +1132,10 @@ async fn time_approver_cannot_read_pay_checks_sales_or_personnel_events(app: App
     assert!(hours["rate"].is_null() && hours["amount"].is_null());
     let people = filtered["office"]["people"].as_array().unwrap();
     assert!(people.iter().any(|e| e["id"] == emp && e["check"].is_null()));
+    db::query!("UPDATE depot_access SET employee_id={emp}").update().await?;
+    let own = c.board().await;
+    assert_eq!(own["crews"][0]["personnel_issue"], "нет предсменного допуска");
+    assert_eq!(own["office"]["checks"][0]["passed"], false);
     app.get(format!("/api/v1/shifts/{}/employees/{emp}/history", c.sid))
         .acting_as(&c.user)
         .await
@@ -1270,6 +1291,13 @@ async fn personnel_dates_and_reserved_numbers(app: Application) -> laravel::Resu
             .scalar::<bool>()
             .await?,
         Some(false)
+    );
+    assert_eq!(
+        db::query!("SELECT eligibility({emp},'2030-01-09')")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("нет действующего договора")
     );
     assert_eq!(
         db::query!("SELECT contracted({emp},'2030-01-10')")

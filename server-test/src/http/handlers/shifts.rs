@@ -89,6 +89,24 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let sales = allowed("cashier") || money;
     let stock = allowed("stock") || allowed("mechanic") || money;
     let fuel = allowed("dispatcher") || money;
+    if !allowed("hr")
+        && !allowed("control")
+        && let Some(alternatives) = board["calculation"].get_mut("alternatives")
+    {
+        // Saved proposal rows can describe several crews in a single reason.
+        for method in ["baseline", "greedy", "best"] {
+            if let Some(rows) = alternatives
+                .get_mut(method)
+                .and_then(|plan| plan["rows"].as_array_mut())
+            {
+                for row in rows {
+                    if let Some(reason) = row["reason"].as_str() {
+                        row["reason"] = reason.replace("нет предсменного допуска", "экипаж недоступен").into();
+                    }
+                }
+            }
+        }
+    }
     if !money && let Some(history) = board["history"].as_array_mut() {
         for entry in history {
             entry["payload"] = Value::Null;
