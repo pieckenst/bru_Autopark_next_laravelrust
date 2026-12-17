@@ -5,6 +5,7 @@ import {
     BusFront,
     CalendarDays,
     ChartNoAxesCombined,
+    ChevronDown,
     ChevronRight,
     ClipboardClock,
     Boxes,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { RustArtwork } from '../welcome/artwork';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
+import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
@@ -150,26 +152,38 @@ function Console({ user }: { user: string }) {
         [list, setList] = useState<Shift[]>([]),
         [b, setBoard] = useState<Board>(),
         [editor, edit] = useState<Editor>(),
+        [lastShift, remember] = useState<number>(),
         [loading, setLoading] = useState(true),
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
     const generation = useRef(0);
-    async function load(id?: number, calculation?: number) {
+    async function load(id?: number, calculation?: number, mode: 'login' | 'pick' | 'enter' | 'refresh' = 'refresh') {
         const n = ++generation.current;
         setLoading(true);
         setError('');
+        if (mode !== 'refresh') {
+            setBoard(undefined);
+            edit(undefined);
+            setNotice('');
+        }
         try {
             const shifts = await request<Shift[]>(api);
-            const current = id ?? shifts[0]?.id;
+            if (generation.current !== n) return;
+            setList(shifts);
+            const current = id ?? (mode === 'login' && depotsFor(shifts).length === 1 ? shifts[0].id : undefined);
+            if (current != null && !shifts.some((s) => s.id === current))
+                throw Error('Смена недоступна. Выбери автопарк заново.');
             const next = current
                 ? await request<Board>(
                       api + '/' + current + (calculation == null ? '' : '/calculations/' + calculation),
                   )
                 : undefined;
             if (generation.current === n) {
-                setList(shifts);
                 setBoard(next);
-                setPage((i) => (visible(next, i) ? i : 0));
+                if (next && mode !== 'refresh') {
+                    const openNetwork = !next.trips.length && !next.lines.length && next.network.batches.length > 0;
+                    setPage(openNetwork ? pages.findIndex(([title]) => title === 'Маршруты') : 0);
+                } else setPage((i) => (visible(next, i) ? i : 0));
             }
         } catch (e) {
             if (generation.current === n) {
@@ -181,7 +195,7 @@ function Console({ user }: { user: string }) {
         }
     }
     useEffect(() => {
-        void load();
+        void load(undefined, undefined, 'login');
         return () => {
             generation.current++;
         };
@@ -200,6 +214,12 @@ function Console({ user }: { user: string }) {
         const url = api + '/' + b.id;
         let result: { id?: number; calculation?: number; created?: number; new_shifts?: number } = {};
         if (type === 'user_create') await request(url + '/users', { revision: b.security_revision, ...data });
+        else if (type === 'depot_grant')
+            await request('/api/v1/depots/' + data.destination + '/members', {
+                source: b.depot_id,
+                target: data.target,
+                role: data.role,
+            });
         else if (type === 'user_reset')
             await request(url + '/users/' + data.target + '/password', {
                 revision: b.security_revision,
@@ -233,6 +253,22 @@ function Console({ user }: { user: string }) {
                 : result.calculation;
         await load(command.type === 'shift' ? result.id : b.id, reviewedCalculation);
     }
+    const depots = depotsFor(list);
+    if (!b) {
+        const previous = list.find((s) => s.id === lastShift);
+        return (
+            <DepotPicker
+                user={user}
+                depots={depots.map((d) => (previous?.depot_id === d.depot_id ? previous : d))}
+                current={previous?.depot_id}
+                error={error}
+                loading={loading}
+                select={(id) => void load(id, undefined, 'enter')}
+                refresh={() => void load(undefined, undefined, 'pick')}
+                logout={() => router.post('/logout')}
+            />
+        );
+    }
     const [heading, , Panel] = pages[page];
     return (
         <div className="shell">
@@ -260,7 +296,7 @@ function Console({ user }: { user: string }) {
                 <div className="identity">
                     <div>
                         <strong>{user}</strong>
-                        <small>{b && roles[b.role]}</small>
+                        <small>{roles[b.role]}</small>
                     </div>
                     <button className="icon" aria-label="Выйти" onClick={() => router.post('/logout')}>
                         <LogOut />
@@ -270,7 +306,19 @@ function Console({ user }: { user: string }) {
             <main>
                 <header>
                     <div className="row">
-                        <span>{b?.depot ?? 'Автопарк'}</span>
+                        <button
+                            className="depot-switch"
+                            title="Сменить автопарк"
+                            aria-label={'Сменить автопарк · ' + b.depot}
+                            disabled={loading}
+                            onClick={() => {
+                                remember(b.id);
+                                void load(undefined, undefined, 'pick');
+                            }}
+                        >
+                            <span>{b.depot}</span>
+                            <ChevronDown />
+                        </button>
                         <ChevronRight />
                         <b>{heading}</b>
                     </div>
@@ -279,19 +327,18 @@ function Console({ user }: { user: string }) {
                             <CalendarDays />
                             <select
                                 aria-label="Дата смены"
-                                value={b?.id ?? ''}
+                                value={b.id}
                                 disabled={loading}
                                 onChange={(e) => void load(Number(e.target.value))}
                             >
-                                {list.map((s) => (
+                                {datesFor(list, b.depot_id).map((s) => (
                                     <option key={s.id} value={s.id}>
                                         {date(s.date)}
-                                        {s.depot === b?.depot ? '' : ' · ' + s.depot}
                                     </option>
                                 ))}
                             </select>
                         </label>
-                        {b && can(b, 'dispatcher') && (
+                        {can(b, 'dispatcher') && (
                             <button
                                 className="icon"
                                 title="Создать смену"
@@ -317,7 +364,7 @@ function Console({ user }: { user: string }) {
                             title="Обновить смену"
                             aria-label="Обновить смену"
                             disabled={loading}
-                            onClick={() => void load(b?.id)}
+                            onClick={() => void load(b.id)}
                         >
                             <RefreshCw />
                         </button>
@@ -326,19 +373,7 @@ function Console({ user }: { user: string }) {
                         </button>
                     </div>
                 </header>
-                {error && (
-                    <p className="alert" role="alert">
-                        {error}
-                    </p>
-                )}
-                {loading && !b && <p role="status">Загрузка смены…</p>}
-                {(!loading || b) &&
-                    !error &&
-                    (b ? (
-                        <Panel key={b.id} b={b} open={open} />
-                    ) : (
-                        <p>Нет доступных смен. Проверь назначение сотрудника в парке.</p>
-                    ))}
+                <Panel key={b.id} b={b} open={open} depots={depots} />
             </main>
             {editor && <Dialog editor={editor} close={() => edit(undefined)} save={save} />}
             {notice && (

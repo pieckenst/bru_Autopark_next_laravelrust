@@ -1,7 +1,7 @@
 import { Secondary } from './Lifecycle';
 import { useState } from 'react';
 import { KeyRound, Plus, LockKeyhole, LockKeyholeOpen, ShieldCheck } from 'lucide-react';
-import { type Tools, type Field, type Option, check, date, field, pick, roles, stamp } from '../model';
+import { type Tools, type Shift, type Field, type Option, check, date, field, pick, roles, stamp } from '../model';
 import {
     Events,
     Grid,
@@ -23,7 +23,10 @@ const passwords: Field[] = [
     { name: 'password', label: 'Новый пароль · от 10 символов', kind: 'password' },
     { name: 'confirm', label: 'Повтор пароля', kind: 'password' },
 ];
-export function Accounts({ b, open }: Tools) {
+export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] }) {
+    const destinations: Option[] = depots
+        .filter((d) => d.role === 'admin' && d.depot_id !== b.depot_id)
+        .map((d) => [d.depot_id, d.depot]);
     const o = b.office;
     const [tab, set] = useState('Учётные записи'),
         [query, filter] = useState(''),
@@ -81,7 +84,7 @@ export function Accounts({ b, open }: Tools) {
                             ['Пользователи', o.users.length],
                             ['Есть доступ', active.length],
                             ['Связаны с делом', o.users.filter((x) => x.employee_id).length],
-                            ['Сессии', o.users.reduce((n, x) => n + x.sessions, 0)],
+                            ['Сессии локальных записей', o.users.reduce((n, x) => n + (x.sessions ?? 0), 0)],
                         ].map(([label, n]) => (
                             <div key={label}>
                                 <small>{label}</small>
@@ -139,8 +142,14 @@ export function Accounts({ b, open }: Tools) {
                                                 />
                                             </span>
                                             <span>
-                                                {u.last_login ? stamp(u.last_login) : 'Входов не было'}
-                                                <small>Сессии · {u.sessions}</small>
+                                                {u.shared ? (
+                                                    'Несколько парков'
+                                                ) : (
+                                                    <>
+                                                        {u.last_login ? stamp(u.last_login) : 'Входов не было'}
+                                                        <small>Сессии · {u.sessions}</small>
+                                                    </>
+                                                )}
                                             </span>
                                         </span>
                                     </summary>
@@ -156,6 +165,12 @@ export function Accounts({ b, open }: Tools) {
                                     {!me && (
                                         <div className="row">
                                             <button
+                                                disabled={u.shared}
+                                                title={
+                                                    u.shared
+                                                        ? 'Управление общей учётной записью из одного парка недоступно'
+                                                        : undefined
+                                                }
                                                 onClick={() =>
                                                     open('Имя и почта', office('identity', { target }), [
                                                         field('name', 'Отображаемое имя', u.name),
@@ -171,7 +186,9 @@ export function Accounts({ b, open }: Tools) {
                                                         'Доступ · ' + u.name,
                                                         office('membership', { target, enabled: u.enabled }),
                                                         [chooseRole(u.role), linked(u)],
-                                                        'Сохранение завершит сессии пользователя этого парка.',
+                                                        u.shared
+                                                            ? 'Изменятся только права в этом парке.'
+                                                            : 'Сохранение завершит сессии пользователя этого парка.',
                                                     )
                                                 }
                                             >
@@ -195,6 +212,12 @@ export function Accounts({ b, open }: Tools) {
                                                 Делегировать
                                             </button>
                                             <button
+                                                disabled={u.shared}
+                                                title={
+                                                    u.shared
+                                                        ? 'Управление общей учётной записью из одного парка недоступно'
+                                                        : undefined
+                                                }
                                                 onClick={() =>
                                                     open(
                                                         'Сброс пароля · ' + u.name,
@@ -208,6 +231,12 @@ export function Accounts({ b, open }: Tools) {
                                                 Сбросить пароль
                                             </button>
                                             <button
+                                                disabled={u.shared}
+                                                title={
+                                                    u.shared
+                                                        ? 'Управление общей учётной записью из одного парка недоступно'
+                                                        : undefined
+                                                }
                                                 onClick={() =>
                                                     open(
                                                         'Завершить сессии · ' + u.name,
@@ -219,6 +248,23 @@ export function Accounts({ b, open }: Tools) {
                                             >
                                                 Завершить сессии
                                             </button>
+                                            {destinations.length > 0 && u.effective && (
+                                                <button
+                                                    onClick={() =>
+                                                        open(
+                                                            'Доступ в другой парк · ' + u.name,
+                                                            { type: 'depot_grant', target },
+                                                            [
+                                                                pick('destination', 'Другой автопарк', destinations),
+                                                                chooseRole('viewer'),
+                                                            ],
+                                                            'Сохранится тот же логин. Личное дело и права исходного парка не переносятся. Существующий доступ в другом парке останется без изменений.',
+                                                        )
+                                                    }
+                                                >
+                                                    Доступ в другой парк
+                                                </button>
+                                            )}
                                             {u.employee_id != null && (
                                                 <button
                                                     className="danger"

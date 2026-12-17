@@ -5,7 +5,7 @@ import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, km, num, pick, status, stop } from './model';
 
 type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
-    Partial<Pick<Board, 'date' | 'network'>> & {
+    Partial<Pick<Board, 'date' | 'network' | 'depot_id'>> & {
         office: Pick<Board['office'], 'permissions'>;
     };
 type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
@@ -55,7 +55,7 @@ export function addTrip(b: Pick<Board, 'lines' | 'stops'>, open: Open, selected?
 
 export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
     const [query, setQuery] = useState('');
-    const [source, showSource] = useState(false);
+    const [source, showSource] = useState(!b.lines.length && Boolean(b.network?.batches.length));
     const [current, select] = useState<number>();
     const focused = b.lines.find((l) => l.id === current);
     const [stopQuery, setStopQuery] = useState('');
@@ -331,7 +331,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
 }
 
 export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
-    const [mode, setMode] = useState<'daily' | 'calendar' | 'source'>('daily');
+    const [mode, setMode] = useState<'daily' | 'calendar' | 'source'>(
+        !b.trips.length && !b.lines.length && b.network?.batches.length ? 'source' : 'daily',
+    );
     const [code, setCode] = useState('');
     const [variant, setVariant] = useState('');
     const lines = orderedVariants(b.lines);

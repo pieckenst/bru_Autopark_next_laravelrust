@@ -1,5 +1,5 @@
 import type { Office } from './office/types';
-export type Shift = { id: number; date: string; depot: string };
+export type Shift = { id: number; date: string; depot: string; depot_id: number; role: string };
 export type Bus = {
     id: number;
     number: string;
@@ -89,7 +89,6 @@ export function weekdaysLabel(mask: number) {
 export type Board = Shift & {
     demo: boolean;
     office: Office;
-    role: string;
     revision: number;
     security_revision: number;
     prep: number;

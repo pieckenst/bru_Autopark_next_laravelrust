@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
 import raw from '../../../database/data/mogilev-20261217.json?raw';
 import type { Board, Trip } from './model';
+import { matchingDirections, PassengerSchedule } from './Passenger';
 import { parsePack, TripPath } from './RouteData';
 import { filterBuses } from './Vehicle';
 
@@ -15,6 +16,22 @@ describe('Публикация сети', () => {
             { days: 31, minutes: [395, 469, 538, 987, 1053] },
         ]);
         expect(routes.some((r) => r.schedules.some((t) => t.days === 96))).toBe(true);
+    });
+    it('ищет номер маршрута отдельно от номеров в названиях остановок', () => {
+        const { routes } = parsePack(raw);
+        for (const term of ['6', '№ 6'])
+            expect(matchingDirections(routes, term).map((r) => r.external_id)).toEqual(['6-1', '6-2']);
+        expect(matchingDirections(routes, 'люБУжский').length).toBeGreaterThanOrEqual(2);
+    });
+    it('показывает в пассажирском виде только отправления выбранного дня', () => {
+        const { routes, retrieved } = parsePack(raw);
+        const data = { depot: 'Могилёв', routes, retrieved };
+        const render = (day: string) =>
+            renderToStaticMarkup(<PassengerSchedule data={data} initialQuery="6" day={day} back={() => {}} />);
+        const monday = render('2026-12-14');
+        expect(monday).toContain('06:35');
+        expect(monday).not.toContain('Подготовить публикацию');
+        expect(render('2026-12-13')).toContain('На этот день отправления не указаны.');
     });
     it('отклоняет повтор идентификатора, пересечение дней и дубли времени', () => {
         const pack = parsePack(raw);

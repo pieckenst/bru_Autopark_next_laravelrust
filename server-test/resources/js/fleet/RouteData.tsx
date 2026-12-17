@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { matchingDirections, PassengerSchedule, type PassengerData, type PassengerRoute } from './Passenger';
 import {
     type Board,
     type Open,
     type Trip,
+    request,
     can,
     check,
     date,
@@ -27,13 +29,7 @@ type Edition = {
     meters: number;
     points: Point[];
 };
-type Direction = {
-    external_id: string;
-    code: string;
-    source: string;
-    stops: string[];
-    schedules: { days: number; minutes: number[] }[];
-};
+type Direction = PassengerRoute & { external_id: string };
 type Pack = { schema: number; version: string; retrieved: string; routes: Direction[] };
 type Batch = Omit<Pack, 'schema'> & { id: number; published: Record<string, number>; fingerprint: string };
 export type NetworkData = { editions: Edition[]; batches: Batch[] };
@@ -41,6 +37,7 @@ type Stop = Board['stops'][number];
 type Line = Board['lines'][number];
 type Register = Pick<Board, 'stops' | 'role'> & {
     network?: NetworkData;
+    depot_id?: number;
     office: Pick<Board['office'], 'permissions'>;
     date?: string;
 };
@@ -162,7 +159,7 @@ function DirectionDetails({ r, batch, open, b }: { r: Direction; batch?: Batch }
                     <b>{weekdaysLabel(s.days)}</b> · {s.minutes.map(clock).join(' · ')}
                 </p>
             ))}
-            {!r.schedules.length && <p>Отправления с конечной требуют сверки.</p>}
+            {!r.schedules.length && <p>В источнике нет подтверждённых отправлений с начальной остановки.</p>}
             {published && <span className="badge green">В реестре · направление {published}</span>}
             {editable && (
                 <button onClick={() => map(!mapping)}>
@@ -229,17 +226,26 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
         [error, warn] = useState(''),
         [q, search] = useState(''),
         [id, choose] = useState(0);
+    const [passenger, display] = useState<PassengerData>();
+    const [loading, wait] = useState(false);
     const selected = batches.find((i) => i.id === id) ?? batches[0];
     const pending = pack && !batches.some((i) => i.version === pack.version) ? pack : undefined;
     const batch = pending ? undefined : selected;
     const active = pending ?? batch;
-    const routes =
-        active?.routes.filter(
-            (r) =>
-                !q.trim() ||
-                r.code === q.trim().replace(/^№/, '') ||
-                r.stops.some((s) => s.toLowerCase().includes(q.trim().toLowerCase())),
-        ) ?? [];
+    const routes = matchingDirections(active?.routes ?? [], q);
+    async function viewPassenger(depot: number, batchId: number) {
+        wait(true);
+        warn('');
+        try {
+            display(await request<PassengerData>('/api/v1/depots/' + depot + '/passenger-preview/' + batchId));
+        } catch (e) {
+            warn((e as Error).message);
+        } finally {
+            wait(false);
+        }
+    }
+    if (passenger && b.date)
+        return <PassengerSchedule data={passenger} initialQuery={q} day={b.date} back={() => display(undefined)} />;
     async function read(file?: File) {
         warn('');
         preview(undefined);
@@ -293,6 +299,7 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
                         {batch && (
                             <select
                                 aria-label="Версия сети"
+                                disabled={loading}
                                 value={batch.id}
                                 onChange={(e) => choose(Number(e.target.value))}
                             >
@@ -307,6 +314,14 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
                             Получено {date(active.retrieved)} · {pending?.version ?? batch?.fingerprint.slice(0, 12)}
                         </small>
                         <Search label="Номер или остановка" value={q} set={search} />
+                        {readOnly && batch && b.depot_id && b.date && (
+                            <button
+                                disabled={loading}
+                                onClick={() => b.depot_id && void viewPassenger(b.depot_id, batch.id)}
+                            >
+                                {loading ? 'Загрузка…' : 'Вид для пассажира'}
+                            </button>
+                        )}
                         {pending && (
                             <>
                                 <button onClick={() => preview(undefined)}>Отменить</button>

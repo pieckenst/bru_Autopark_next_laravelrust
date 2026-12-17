@@ -1011,3 +1011,112 @@ dialog {
         grid-column: 1/-1;
     }
 }
+
+.depot-picker {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: clamp(14px, 4vw, 48px);
+    grid-template-columns: minmax(0, 620px);
+    justify-content: center;
+}
+.depot-picker section {
+    width: 100%;
+    padding: clamp(18px, 4vw, 36px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+}
+.depot-picker section,
+.depot-picker form,
+.depot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.depot-list {
+    gap: 10px;
+}
+.depot-picker p {
+    margin-bottom: 0;
+}
+.depot-picker legend {
+    color: var(--soft);
+    font-size: 13px;
+}
+.depot-list button,
+.depot-picker .preset {
+    display: flex;
+    flex-direction: row;
+    gap: 14px;
+    align-items: center;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 18px 16px;
+    border-radius: 12px;
+    background: var(--bg);
+    color: var(--ink);
+}
+.depot-list span,
+.depot-picker .preset span {
+    flex: 1;
+    min-width: 0;
+}
+.depot-list b,
+.depot-picker .preset b {
+    font-size: 16px;
+}
+.depot-picker small {
+    display: block;
+    margin-top: 6px;
+    font-size: 13px;
+    font-weight: 400;
+}
+.depot-picker .preset {
+    margin-top: 8px;
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+.depot-picker .preset:has(:checked),
+.depot-list button[aria-current] {
+    border-color: var(--accent);
+    background: var(--green);
+}
+.depot-picker input[type='radio'] {
+    accent-color: var(--accent);
+}
+.depot-list svg {
+    color: var(--accent);
+}
+.depot-switch {
+    background: transparent;
+    padding: 7px 9px;
+}
+.depot-switch span {
+    max-width: min(52vw, 340px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.passenger .departures {
+    margin: 14px 0;
+    gap: 6px;
+}
+.passenger .departures span {
+    background: var(--green);
+    color: var(--accent);
+    padding: 5px 10px;
+    font-weight: 600;
+    border-radius: 6px;
+}
+.passenger summary {
+    color: var(--soft);
+}
+.passenger ol {
+    margin: 10px 0 0 18px;
+}
+.passenger details {
+    padding: 8px 0 0;
+    border-top: none;
+}

@@ -38,7 +38,8 @@ export type Account = Row & {
     employee_id: number | null;
     enabled: boolean;
     role: string;
-    sessions: number;
+    shared?: boolean;
+    sessions: number | null;
     last_login: string | null;
     created: string;
     effective: string[] | null;
