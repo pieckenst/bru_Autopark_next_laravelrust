@@ -291,7 +291,13 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             return Ok(json!({"received":part,"total":total}));
         }
         Discard { bundle } => {
-            ensure(db::query!("DELETE FROM geo_uploads WHERE depot_id={d} AND actor={uid} AND bundle={bundle} AND dataset IS NULL RETURNING true").scalar::<bool>().await?==Some(true),"Пакет уже собран или недоступен")?;
+            let removed = db::query!(
+                "DELETE FROM geo_uploads WHERE depot_id={d} AND actor={uid}
+                 AND bundle={bundle} AND dataset IS NULL RETURNING true"
+            )
+            .scalar::<bool>()
+            .await?;
+            ensure(removed == Some(true), "Пакет уже собран или недоступен")?;
             return Ok(json!({"discarded":true}));
         }
         Complete { bundle } => return complete(ctx, bundle).await,

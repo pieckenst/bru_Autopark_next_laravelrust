@@ -3508,6 +3508,24 @@ async fn direct_routes_need_a_terminal_arrival_and_valid_geometry(app: Applicati
         .unwrap();
     legacy["change"]["checksum"] = json!(sha);
     assert_eq!(c.ok(legacy.clone()).await["dataset"], prior);
+    // Reconstruct a published pre-duration record without altering its members.
+    db::query!(
+        "UPDATE geo_sets SET state='active',coverage=datemultirange(daterange(starts,ends,'[]')) WHERE id={prior}"
+    )
+    .update()
+    .await?;
+    c.ok(geo_step(prior, "archive")).await;
+    c.post(geo_step(prior, "restore"), 422).await;
+    assert_eq!(
+        db::query!(
+            "SELECT checksum={sha} AND state='archived' AND isempty(coverage)
+         AND geo_issues(id)<>'[]'::jsonb FROM geo_sets WHERE id={prior}"
+        )
+        .scalar::<bool>()
+        .await?,
+        Some(true)
+    );
+    assert_eq!(c.ok(legacy.clone()).await["dataset"], prior);
     legacy["change"]["features"][0]["meters"] = json!(888);
     c.post(legacy, 422).await;
     bad["change"]["features"][0]["duration_min"] = Value::Null;
