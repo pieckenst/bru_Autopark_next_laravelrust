@@ -2252,6 +2252,69 @@ async fn plan_snapshots_keep_their_own_cancellations(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn strict_depot_runs_use_only_verified_roads_and_freeze_approval(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let yard = &b["stops"][0]["id"];
+    let west = &b["stops"][1]["id"];
+    let east = &b["stops"][2]["id"];
+    let schedule = json!({"type":"depot_run","yard":yard,"verified_only":true});
+    let calculate = json!({"type":"calculate","reserve":false});
+    let road = |a: &Value, z: &Value, m: i64, q: &str| {
+        json!({"type":"transfer","origin":a,"destination":z,
+        "minutes":6,"meters":m,"provenance":{"quality":q,"source":"Синтетический тест","retrieved":"2025-01-02"}})
+    };
+    let approve = |id: &Value| json!({"type":"approve","method":"best","calculation":id,"reason":"Проверка возврата"});
+    let old = c.ok(calculate.clone()).await;
+    c.ok(schedule.clone()).await;
+    c.post(approve(&old["calculation"]), 409).await;
+    c.ok(road(yard, west, 2100, "estimate")).await;
+    c.ok(calculate.clone()).await;
+    let blocked = c.board().await;
+    assert_eq!(blocked["calculation"]["alternatives"]["best"]["score"]["missed"], 3);
+    assert_eq!(blocked["trips"][0]["conflict"], "нет проверенной подачи");
+    for (a, z, m) in [
+        (yard, west, 2100),
+        (west, yard, 2300),
+        (yard, east, 4300),
+        (east, yard, 4500),
+    ] {
+        c.ok(road(a, z, m, "verified")).await;
+    }
+    let proposed = c.ok(calculate.clone()).await;
+    let id = &proposed["calculation"];
+    let best = c.board().await["calculation"]["alternatives"]["best"].clone();
+    assert_eq!(best["score"]["missed"], 0);
+    assert_eq!(best["score"]["meters"], 11000);
+    assert_eq!(best["score"]["minutes"], 24);
+    assert_eq!(best["rows"][0]["inbound"]["meters"], 2100);
+    assert!(best["rows"][0]["homebound"].is_null());
+    assert_eq!(best["rows"][2]["homebound"]["meters"], 2300);
+    c.ok(approve(id)).await;
+    let approved = c.board().await;
+    assert_eq!(approved["plans"][1], b["plans"][0]);
+    assert_eq!(approved["trips"][2]["homebound"], best["rows"][2]["homebound"]);
+    c.ok(json!({"type":"event","trip":b["trips"][0]["id"],"kind":"depart","minute":420}))
+        .await;
+    c.post(schedule, 422).await;
+    c.ok(road(yard, west, 2900, "verified")).await;
+    c.ok(road(west, yard, 3300, "verified")).await;
+    c.ok(calculate).await;
+    let updated = c.board().await;
+    assert_eq!(updated["plans"], approved["plans"]);
+    let rows = &updated["calculation"]["alternatives"]["best"]["rows"];
+    assert_eq!(rows[0]["inbound"], best["rows"][0]["inbound"]);
+    assert_eq!(rows[2]["homebound"]["meters"], 3300);
+    let archived = app
+        .get(format!("/api/v1/shifts/{}/calculations/{id}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    archived.assert_ok();
+    assert_eq!(archived.json()["calculation"]["alternatives"]["best"], best);
+    Ok(())
+}
+
+#[laravel::test]
 async fn road_versions_are_directed_dated_and_depot_scoped(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;
     let b = c.board().await;

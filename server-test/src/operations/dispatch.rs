@@ -84,8 +84,13 @@ pub(super) async fn approve(ctx: &Context, calculation: i64, method: &str, reaso
         SELECT {sid},coalesce(max(version),0)+1,{uid},{method},{reason},{calculation} FROM plans WHERE shift_id={sid} RETURNING id")
         .scalar::<i64>().await?.or_abort(409)?;
     let rows = serde_json::to_value(&plan.rows)?;
-    db::query!("INSERT INTO assignments(shift_id,plan_id,trip_id,crew_id,deadhead)
-        SELECT {sid},{id},r.trip_id,r.crew_id,r.deadhead FROM jsonb_to_recordset({rows}) AS r(trip_id bigint,crew_id bigint,deadhead integer)").insert().await?;
+    db::query!(
+        "INSERT INTO assignments(shift_id,plan_id,trip_id,crew_id,deadhead,inbound,homebound)
+        SELECT {sid},{id},r.trip_id,r.crew_id,r.deadhead,r.inbound,r.homebound FROM jsonb_to_recordset({rows})
+        AS r(trip_id bigint,crew_id bigint,deadhead integer,inbound jsonb,homebound jsonb)"
+    )
+    .insert()
+    .await?;
     Ok(json!({"plan":id,"score":plan.score}))
 }
 
@@ -137,7 +142,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                     ensure(t.departed.is_none(),"Отправление уже отмечено")?;
                     ensure(db::query!("SELECT NOT EXISTS(SELECT 1 FROM fuel_usage WHERE crew_id={crew})")
                         .scalar::<bool>().await?==Some(true),"Ведомость ГСМ уже закрыта. Сначала открой её для исправления")?;
-                    ensure(input.can_depart(t,*minute),"Недопустимый выпуск. Проверь допуск, подачу и предыдущий рейс")?;
+                    ensure(input.can_depart(t,*minute),"Недопустимый выпуск. Проверь допуск, подачу, рейсы и возврат в депо")?;
                 }
                 "arrive"=>ensure(t.departed.is_some_and(|start|start<*minute),"Необходимо более раннее отправление")?,
                 _=>laravel::abort!(422,"Неизвестный тип события")

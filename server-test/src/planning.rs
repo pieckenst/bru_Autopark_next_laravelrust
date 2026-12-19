@@ -23,6 +23,9 @@ pub struct Input {
     #[serde(skip)]
     pub requested: Option<RequestCrew>,
     pub prep: i64,
+    pub yard: Option<i64>,
+    #[serde(default)]
+    pub verified_only: bool,
     pub crews: Vec<Crew>,
     pub trips: Vec<Trip>,
     #[serde(deserialize_with = "transfer_index")]
@@ -59,13 +62,16 @@ pub struct Trip {
     pub arrived: Option<i64>,
     pub cancelled: Option<i64>,
     pub deadhead: i64,
+    pub inbound: Option<Transfer>,
 }
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Transfer {
     pub origin: i64,
     pub destination: i64,
     pub minutes: i64,
     pub meters: i64,
+    pub version: Option<i64>,
+    pub provenance: Option<Provenance>,
 }
 
 fn transfer_index<'de, D: serde::Deserializer<'de>>(data: D) -> Result<HashMap<(i64, i64), Transfer>, D::Error> {
@@ -81,6 +87,8 @@ const SOLVE_TIME: Duration = Duration::from_millis(650);
 pub struct Score {
     pub missed: usize,
     pub meters: i64,
+    #[serde(default)]
+    pub minutes: i64,
     pub changes: usize,
     pub reserves: usize,
 }
@@ -89,6 +97,10 @@ pub struct Row {
     pub trip_id: i64,
     pub crew_id: Option<i64>,
     pub deadhead: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbound: Option<Transfer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub homebound: Option<Transfer>,
     pub reason: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -105,6 +117,9 @@ pub struct RequestCrew {
 
 #[derive(Serialize, Deserialize)]
 pub struct Alternatives {
+    pub yard: Option<i64>,
+    #[serde(default)]
+    pub verified_only: bool,
     #[serde(default)]
     pub active_trips: usize,
     pub requested: Option<RequestCrew>,
@@ -137,17 +152,60 @@ impl Input {
         self.crews
             .iter()
             .map(|c| Position {
-                stop: c.location,
+                stop: self.yard.unwrap_or(c.location),
                 ready: c.available,
                 used: false,
                 latest_departure: latest.get(&c.id).copied(),
             })
             .collect()
     }
+    fn movement(&self, from: i64, to: i64) -> Result<Option<&Transfer>, &'static str> {
+        if from == to {
+            return Ok(None);
+        }
+        let road = self.transfers.get(&(from, to)).ok_or("нет пути подачи")?;
+        if self.verified_only && !road.provenance.as_ref().is_some_and(|p| p.quality == Quality::Verified) {
+            return Err("нет проверенной подачи");
+        }
+        Ok(Some(road))
+    }
+
+    fn ready_after_move(c: &Crew, mut ready: i64, road: Option<&Transfer>) -> i64 {
+        let minutes = road.map_or(0, |x| x.minutes);
+        if let (Some(a), Some(b)) = (c.break_start, c.break_end)
+            && ready < b
+            && ready + minutes > a
+        {
+            ready = b;
+        }
+        ready + minutes
+    }
+
+    fn home(&self, c: &Crew, p: Position) -> Result<Option<&Transfer>, &'static str> {
+        let Some(yard) = self.yard else { return Ok(None) };
+        let road = self.movement(p.stop, yard).map_err(|_| {
+            if self.verified_only {
+                "нет проверенного возврата в депо"
+            } else {
+                "нет пути возврата в депо"
+            }
+        })?;
+        if Self::ready_after_move(c, p.ready, road) > c.until_min {
+            return Err("не успевает вернуться в депо");
+        }
+        Ok(road)
+    }
+
     // A transfer can wait for a break to finish. Preparation immediately precedes departure.
-    fn leg<'a>(&self, c: &'a Crew, p: Position, t: &Trip, reserve: bool) -> Result<i64, &'a str> {
+    fn leg<'a>(
+        &'a self,
+        c: &'a Crew,
+        p: Position,
+        t: &'a Trip,
+        reserve: bool,
+    ) -> Result<Option<&'a Transfer>, &'a str> {
         if t.departed.is_some() {
-            return Ok(t.deadhead);
+            return Ok(t.inbound.as_ref());
         }
         // An earlier unstarted trip must never be inserted ahead of an already recorded departure.
         if p.latest_departure.is_some_and(|m| m >= t.start_min) {
@@ -174,26 +232,18 @@ impl Input {
         if t.end_min > c.until_min {
             return Err("конец смены");
         }
-        let (minutes, meters) = if p.stop == t.origin {
-            (0, 0)
-        } else {
-            let x = self.transfers.get(&(p.stop, t.origin)).ok_or("нет пути подачи")?;
-            (x.minutes, x.meters)
-        };
+        let road = self.movement(p.stop, t.origin)?;
         let latest = t.start_min - self.prep;
-        let mut ready = p.ready;
-        if let (Some(a), Some(b)) = (c.break_start, c.break_end) {
-            if latest < b && t.end_min > a {
-                return Err("перерыв");
-            }
-            if ready < b && ready + minutes > a {
-                ready = b;
-            }
+        if let (Some(a), Some(b)) = (c.break_start, c.break_end)
+            && latest < b
+            && t.end_min > a
+        {
+            return Err("перерыв");
         }
-        if ready + minutes > latest {
+        if Self::ready_after_move(c, p.ready, road) > latest {
             return Err("не успевает");
         }
-        Ok(meters)
+        Ok(road)
     }
     fn fixed(&self, t: &Trip) -> bool {
         t.pinned || t.departed.is_some()
@@ -222,6 +272,8 @@ impl Input {
             trip_id: t.id,
             crew_id: None,
             deadhead: 0,
+            inbound: None,
+            homebound: None,
             reason: String::new(),
         };
         if t.cancelled.is_some() {
@@ -233,7 +285,12 @@ impl Input {
         } else if let Some(i) = idx {
             let crew = &self.crews[i];
             row.crew_id = Some(crew.id);
-            row.deadhead = self.leg(crew, pos[i], t, allow).ok()?;
+            row.inbound = self.leg(crew, pos[i], t, allow).ok()?.cloned();
+            row.deadhead = if t.departed.is_some() {
+                t.deadhead
+            } else {
+                row.inbound.as_ref().map_or(0, |x| x.meters)
+            };
             if row.crew_id != t.crew_id {
                 row.reason = "Новое назначение".into()
             }
@@ -261,14 +318,19 @@ impl Input {
                 None => None,
             };
             let mut row = self.row(t, i, &pos, allow, requested)?;
-            if row.deadhead != r.deadhead {
+            if row.deadhead != r.deadhead || row.inbound != r.inbound {
                 return None;
             }
             self.describe_row(t, &mut row, i, &pos, allow, false);
             self.advance(t, &row, i, &mut pos, &mut plan.score);
             plan.rows.push(row);
         }
-        Some(plan)
+        self.finish(&pos, &mut plan)?;
+        plan.rows
+            .iter()
+            .zip(rows)
+            .all(|(a, b)| a.homebound == b.homebound)
+            .then_some(plan)
     }
     // Explanations use the subject's projection of the saved inputs, not stored free-form text.
     fn describe_row(&self, t: &Trip, row: &mut Row, i: Option<usize>, pos: &[Position], allow: bool, projected: bool) {
@@ -283,11 +345,14 @@ impl Input {
                     format!(
                         "№{} — {}",
                         c.number,
-                        self.leg(c, *p, t, allow).err().unwrap_or(if projected {
-                            "доступен по открытым данным, не назначен"
-                        } else {
-                            "доступен, не назначен"
-                        })
+                        self.leg(c, *p, t, allow)
+                            .err()
+                            .or_else(|| self.home(c, Self::after_trip(t, p.latest_departure)).err())
+                            .unwrap_or(if projected {
+                                "доступен по открытым данным, не назначен"
+                            } else {
+                                "доступен, не назначен"
+                            })
                     )
                 })
                 .collect::<Vec<_>>()
@@ -342,6 +407,7 @@ impl Input {
         }
         score.changes += usize::from(t.crew_id != r.crew_id);
         score.meters += r.deadhead;
+        score.minutes += r.inbound.as_ref().map_or(0, |x| x.minutes);
         if let Some(i) = i {
             score.reserves += usize::from(self.crews[i].reserve && !pos[i].used);
             pos[i] = Self::after_trip(t, pos[i].latest_departure);
@@ -349,6 +415,26 @@ impl Input {
             score.missed += 1
         }
     }
+    // Only the final stop must connect to the yard. A later service trip may bridge a missing return.
+    fn finish(&self, pos: &[Position], plan: &mut Plan) -> Option<()> {
+        if self.yard.is_none() {
+            return Some(());
+        }
+        for (c, p) in self.crews.iter().zip(pos).filter(|(_, p)| p.used) {
+            let Some(road) = self.home(c, *p).ok()? else { continue };
+            plan.score.meters += road.meters;
+            plan.score.minutes += road.minutes;
+            let (last, _) = plan
+                .rows
+                .iter_mut()
+                .zip(&self.trips)
+                .rev()
+                .find(|(r, t)| r.crew_id == Some(c.id) && t.cancelled.is_none())?;
+            last.homebound = Some(road.clone());
+        }
+        Some(())
+    }
+
     fn first_fit(&self, base: bool, allow: bool, expired: &dyn Fn() -> bool) -> Option<Plan> {
         let requested = if base { None } else { self.requested };
         let mut plan = Plan::default();
@@ -364,6 +450,7 @@ impl Input {
             self.advance(t, &r, i, &mut pos, &mut plan.score);
             plan.rows.push(r);
         }
+        self.finish(&pos, &mut plan)?;
         Some(plan)
     }
     pub fn solve(&self, allow: bool, budget: usize) -> Alternatives {
@@ -398,6 +485,8 @@ impl Input {
         let greedy = greedy.and_then(|p| self.validate(&p.rows, allow));
         let best = search.best.and_then(|p| self.validate(&p.rows, allow));
         Alternatives {
+            yard: self.yard,
+            verified_only: self.verified_only,
             active_trips: self.trips.iter().filter(|t| t.cancelled.is_none()).count(),
             allow_reserve: allow,
             requested: self.requested,
@@ -429,10 +518,15 @@ impl Search<'_> {
             return;
         }
         let Some(t) = self.input.trips.get(rows.len()) else {
-            self.best = Some(Plan {
+            let mut candidate = Plan {
                 rows: rows.clone(),
                 score,
-            });
+            };
+            if self.input.finish(pos, &mut candidate).is_some()
+                && self.best.as_ref().is_none_or(|p| candidate.score < p.score)
+            {
+                self.best = Some(candidate);
+            }
             return;
         };
         let input = self.input;
@@ -466,7 +560,8 @@ impl Input {
         let mut pos = self.positions();
         let mut issues = Vec::with_capacity(self.trips.len());
         let mut failed_start = vec![None; self.crews.len()];
-        for t in &self.trips {
+        let mut last = vec![None; self.crews.len()];
+        for (index, t) in self.trips.iter().enumerate() {
             let Some(i) = self.crews.iter().position(|c| Some(c.id) == t.crew_id) else {
                 issues.push(None);
                 continue;
@@ -483,9 +578,17 @@ impl Input {
             issues.push(problem);
             if problem.is_none() {
                 pos[i] = Self::after_trip(t, pos[i].latest_departure);
+                last[i] = Some(index);
             } else if t.departed.is_none() {
                 // Skipping an impossible leg does not remove its assignment or release the crew.
                 failed_start[i].get_or_insert(t.start_min);
+            }
+        }
+        for (i, index) in last.into_iter().enumerate() {
+            if let Some(index) = index
+                && failed_start[i].is_none()
+            {
+                issues[index] = self.home(&self.crews[i], pos[i]).err();
             }
         }
         issues
@@ -511,7 +614,7 @@ impl Input {
             .filter_map(|t| t.departed)
             .max();
         let mut p = Position {
-            stop: c.location,
+            stop: self.yard.unwrap_or(c.location),
             ready: c.available,
             used: false,
             latest_departure,
@@ -539,14 +642,138 @@ impl Input {
         let mut actual = trip.clone();
         actual.start_min = minute;
         actual.end_min = minute + (trip.end_min - trip.start_min);
-        self.leg(c, p, &actual, true).is_ok()
+        if self.leg(c, p, &actual, true).is_err() {
+            return false;
+        }
+        if self.yard.is_none() {
+            return true;
+        }
+        p = Self::after_trip(&actual, latest_departure);
+        for next in self
+            .trips
+            .iter()
+            .filter(|t| t.crew_id == trip.crew_id && t.id != trip.id && t.departed.is_none() && t.cancelled.is_none())
+        {
+            if self.leg(c, p, next, true).is_err() {
+                return false;
+            }
+            p = Self::after_trip(next, latest_departure);
+        }
+        self.home(c, p).is_ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::cell::Cell;
+
+    fn scarce() -> Input {
+        serde_json::from_value(json!({
+            "yard":1,"prep":5,
+            "crews":[
+                {"id":1,"number":"A","capacity":90,"location":2,"available":390,"until_min":500,"reserve":false,"licensed":true,"absent":false},
+                {"id":2,"number":"B","capacity":50,"location":3,"available":390,"until_min":500,"reserve":false,"licensed":true,"absent":false}
+            ],
+            "trips":[
+                {"id":1,"start_min":420,"end_min":440,"origin":2,"destination":3,"required":40,"pinned":false,"deadhead":0},
+                {"id":2,"start_min":421,"end_min":446,"origin":3,"destination":2,"required":80,"pinned":false,"deadhead":0}
+            ],
+            "transfers":[
+                {"origin":1,"destination":2,"minutes":5,"meters":1000},
+                {"origin":1,"destination":3,"minutes":8,"meters":2000},
+                {"origin":2,"destination":1,"minutes":6,"meters":1200},
+                {"origin":3,"destination":1,"minutes":18,"meters":5000}
+            ]
+        })).unwrap()
+    }
+
+    #[test]
+    fn only_large_bus_must_be_saved_for_the_second_departure() {
+        let input = scarce();
+        let choices = input.solve(false, 1000);
+        assert!(!choices.limited);
+        let greedy = choices.greedy.unwrap();
+        let best = choices.best.unwrap();
+        assert_eq!(
+            (greedy.score.missed, greedy.score.meters, greedy.score.minutes),
+            (1, 6000, 23)
+        );
+        assert_eq!(
+            (best.score.missed, best.score.meters, best.score.minutes),
+            (0, 9200, 37)
+        );
+        assert_eq!(best.rows[0].crew_id, Some(2));
+        assert_eq!(best.rows[1].crew_id, Some(1));
+        assert_eq!(input.validate(&best.rows, false), Some(best.clone()));
+        let mut forged = best.rows;
+        forged[0].homebound.as_mut().unwrap().minutes -= 1;
+        assert!(input.validate(&forged, false).is_none());
+    }
+
+    #[test]
+    fn at_equal_coverage_a_longer_outbound_can_win_after_return() {
+        let mut input = scarce();
+        input.crews.truncate(1);
+        for (inbound, expected) in [(2000, 3200), (4800, 6000)] {
+            input.transfers.get_mut(&(1, 3)).unwrap().meters = inbound;
+            let choices = input.solve(false, 1000);
+            let greedy = choices.greedy.unwrap();
+            let best = choices.best.unwrap();
+            assert_eq!(
+                (greedy.score.missed, greedy.score.meters, greedy.score.minutes),
+                (1, 6000, 23)
+            );
+            assert_eq!(
+                (best.score.missed, best.score.meters, best.score.minutes),
+                (1, expected, 14)
+            );
+            assert_eq!(best.rows[1].crew_id, Some(1));
+        }
+    }
+
+    #[test]
+    fn only_the_last_service_needs_a_return_and_breaks_can_delay_both_moves() {
+        let mut input = scarce();
+        input.crews.truncate(1);
+        input.transfers.remove(&(3, 1));
+        input.trips[1].origin = 4;
+        input.trips[1].start_min = 460;
+        input.trips[1].end_min = 480;
+        input.transfers.insert(
+            (3, 4),
+            Transfer {
+                origin: 3,
+                destination: 4,
+                minutes: 5,
+                meters: 700,
+                version: None,
+                provenance: None,
+            },
+        );
+        for t in &mut input.trips {
+            t.pinned = true;
+            t.crew_id = Some(1);
+        }
+        let solve = |x: &Input| x.solve(false, 1000).best;
+        let plan = solve(&input).unwrap();
+        assert_eq!((plan.score.meters, plan.score.minutes), (2900, 16));
+        assert!(plan.rows[0].homebound.is_none());
+        assert_eq!(plan.rows[1].homebound.as_ref().unwrap().meters, 1200);
+        assert!(input.can_depart(&input.trips[0], 430));
+        assert!(!input.can_depart(&input.trips[0], 431));
+        for (start, end, ok) in [(442, 450, true), (442, 451, false), (483, 494, true), (483, 495, false)] {
+            input.crews[0].break_start = Some(start);
+            input.crews[0].break_end = Some(end);
+            assert_eq!(solve(&input).is_some(), ok);
+            assert_eq!(input.can_depart(&input.trips[0], 420), ok);
+        }
+        assert_eq!(input.conflicts()[1], Some("не успевает вернуться в депо"));
+        input.trips[1].cancelled = Some(410);
+        assert_eq!(input.conflicts()[0], Some("нет пути возврата в депо"));
+        assert!(solve(&input).is_none());
+    }
 
     #[test]
     fn completed_candidates_survive_expiry_before_final_replay() {
