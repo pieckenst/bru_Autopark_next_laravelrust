@@ -1,0 +1,146 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
+import { readGeography, RouteShape } from './Geography';
+import type { Board, Trip } from './model';
+
+const lines = [
+    { id: 8, code: '12', variant: 2, meters: 12000, path: [3, 2, 1] },
+    { id: 9, code: '2', variant: 1, meters: 6000, path: [1, 2] },
+    { id: 7, code: '12', variant: 1, meters: 12300, path: [1, 2, 3] },
+];
+const trip = (id: number, label: string, start_min: number, departed: number | null): Trip => ({
+    id,
+    line_id: 7,
+    label,
+    start_min,
+    end_min: start_min + 35,
+    departed,
+    arrived: null,
+    code: '12',
+    variant: 1,
+    origin: 1,
+    destination: 3,
+    meters: 12300,
+    required: 50,
+    fare: 100,
+    crew_id: null,
+    pinned: false,
+    conflict: null,
+    cancelled: null,
+    cancel_reason: null,
+    deadhead: 0,
+    sold: 0,
+    refunds: 0,
+    revenue: 0,
+});
+const b = {
+    id: 1,
+    revision: 1,
+    timetable: [],
+    role: 'viewer',
+    office: { permissions: [] },
+    stops: [
+        { id: 1, name: 'Парк' },
+        { id: 2, name: 'Центр' },
+        { id: 3, name: 'Восточная' },
+    ].map((s) => ({ ...s, code: null, address: null, zone: null })),
+    lines,
+    transfers: [],
+    date: '2026-12-17',
+    depot: 'Автопарк №1',
+    crews: [],
+    trips: [trip(1, 'Ночной', 1500, null), trip(2, 'Дневной', 420, 1600)],
+} satisfies Pick<
+    Board,
+    'id' | 'revision' | 'timetable' | 'role' | 'stops' | 'lines' | 'transfers' | 'date' | 'depot' | 'crews' | 'trips'
+> & {
+    office: Pick<Board['office'], 'permissions'>;
+};
+
+describe('Route register and timetables', () => {
+    it('separates sourced roads from estimates and unknown legacy transfers', () => {
+        const road = { origin: 1, destination: 2, meters: 1300, minutes: 5 };
+        const provenance = {
+            source: 'Контрольный сценарий расчёта',
+            retrieved: '2025-01-01',
+            quality: 'verified',
+        } as const;
+        const transfers = [
+            road,
+            { ...road, origin: 2, destination: 1, provenance },
+            { ...road, origin: 3, provenance: { ...provenance, quality: 'estimate' as const } },
+        ];
+        const html = renderToStaticMarkup(<Routes b={{ ...b, transfers }} open={vi.fn()} />);
+        expect(html).toContain('Проверено 1 из 3');
+        expect(html).toContain('Оценка · Контрольный сценарий расчёта');
+        expect(html).toContain('Источник не указан');
+        expect(html).toContain('Нет координат');
+    });
+    it('keeps WGS84 longitude first and rejects incomplete provenance or invalid GeoJSON', () => {
+        const shape = {
+            type: 'LineString' as const,
+            coordinates: [
+                [2, 1],
+                [3, 4],
+            ] as [number, number][],
+        };
+        const cmd = {
+            type: 'network',
+            geometry: JSON.stringify(shape),
+            geo_source: 'Модель',
+            geo_date: '2025-01-01',
+            geo_quality: 'estimate',
+        };
+        expect(() => readGeography({ ...cmd, geo_source: '' })).toThrow('источником');
+        expect(() => readGeography({ ...cmd, geometry: '[]' })).toThrow('LineString');
+        readGeography(cmd);
+        expect(cmd).toEqual({
+            type: 'network',
+            geometry: shape,
+            provenance: { source: 'Модель', retrieved: '2025-01-01', quality: 'estimate' },
+        });
+        expect(renderToStaticMarkup(<RouteShape shape={shape} />)).toContain('<polyline');
+    });
+    it('lists every route variant and preserves stop order, including routes with no trips', () => {
+        expect(orderedVariants(lines).map((l) => l.id)).toEqual([9, 7, 8]);
+        const html = renderToStaticMarkup(<Routes b={b} open={vi.fn()} />);
+        expect(html).toContain('№2');
+        expect(html).toContain('Восточная → Парк');
+        expect(html).toContain('Парк → Восточная');
+        expect(html).toContain('<li>Восточная</li><li>Центр</li><li>Парк</li>');
+    });
+    it('sorts by planned departure, not actual departure, and handles next-day minutes', () => {
+        expect(scheduledTrips(b.trips, 7).map((t) => t.id)).toEqual([2, 1]);
+        const html = renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />);
+        expect(html.indexOf('Дневной')).toBeLessThan(html.indexOf('Ночной'));
+        expect(html).toContain('25:00');
+        expect(html).toContain('На выбранную дату рейсы не запланированы.');
+        expect(html).toContain('17.12.2026');
+    });
+    it('uses the selected route variant in the shared trip form', () => {
+        const open = vi.fn();
+        addTrip(b, open, 8);
+        expect(open).toHaveBeenCalledWith(
+            'Добавить рейс',
+            { type: 'trip' },
+            expect.arrayContaining([
+                expect.objectContaining({
+                    name: 'line',
+                    value: 8,
+                    options: expect.arrayContaining([
+                        [7, '№12 · вариант 1 · Парк → Центр → Восточная'],
+                        [8, '№12 · вариант 2 · Восточная → Центр → Парк'],
+                    ]),
+                }),
+            ]),
+        );
+    });
+    it('shows mutation controls only to permitted operators', () => {
+        const editor = { ...b, office: { permissions: ['catalog', 'dispatcher'] } };
+        expect(renderToStaticMarkup(<Routes b={editor} open={vi.fn()} />)).toContain('Остановка</button>');
+        expect(renderToStaticMarkup(<Routes b={b} open={vi.fn()} />)).not.toContain('Остановка</button>');
+        expect(renderToStaticMarkup(<Schedules b={editor} open={vi.fn()} />)).toContain('Рейс</button>');
+        expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Рейс</button>');
+    });
+});

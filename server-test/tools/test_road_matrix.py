@@ -1,0 +1,143 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from road_matrix import LocalGraph, build
+
+
+class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.file = self.directory / "result.json"
+
+    def write(self, data):
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_graph_uses_road_shape_and_rejects_forbidden_turns(self):
+        nodes = [{"type": "node", "id": i, "lon": x, "lat": y}
+                 for i, x, y in [(1, 0, 0), (2, 0.001, 0), (3, 0.001, 0.001)]]
+        ways = [{"type": "way", "id": i, "nodes": [i, i+1],
+                 "tags": {"oneway": "yes", "highway": "primary"}} for i in [1, 2]]
+        params = {"speed_kmh": 20, "maxweight": 18}
+        self.write({"elements": nodes + ways})
+        graph = LocalGraph(self.file, params)
+        path = graph.route({"nodes": [1, 3]})
+        self.assertEqual((path["meters"], path["seconds"]), (222, 41))
+        self.assertEqual(path["ways"], [1, 2])
+        with self.assertRaises(ValueError):
+            graph.route({"nodes": [3, 1]})
+        turn = {"type": "relation", "tags": {"type": "restriction", "restriction": "no_left_turn"},
+                "members": [{"role": "from", "type": "way", "ref": 1},
+                            {"role": "to", "type": "way", "ref": 2},
+                            {"role": "via", "type": "node", "ref": 2}]}
+        self.write({"elements": nodes + ways + [turn]})
+        with self.assertRaises(ValueError):
+            LocalGraph(self.file, params).route({"nodes": [1, 3]})
+        turn["members"].pop()
+        self.write({"elements": nodes + ways + [turn]})
+        with self.assertRaises(ValueError):
+            LocalGraph(self.file, params).route({"nodes": [1, 3]})
+        for limit in [{"bus": "no"}, {"maxweight": "8"}, {"access": "private"}]:
+            ways[0]["tags"] = {"highway": "primary", **limit}
+            self.write({"elements": nodes + ways})
+            with self.assertRaises(ValueError):
+                LocalGraph(self.file, params).route({"nodes": [1, 3]})
+
+    def test_provider_units_and_quality(self):
+        shape = {"type": "LineString", "coordinates": [[10, 20], [11, 20]]}
+        for provider, response in [
+            ("osrm", {"code": "Ok", "routes": [{"geometry": shape, "distance": 1720, "duration": 234.5}]}),
+            ("valhalla", {"trip": {"status": 0, "units": "kilometers", "legs": [{"shape": shape}],
+                                  "summary": {"length": 1.72, "time": 234.5}}}),
+        ]:
+            self.write(response)
+            config = {"manifest": {"quality": "verified", "kind": "matrix",
+                                   "routing": {"provider": provider, "profile": "bus"}},
+                      "pairs": [{"id": "p", "from": "a", "to": "b", "response": "result.json"}]}
+            result = build(config, self.directory)
+            row = result["features"][0]
+            self.assertEqual(result["manifest"]["quality"], "estimate")
+            self.assertEqual((row["meters"], row["seconds"], row["time_basis"]), (1720, 235, "model"))
+            self.assertEqual(row["geometry"], shape)
+
+
+    def graph(self, tags=None, relation=None, node_tags=None):
+        items = [{"type": "node", "id": n, "lon": n * 0.000001, "lat": 53,
+                  "tags": (node_tags or {}).get(n, {})} for n in range(1, 6)]
+        items.extend({"type": "way", "id": n, "nodes": [n, n+1],
+                      "tags": {"highway": "primary", **(tags or {})}} for n in range(1, 5))
+        if relation:
+            items.append(relation)
+        self.write({"elements": items})
+        return LocalGraph(self.file, {"speed_kmh": 20, "maxweight": 18, "maxwidth": 2.55,
+                                     "maxheight": 3.5, "maxlength": 12, "maxaxleload": 10})
+
+    @staticmethod
+    def rule(tags, via=None):
+        return {"type": "relation", "id": 77, "tags": {"type": "restriction", **tags},
+                "members": [{"role": "from", "type": "way", "ref": 1},
+                            {"role": "to", "type": "way", "ref": 4 if via else 2}] +
+                           [{"role": "via", "type": "way", "ref": n} for n in via or []]}
+
+    def test_bus_scope_precedes_quarantine(self):
+        for tags in ({"except": "bus", "restriction": "no_left_turn"},
+                     {"except": "taxi; psv", "restriction": "only_straight_on"},
+                     {"restriction:hgv": "no_u_turn"}, {"restriction:bicycle": "no_left_turn"}):
+            graph = self.graph(relation=self.rule(tags))
+            self.assertFalse(graph.excluded_ways)
+            self.assertEqual(graph.route({"nodes": [1, 3]})["meters"], 1)
+        for tag in ("restriction:psv", "restriction:bus", "restriction:motor_vehicle"):
+            rule = self.rule({tag: "no_left_turn"})
+            self.assertTrue(self.graph(relation=rule).excluded_ways)
+            rule["members"].append({"role": "via", "type": "node", "ref": 2})
+            graph = self.graph(relation=rule)
+            with self.assertRaises(ValueError):
+                graph.route({"nodes": [1, 3]})
+
+    def test_via_ways_require_the_actual_sequence(self):
+        graph = self.graph(relation=self.rule({"restriction": "no_right_turn"}, [2, 3]))
+        with self.assertRaises(ValueError):
+            graph.route({"nodes": [1, 5]})
+        self.assertEqual(graph.route({"nodes": [2, 5]})["ways"], [2, 3, 4])
+        self.assertEqual(graph.route({"nodes": [5, 1]})["ways"], [4, 3, 2, 1])
+        for tags in ({"restriction": "only_right_turn"}, {"restriction:conditional": "no_right_turn @ (Mo)"}):
+            graph = self.graph(relation=self.rule(tags, [2, 3]))
+            self.assertTrue(graph.warnings)
+            with self.assertRaises(ValueError):
+                graph.route({"nodes": [1, 5]})
+
+    def test_size_limits_roundabouts_and_platform_side(self):
+        for key in ("maxweight", "maxheight", "maxlength", "maxwidth", "maxaxleload"):
+            with self.assertRaises(ValueError):
+                self.graph({key: "2"}).route({"nodes": [1, 3]})
+        with self.assertRaises(ValueError):
+            self.graph({"junction": "roundabout"}).route({"nodes": [3, 1]})
+        self.graph({"oneway": "yes", "oneway:psv": "no"}).route({"nodes": [3, 1]})
+        with self.assertRaises(ValueError):
+            self.graph({"bus:forward": "no"}).route({"nodes": [1, 3]})
+        graph = self.graph()
+        graph.route({"nodes": [2, 4], "depart_to": 3, "arrive_from": 3})
+        for pair in ({"nodes": [2, 4], "depart_to": 1}, {"nodes": [2, 4], "arrive_from": 5},
+                     {"nodes": [7, 1]}, {"nodes": [2, 2]}):
+            with self.assertRaises(ValueError):
+                graph.route(pair)
+
+    def test_address_needs_an_explicit_access_point_and_gate(self):
+        graph = self.graph({"oneway": "yes"}, node_tags={1: {"barrier": "gate", "addr:street": "Road",
+                            "addr:housenumber": "4"}, 5: {"barrier": "gate"}})
+        address = {"street": "Road", "number": "4", "object": "node/1", "road_node": 1, "verification": "survey"}
+        pair = {"nodes": [1, 5], "from_address": address}
+        self.assertIn("caution", graph.route(pair))
+        with self.assertRaises(ValueError):
+            graph.route({"nodes": [5, 1]})
+        address["number"] = "6"
+        with self.assertRaises(ValueError):
+            graph.route(pair)
+        with self.assertRaises(ValueError):
+            self.graph(node_tags={1: {"access": "no"}}).route({"nodes": [1, 5]})
+        self.write({"elements": [{"type": "node", "id": 1, "lat": 91}]})
+        with self.assertRaises(ValueError):
+            LocalGraph(self.file, {"speed_kmh": 20})

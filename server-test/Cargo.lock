@@ -3600,6 +3600,7 @@ name = "server-test"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",
+ "laravel-rust-http",
  "mimalloc",
  "serde",
  "serde_json",
