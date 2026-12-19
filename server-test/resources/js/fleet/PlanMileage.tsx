@@ -6,7 +6,7 @@ import { Grid, Search } from './office/shared';
 import { usePage } from './usePage';
 import { download } from './Reports';
 import { sourceSummary, type Reference } from './datasetFiles';
-import { distanceLabel, sumMileage, type PlanRow } from './mileage';
+import { timeSource, durationLabel, distanceLabel, sumMileage, type PlanRow } from './mileage';
 
 const byRoute = (a: string, b: string) => a.localeCompare(b, 'ru', { numeric: true });
 const normalize = (s: string) => s.trim().toLowerCase().replaceAll('ё', 'е');
@@ -40,6 +40,8 @@ export function mileageRows(items: PlanRow[], sources?: Reference[] | null) {
             'Источник возврата',
             'Примечание',
             'Исходные наборы',
+            'Время подачи',
+            'Время возврата',
         ],
         ...items.map((r) => [
             r.trip?.code ?? '',
@@ -52,7 +54,7 @@ export function mileageRows(items: PlanRow[], sources?: Reference[] | null) {
             r.distance?.service ?? '',
             r.distance?.deadhead ?? '',
             r.distance?.homebound ?? '',
-            r.distance?.minutes ?? '',
+            r.distance ? (r.distance.minutes ?? 'Нет данных') : '',
             r.distance?.total ?? '',
             !r.distance || r.distance.service === null ? '' : r.distance.estimated ? 'Оценка' : 'Реестр',
             r.distance ? (r.origin ?? '') : '',
@@ -61,6 +63,8 @@ export function mileageRows(items: PlanRow[], sources?: Reference[] | null) {
             r.distance?.homebound ? sourceLabel(r.row.homebound?.provenance) : '',
             note(r),
             sourceSummary(sources),
+            r.distance?.deadhead ? timeSource(r.row.inbound) : '',
+            r.distance?.homebound ? timeSource(r.row.homebound) : '',
         ]),
     ];
 }
@@ -158,15 +162,17 @@ export function PlanMileage({ rows, name, sources }: { rows: PlanRow[]; name: st
                         </div>
                         <div>
                             <small>Подача</small>
-                            <strong>{sum.assigned ? distanceLabel(sum.deadhead) : '—'}</strong>
-                            {!!sum.homebound && <small>Возврат · {distanceLabel(sum.homebound)}</small>}
+                            <strong>{sum.assigned ? distanceLabel(sum.deadhead, sum.inboundUncertain) : '—'}</strong>
+                            {!!sum.homebound && (
+                                <small>Возврат · {distanceLabel(sum.homebound, sum.returnUncertain)}</small>
+                            )}
                         </div>
                         <div>
                             <small>Плановый пробег</small>
                             <strong>
                                 {sum.assigned ? distanceLabel(sum.total, sum.estimated || sum.uncertain) : '—'}
                             </strong>
-                            {!!sum.minutes && <small>Без пассажиров · {sum.minutes} мин</small>}
+                            {sum.assigned > 0 && <small>Без пассажиров · {durationLabel(sum)}</small>}
                         </div>
                     </div>
                     <div className="row between plan-info">
@@ -231,12 +237,12 @@ export function PlanMileage({ rows, name, sources }: { rows: PlanRow[]; name: st
                                 ) : (
                                     distanceLabel(d.deadhead, r.row.inbound?.provenance?.quality !== 'verified')
                                 )}
-                                {r.row.inbound && ' · ' + r.row.inbound.minutes + ' мин'}
+                                {r.row.inbound && ' · ' + r.row.inbound.minutes + ' мин · ' + timeSource(r.row.inbound)}
                                 {r.row.homebound && (
                                     <small>
                                         Возврат ·{' '}
                                         {distanceLabel(d.homebound, r.row.homebound.provenance?.quality !== 'verified')}{' '}
-                                        · {r.row.homebound.minutes} мин
+                                        · {r.row.homebound.minutes} мин · {timeSource(r.row.homebound)}
                                     </small>
                                 )}
                             </div>

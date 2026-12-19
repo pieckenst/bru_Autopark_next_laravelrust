@@ -1,4 +1,5 @@
-import { estimatedService, mileage, sumMileage } from './mileage';
+import { sourceLabel } from './Geography';
+import { timeSource, estimatedService, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
 import { useState } from 'react';
 import { sourceSummary } from './datasetFiles';
@@ -21,7 +22,7 @@ export function download(rows: Cell[][], name: string) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 type Report = { title: string; headers: string[]; rows: Cell[][]; totals: Cell[]; note: string };
-function report(b: Tools['b'], mode: string, filter: number): Report {
+export function report(b: Tools['b'], mode: string, filter: number): Report {
     const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
     const sum = (values: number[]) => values.reduce((a, n) => a + n, 0);
     if (mode === 'consumption') {
@@ -189,14 +190,15 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
     const estimated = estimatedService(b);
     const distances = trips.map((t) => mileage(t, t, estimated(t)));
     const totals = sumMileage(distances);
+    const metric = (n: number | null, approx: boolean) => (n === null ? 'Нет данных' : approx ? '≈ ' + n : n);
     const columns = (d: (typeof distances)[number]['distance']) =>
         d
             ? [
-                  d.service ?? 'Нет данных',
-                  d.deadhead ?? 'Нет данных',
-                  d.homebound ?? 'Нет данных',
-                  d.minutes ?? 'Нет данных',
-                  d.total ?? 'Нет данных',
+                  metric(d.service, d.estimated),
+                  metric(d.deadhead, d.inboundUncertain),
+                  metric(d.homebound, d.returnUncertain),
+                  metric(d.minutes, d.modeled),
+                  metric(d.total, d.estimated || d.uncertain),
               ]
             : ['—', '—', '—', '—', '—'];
     return {
@@ -214,6 +216,7 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             'Возврат, м',
             'Без пассажиров, мин',
             'Всего, м',
+            'Источники переездов',
             'Продажи',
             'Возвраты',
             'BYN',
@@ -231,6 +234,18 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
                   : clock(t.departed) + (t.arrived == null ? '' : '–' + clock(t.arrived)),
             status(b, t),
             ...columns(distances[i].distance),
+            distances[i].distance
+                ? [
+                      t.deadhead
+                          ? 'Подача · ' + sourceLabel(t.inbound?.provenance) + ' · ' + timeSource(t.inbound)
+                          : '',
+                      t.homebound
+                          ? 'Возврат · ' + sourceLabel(t.homebound.provenance) + ' · ' + timeSource(t.homebound)
+                          : '',
+                  ]
+                      .filter(Boolean)
+                      .join(' / ')
+                : '',
             t.sold,
             t.refunds,
             money(t.revenue),
@@ -244,6 +259,7 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             trips.filter((t) => t.arrived != null).length,
             'выполнено',
             ...columns(totals.assigned ? totals : null),
+            '',
             sum(trips.map((t) => t.sold)),
             sum(trips.map((t) => t.refunds)),
             money(sum(trips.map((t) => t.revenue))),
@@ -294,7 +310,14 @@ export function Reports({ b }: Tools) {
             <div className="row between heading no-print">
                 <h1>Отчёты</h1>
                 <div className="row">
-                    <button onClick={() => download([[title, caption], headers, ...rows, totals], mode + '-' + b.date)}>
+                    <button
+                        onClick={() =>
+                            download(
+                                [[title, caption], headers, ...rows, totals, ['Примечание', note]],
+                                mode + '-' + b.date,
+                            )
+                        }
+                    >
                         <Download />
                         CSV
                     </button>

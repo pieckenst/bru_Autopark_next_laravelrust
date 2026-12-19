@@ -230,7 +230,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
                                                         <small>
                                                             {date(e.date)} · {e.included ? 'Включён' : 'Исключён'}
                                                         </small>
-                                                        {edit && (
+                                                        {edit && !t.geo_set && (
                                                             <button
                                                                 onClick={() =>
                                                                     exceptionForm(

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { usePage } from './usePage';
 import { PlanMileage } from './PlanMileage';
-import { type PlanBoard, distanceLabel, estimatedService, planIndex, sumMileage } from './mileage';
+import { type PlanBoard, durationLabel, distanceLabel, estimatedService, planIndex, sumMileage } from './mileage';
 import { addTrip } from './Network';
 import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
 import {
@@ -553,17 +553,19 @@ export function Planning({ b, open }: PlanningTools) {
                                                     {sum.assigned ? distanceLabel(sum.service, sum.estimated) : '—'}
                                                 </dd>
                                                 <dt>Подача</dt>
-                                                <dd>{sum.assigned ? distanceLabel(sum.deadhead) : '—'}</dd>
+                                                <dd>
+                                                    {sum.assigned
+                                                        ? distanceLabel(sum.deadhead, sum.inboundUncertain)
+                                                        : '—'}
+                                                </dd>
                                                 <dt>Возврат</dt>
                                                 <dd>
                                                     {sum.assigned && sol.yard != null
-                                                        ? distanceLabel(sum.homebound)
+                                                        ? distanceLabel(sum.homebound, sum.returnUncertain)
                                                         : '—'}
                                                 </dd>
                                                 <dt>Без пассажиров</dt>
-                                                <dd>
-                                                    {sum.assigned && sum.minutes != null ? sum.minutes + ' мин' : '—'}
-                                                </dd>
+                                                <dd>{sum.assigned ? durationLabel(sum) : '—'}</dd>
                                                 <dt>Всего</dt>
                                                 <dd>
                                                     <b>

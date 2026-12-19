@@ -1,3 +1,4 @@
+import { mogilevBatch } from './mileage';
 import { BusFront } from 'lucide-react';
 import { useState } from 'react';
 import { type Tools, date } from './model';
@@ -81,7 +82,7 @@ export function MogilevData({ b, open, profile = false }: Tools & { profile?: bo
         b.role !== 'admin' ||
         b.buses.length ||
         b.lines.length ||
-        !b.network.batches.some((x) => x.version === 'mogilev-btrans-20261217')
+        !b.network.batches.some((x) => x.version === mogilevBatch)
     )
         return null;
     return (

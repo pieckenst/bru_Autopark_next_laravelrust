@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
 import { Planning } from './Dispatch';
-import { mileageRows } from './PlanMileage';
+import { report } from './Reports';
+import { PlanMileage, mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';
 import { distanceLabel, mileage, planIndex, sumMileage } from './mileage';
 
@@ -187,6 +188,9 @@ describe('Assignment distance', () => {
             total: 27489,
             estimated: false,
             uncertain: true,
+            inboundUncertain: true,
+            returnUncertain: false,
+            modeled: true,
         });
         expect(distanceLabel(sum.total)).toBe('27,489 км');
     });
@@ -213,6 +217,9 @@ describe('Assignment distance', () => {
             homebound: 0,
             minutes: null,
             uncertain: true,
+            inboundUncertain: true,
+            returnUncertain: false,
+            modeled: true,
             total: 18555,
             estimated: false,
         });
@@ -246,6 +253,14 @@ describe('Assignment distance', () => {
         };
         const measured = planIndex(b)(rows, 3);
         expect(sumMileage(measured)).toMatchObject({ homebound: 3170, total: 18091, minutes: 15, uncertain: true });
+        const stats = renderToStaticMarkup(<PlanMileage rows={measured} name="Расчёт" />);
+        expect(stats).toContain('≈ 3,17 км');
+        const partial = renderToStaticMarkup(<PlanMileage rows={planIndex(b)([row])} name="Расчёт" />);
+        expect(partial).toContain('Без пассажиров · Нет данных');
+        const table = report({ ...b, trips: [{ ...trip, ...rows[0] }] } as unknown as Board, 'trips', 0);
+        expect(table.rows[0][table.headers.indexOf('Возврат, м')]).toBe('≈ 3170');
+        expect(table.rows[0][table.headers.indexOf('По маршруту, м')]).toBe('≈ 12567');
+        expect(table.rows[0].join(' ')).toContain('Модель');
         const [header, data] = mileageRows(measured);
         expect(data[header.indexOf('Всего, м')]).toBe(18091);
         expect(data[header.indexOf('Депо возврата')]).toBe('Депо');

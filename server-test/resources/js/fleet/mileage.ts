@@ -9,12 +9,20 @@ type Distance = {
     total: number | null;
     estimated: boolean;
     uncertain: boolean;
+    inboundUncertain: boolean;
+    returnUncertain: boolean;
+    modeled: boolean;
 };
 const add = (a: number | null, b: number | null) =>
     a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
 
+export const mogilevBatch = 'mogilev-btrans-20261217';
+export const timeSource = (x?: import('./model').Transfer | null) =>
+    x?.time_basis === 'model' ? 'Расчётное время' : x?.time_basis === 'gps' ? 'GPS' : 'Источник времени не указан';
+export const durationLabel = (d: Distance) =>
+    d.minutes == null ? 'Нет данных' : (d.modeled ? '≈ ' : '') + d.minutes + ' мин';
 export function estimatedLines(b: Partial<Pick<Board, 'network' | 'mogilev_populated'>>) {
-    const batch = b.mogilev_populated && b.network?.batches.find((x) => x.version === 'mogilev-btrans-20261217');
+    const batch = b.mogilev_populated && b.network?.batches.find((x) => x.version === mogilevBatch);
     return new Set(batch ? Object.values(batch.published) : []);
 }
 export function estimatedService(b: Partial<Pick<Board, 'network' | 'mogilev_populated'>>) {
@@ -35,9 +43,11 @@ export function mileage(
     const deadhead = Number.isSafeInteger(row.deadhead) && row.deadhead >= 0 ? row.deadhead : null;
     const homebound = row.homebound?.meters ?? 0;
     const minutes = add(row.inbound?.minutes ?? (deadhead === 0 ? 0 : null), row.homebound?.minutes ?? 0);
-    const uncertain =
-        (deadhead !== 0 && row.inbound?.provenance?.quality !== 'verified') ||
-        (homebound > 0 && row.homebound?.provenance?.quality !== 'verified');
+    const inboundUncertain = deadhead !== 0 && row.inbound?.provenance?.quality !== 'verified';
+    const returnUncertain = homebound > 0 && row.homebound?.provenance?.quality !== 'verified';
+    const modeled =
+        (!!deadhead && row.inbound?.time_basis !== 'gps') || (homebound > 0 && row.homebound?.time_basis !== 'gps');
+    const uncertain = inboundUncertain || returnUncertain;
     const distance: Distance | null =
         state === 'assigned'
             ? {
@@ -48,6 +58,9 @@ export function mileage(
                   total: add(add(service, deadhead), homebound),
                   estimated,
                   uncertain,
+                  inboundUncertain,
+                  returnUncertain,
+                  modeled,
               }
             : null;
     return { state, distance };
@@ -58,12 +71,18 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
         homebound: number | null = 0,
         minutes: number | null = 0,
         deadhead: number | null = 0;
+    let inboundUncertain = false,
+        returnUncertain = false,
+        modeled = false;
     let assigned = 0,
         uncertain = false,
         estimated = false;
     for (const { distance } of rows) {
         if (!distance) continue;
         assigned++;
+        inboundUncertain ||= distance.inboundUncertain;
+        returnUncertain ||= distance.returnUncertain;
+        modeled ||= distance.modeled;
         estimated ||= distance.estimated;
         uncertain ||= distance.uncertain;
         homebound = add(homebound, distance.homebound);
@@ -73,6 +92,9 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
     }
     return {
         assigned,
+        inboundUncertain,
+        returnUncertain,
+        modeled,
         service,
         deadhead,
         homebound,

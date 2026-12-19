@@ -377,7 +377,10 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                                           ' · ' +
                                                           x.feature +
                                                           ' · ' +
-                                                          (x.time_basis === 'gps' ? 'измерение GPS' : 'расчётное время')
+                                                          (x.time_basis === 'gps'
+                                                              ? 'измерение GPS'
+                                                              : 'расчётное время') +
+                                                          (x.starts ? ' · С ' + date(x.starts) : '')
                                                         : x.starts
                                                           ? 'С ' + date(x.starts) + ' · версия ' + x.version
                                                           : 'Исходные данные'}
