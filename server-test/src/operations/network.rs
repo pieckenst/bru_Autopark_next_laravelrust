@@ -1,5 +1,29 @@
 use super::*;
+use crate::planning::Provenance;
 use std::collections::HashSet;
+
+pub(super) async fn evidence(data: Option<&Provenance>) -> laravel::Result<Option<Value>> {
+    let Some(data) = data else { return Ok(None) };
+    text(&data.source)?;
+    let date = &data.retrieved;
+    catalog::date_ok(date).await?;
+    ensure(
+        db::query!("SELECT {date}::text::date<=current_date")
+            .scalar::<bool>()
+            .await?
+            == Some(true),
+        "Дата получения не может быть в будущем",
+    )?;
+    Ok(Some(json!(data)))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Geometry {
+    #[serde(rename = "type")]
+    kind: String,
+    coordinates: Vec<[f64; 2]>,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +56,8 @@ pub enum Change {
         code: String,
         latitude: Option<f64>,
         longitude: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provenance: Option<Provenance>,
         address: Option<String>,
         zone: Option<String>,
         accessible: Option<bool>,
@@ -44,6 +70,10 @@ pub enum Change {
         reason: String,
         meters: i64,
         points: Vec<Point>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provenance: Option<Provenance>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        geometry: Option<Geometry>,
     },
     Import {
         schema: i64,
@@ -126,6 +156,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             code,
             latitude,
             longitude,
+            provenance,
             address,
             zone,
             accessible,
@@ -139,8 +170,13 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                     || matches!((latitude,longitude),(Some(a),Some(b)) if a.abs()<=90. && b.abs()<=180.),
                 "Проверь пару координат WGS84",
             )?;
+            ensure(
+                latitude.is_some() || provenance.is_none(),
+                "Укажи координаты для источника",
+            )?;
+            let source = evidence(provenance.as_ref()).await?;
             let code = code.trim().to_uppercase();
-            db::query!("UPDATE stops SET code={code},latitude={latitude},longitude={longitude},address={address},zone={zone},accessible={accessible}
+            db::query!("UPDATE stops SET code={code},latitude={latitude},longitude={longitude},provenance={source},address={address},zone={zone},accessible={accessible}
                 WHERE id={stop} AND depot_id={d} AND NOT EXISTS(SELECT FROM stops WHERE id<>{stop} AND depot_id={d} AND code={code}) RETURNING id")
                 .scalar::<i64>().await?
         }
@@ -152,7 +188,21 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             reason,
             meters,
             points,
+            geometry,
+            provenance,
         } => {
+            let source = evidence(provenance.as_ref()).await?;
+            if let Some(path) = geometry {
+                ensure(source.is_some(), "Укажи источник, дату получения и качество геометрии")?;
+                ensure(
+                    path.kind == "LineString"
+                        && (2..=2000).contains(&path.coordinates.len())
+                        && path.coordinates.iter().all(|[x, y]| x.abs() <= 180. && y.abs() <= 90.)
+                        && path.coordinates.windows(2).any(|p| p[0] != p[1]),
+                    "Нужен GeoJSON LineString из 2–2000 точек WGS84 в порядке долгота, широта",
+                )?;
+            }
+            let shape = geometry.as_ref().map(|g| json!(g));
             catalog::date_ok(starts).await?;
             catalog::date_ok(ends).await?;
             text(reason)?;
@@ -183,8 +233,8 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             }
             ensure(endpoints[1] != last, "Повтор конечной остановки")?;
             let nodes = json!(points);
-            db::query!("INSERT INTO route_editions(depot_id,line_id,actor,starts,ends,detour,reason,meters,points,last_offset)
-                SELECT {d},{line},{uid},{starts}::text::date,{ends}::text::date,{detour},{reason},{meters},{nodes},{offset}
+            db::query!("INSERT INTO route_editions(depot_id,line_id,actor,starts,ends,detour,reason,meters,points,last_offset,provenance,geometry)
+                SELECT {d},{line},{uid},{starts}::text::date,{ends}::text::date,{detour},{reason},{meters},{nodes},{offset},{source},{shape}
                 WHERE NOT EXISTS(SELECT FROM jsonb_to_recordset({nodes}) p(stop bigint)
                    LEFT JOIN stops s ON s.id=p.stop AND s.depot_id={d} WHERE s.id IS NULL)
                 ON CONFLICT DO NOTHING RETURNING id").scalar::<i64>().await?

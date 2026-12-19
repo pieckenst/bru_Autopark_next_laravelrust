@@ -19,6 +19,7 @@ pub(super) async fn populate(ctx: &Context) -> laravel::Result<Value> {
         AND NOT EXISTS(SELECT FROM bays WHERE depot_id={d})
         AND NOT EXISTS(SELECT FROM lines WHERE depot_id={d})
         AND NOT EXISTS(SELECT FROM transfers WHERE depot_id={d})
+        AND NOT EXISTS(SELECT FROM road_versions WHERE depot_id={d})
         AND NOT EXISTS(SELECT FROM tariffs WHERE depot_id={d})
         AND NOT EXISTS(SELECT FROM training_sessions WHERE depot_id={d})
         AND NOT EXISTS(SELECT FROM qualification_rules WHERE depot_id={d})

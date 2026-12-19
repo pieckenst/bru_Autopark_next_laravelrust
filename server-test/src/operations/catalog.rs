@@ -67,20 +67,35 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
             destination,
             minutes,
             meters,
+            provenance,
         } => {
             positive(*minutes)?;
             positive(*meters)?;
             ensure(origin != destination, "Нужны разные остановки")?;
+            let evidence = super::network::evidence(provenance.as_ref()).await?;
+            let actor = ctx.uid;
             let pair = db::query!(
-                "INSERT INTO transfers SELECT {d},a.id,b.id,{minutes},{meters} FROM stops a,stops b
-                WHERE a.id={origin} AND b.id={destination} AND a.depot_id={d} AND b.depot_id={d}
-                ON CONFLICT(depot_id,origin,destination) DO UPDATE SET minutes=excluded.minutes,meters=excluded.meters
-                RETURNING jsonb_build_object('origin',origin,'destination',destination)"
+                "INSERT INTO road_versions(depot_id,origin,destination,minutes,meters,starts,provenance,actor)
+                SELECT {d},a.id,b.id,{minutes},{meters},s.service_date,{evidence},{actor}
+                FROM stops a,stops b,shifts s WHERE s.id={sid} AND a.id={origin} AND b.id={destination}
+                  AND a.depot_id={d} AND b.depot_id={d}
+                RETURNING jsonb_build_object('origin',origin,'destination',destination,'version',id)"
             )
             .scalar::<Value>()
             .await?
             .or_abort(422)?;
             return Ok(json!({"transfer":pair}));
+        }
+        DepotRun { yard, verified_only } => {
+            let shift = db::query!("UPDATE shifts SET yard={yard},verified_only={verified_only}
+                WHERE id={sid} AND ({yard}::bigint IS NULL OR EXISTS(SELECT FROM stops WHERE id={yard} AND depot_id={d}))
+                AND NOT EXISTS(SELECT FROM trip_events WHERE shift_id={sid} AND kind='depart') RETURNING id")
+                .scalar::<i64>().await?;
+            ensure(
+                shift.is_some(),
+                "Проверь точку депо. После первого отправления изменить режим нельзя",
+            )?;
+            shift
         }
         Line { code, path, meters } => {
             text(code)?;
@@ -175,8 +190,9 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
         Shift { date, copy } => {
             date_ok(date).await?;
             let new = db::query!(
-                "INSERT INTO shifts(depot_id,service_date,prep)
-                SELECT {d},{date}::text::date,prep FROM shifts WHERE id={sid} ON CONFLICT DO NOTHING RETURNING id"
+                "INSERT INTO shifts(depot_id,service_date,prep,yard,verified_only)
+                SELECT {d},{date}::text::date,prep,CASE WHEN {copy} THEN yard END,{copy} AND verified_only
+                FROM shifts WHERE id={sid} ON CONFLICT DO NOTHING RETURNING id"
             )
             .scalar::<i64>()
             .await?;

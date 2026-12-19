@@ -2252,6 +2252,100 @@ async fn plan_snapshots_keep_their_own_cancellations(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn road_versions_are_directed_dated_and_depot_scoped(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let yard = &b["stops"][0]["id"];
+    let west = &b["stops"][1]["id"];
+    let source = json!({"source":"Учебный замер","retrieved":"2025-03-01","quality":"verified"});
+    let mut road = json!({"type":"transfer","origin":yard,"destination":west,"minutes":7,"meters":2300,
+        "provenance":source});
+    for (field, invalid) in [
+        ("source", " "),
+        ("retrieved", "2025-02-29"),
+        ("retrieved", "9999-12-31"),
+        ("quality", "manual"),
+    ] {
+        let mut bad = road.clone();
+        bad["provenance"][field] = json!(invalid);
+        c.post(bad, 422).await;
+    }
+    let other = db::query!(
+        "WITH d AS (INSERT INTO depots(name) VALUES('Другой') RETURNING id)
+        INSERT INTO stops(depot_id,name) SELECT id,'Чужая' FROM d RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let mut foreign = road.clone();
+    foreign["destination"] = json!(other);
+    c.post(foreign, 422).await;
+    c.post(json!({"type":"depot_run","yard":other,"verified_only":true}), 422)
+        .await;
+    let original = c.sid;
+    let first = c.ok(road.clone()).await;
+    let sid = c.ok(json!({"type":"shift","date":"2098-01-03","copy":false})).await;
+    c.sid = sid["id"].as_i64().unwrap();
+    road["meters"] = json!(3100);
+    c.ok(road.clone()).await;
+    road["meters"] = json!(3200);
+    c.ok(road).await;
+    let matrix = |board: &Value, a: &Value, z: &Value| {
+        board["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["origin"] == *a && x["destination"] == *z)
+            .unwrap()
+            .clone()
+    };
+    let later = c.board().await;
+    assert_eq!(matrix(&later, yard, west)["meters"], 3200);
+    assert_eq!(matrix(&later, west, yard)["meters"], 3000);
+    assert!(matrix(&later, west, yard)["provenance"].is_null());
+    c.sid = original;
+    let before = matrix(&c.board().await, yard, west);
+    assert_eq!(before["version"], first["transfer"]["version"]);
+    assert_eq!(before["meters"], 2300);
+    assert_eq!(before["provenance"], source);
+    Ok(())
+}
+
+#[laravel::test]
+async fn coordinates_and_versioned_lines_keep_their_source(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let source = json!({"source":"Синтетический пример","retrieved":"2025-01-01","quality":"estimate"});
+    let mut stop = json!({"action":"stop","stop":b["stops"][0]["id"],"code":"D","provenance":source});
+    c.post(network(stop.clone()), 422).await;
+    stop["latitude"] = json!(1.0);
+    stop["longitude"] = json!(2.0);
+    c.ok(network(stop)).await;
+    let mut edition = json!({"action":"edition","line":b["lines"][0]["id"],"starts":b["date"],"ends":b["date"],
+        "detour":false,"reason":"Проверка","meters":12000,"points":[],
+        "geometry":{"type":"LineString","coordinates":[[2,1],[3,4]]}});
+    c.post(network(edition.clone()), 422).await;
+    edition["provenance"] = source.clone();
+    for path in [
+        json!([[2, 1]]),
+        json!([[2, 1], [181, 0]]),
+        json!([[2, 1], [3, 91]]),
+        json!([[2, 1], [2, 1]]),
+    ] {
+        let mut bad = edition.clone();
+        bad["geometry"]["coordinates"] = path;
+        c.post(network(bad), 422).await;
+    }
+    c.ok(network(edition)).await;
+    let b = c.board().await;
+    assert_eq!(b["stops"][0]["provenance"], source);
+    let stored = &b["network"]["editions"][0];
+    assert_eq!(stored["provenance"], source);
+    assert_eq!(stored["geometry"]["coordinates"][1][0].as_f64(), Some(3.0));
+    Ok(())
+}
+
+#[laravel::test]
 async fn extension_routing_freezes_distance_and_checks_offset(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;
     let b = c.board().await;

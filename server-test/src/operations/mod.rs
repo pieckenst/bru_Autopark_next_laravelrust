@@ -175,6 +175,12 @@ pub enum Command {
         destination: i64,
         minutes: i64,
         meters: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provenance: Option<crate::planning::Provenance>,
+    },
+    DepotRun {
+        yard: Option<i64>,
+        verified_only: bool,
     },
     Line {
         code: String,
