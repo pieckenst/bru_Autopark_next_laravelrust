@@ -50,6 +50,49 @@ export function encodeSet({ manifest, checksum, features }: Bundle, type: FileKi
     return rows.map((row) => row.map((v) => '"' + v.replaceAll('"', '""') + '"').join(',')).join('\r\n');
 }
 
+function coordinate(p: unknown) {
+    return (
+        Array.isArray(p) &&
+        p.length === 2 &&
+        Number.isFinite(p[0]) &&
+        Number.isFinite(p[1]) &&
+        Math.abs(p[0]) <= 180 &&
+        Math.abs(p[1]) <= 90
+    );
+}
+function validateFeature(kind: Layer, f: Feature) {
+    const g = f.geometry as { type?: string; coordinates?: unknown } | null;
+    const points = g?.coordinates;
+    if (kind === 'stops') {
+        if (g?.type !== 'Point' || !coordinate(points)) throw new Error('Нужна точка WGS84 в порядке долгота, широта.');
+    } else if (kind === 'matrix' || kind === 'routes') {
+        if (
+            g?.type !== 'LineString' ||
+            !Array.isArray(points) ||
+            points.length < 2 ||
+            points.length > 2000 ||
+            !points.every(coordinate) ||
+            !points.some((p) => p[0] !== points[0][0] || p[1] !== points[0][1])
+        )
+            throw new Error('Проверь точки линии WGS84 в порядке долгота, широта.');
+        if (
+            kind === 'routes' &&
+            (!Array.isArray(f.path) ||
+                f.path.length < 2 ||
+                f.path.length > 150 ||
+                !f.path.every((p) => typeof p === 'string' && p.trim()) ||
+                !Array.isArray(f.points) ||
+                f.points.length !== f.path.length - 2 ||
+                typeof f.duration_min !== 'number' ||
+                !Number.isInteger(f.duration_min) ||
+                f.duration_min < 1 ||
+                f.duration_min > 2880 ||
+                f.duration_min <= (f.points.at(-1)?.departure ?? 0))
+        )
+            throw new Error('Проверь платформы и время прибытия на конечную.');
+    } else if (g != null) throw new Error('В этом слое геометрия должна отсутствовать.');
+}
+
 // Each CSV payload is one JSON record. Its embedded CR/LF characters are JSON escapes.
 export function decodeSet(source: string): Bundle {
     const raw = source.replace(/^\uFEFF/, '').trim();
@@ -57,9 +100,21 @@ export function decodeSet(source: string): Bundle {
     if (raw.startsWith('{')) {
         data = JSON.parse(raw);
         if (data.type === 'FeatureCollection') {
+            if (!Array.isArray(data.features)) throw new Error('В GeoJSON нужен массив объектов features.');
             data.features = data.features.map(
                 (f: { type: string; id: string; geometry: unknown; properties: object }) => {
-                    if (f.type !== 'Feature' || !f.properties || 'geometry' in f.properties || 'id' in f.properties)
+                    if (
+                        !f ||
+                        typeof f !== 'object' ||
+                        Array.isArray(f) ||
+                        f.type !== 'Feature' ||
+                        !Object.hasOwn(f, 'geometry') ||
+                        !f.properties ||
+                        typeof f.properties !== 'object' ||
+                        Array.isArray(f.properties) ||
+                        'geometry' in f.properties ||
+                        'id' in f.properties
+                    )
                         throw new Error('Проверь свойства GeoJSON.');
                     return { ...f.properties, id: f.id, ...(f.geometry == null ? {} : { geometry: f.geometry }) };
                 },
@@ -89,6 +144,7 @@ export function decodeSet(source: string): Bundle {
         !data.features.every((f: Feature) => typeof f?.id === 'string')
     )
         throw new Error('Проверь манифест формата 1 и список объектов.');
+    for (const f of data.features) validateFeature(meta.kind, f);
     return { manifest: meta, checksum: data.checksum, features: data.features };
 }
 
@@ -100,4 +156,30 @@ export function exportSet(bundle: Bundle, type: FileKind) {
     link.download = bundle.manifest.kind + '-' + bundle.manifest.version.replace(/[^\p{L}\d_.-]/gu, '_') + '.' + type;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+const encoder = new TextEncoder();
+async function checksumOf(text: string) {
+    const hash = await crypto.subtle.digest('SHA-256', encoder.encode(text));
+    return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+export async function uploadParts(
+    pack: Bundle,
+    send: (part: { bundle: string; part: number; total: number; chunk: string; signature: string }) => Promise<void>,
+) {
+    if (!globalThis.crypto?.subtle)
+        throw new Error('Для проверки контрольной суммы открой систему по HTTPS или на локальном компьютере.');
+    const text = JSON.stringify(pack);
+    const bytes = encoder.encode(text);
+    const size = 500000;
+    const total = Math.ceil(bytes.length / size);
+    if (total > 48) throw new Error('Пакет превышает 24 МБ после преобразования в JSON.');
+    const bundle = await checksumOf(text);
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    for (let i = 0; i < total; i++) {
+        const chunk = decoder.decode(bytes.subarray(i * size, (i + 1) * size), { stream: i < total - 1 });
+        await send({ bundle, part: i + 1, total, chunk, signature: await checksumOf(chunk) });
+    }
+    return bundle;
 }

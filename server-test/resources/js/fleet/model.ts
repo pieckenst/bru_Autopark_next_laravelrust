@@ -86,7 +86,7 @@ type Alternatives = Pick<Board, 'yard' | 'verified_only'> & {
 };
 type Item = { id: number; name: string };
 export type TimetableTemplate = {
-    geo_set?: number | null;
+    geo_set?: number | null; periods?: {starts:string;ends:string}[];
     id: number;
     line_id: number;
     label: string;

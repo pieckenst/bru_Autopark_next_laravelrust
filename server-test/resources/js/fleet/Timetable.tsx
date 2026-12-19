@@ -219,7 +219,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
                                     </td>
                                     <td data-label="Дни">{weekdaysLabel(t.weekdays)}</td>
                                     <td data-label="Период">
-                                        {date(t.first_date)} — {t.last_date ? date(t.last_date) : 'без окончания'}
+                                        {t.periods?.length?t.periods.map(p=>date(p.starts)+' — '+date(p.ends)).join(', '):date(t.first_date)+' — '+(t.last_date ? date(t.last_date) : 'без окончания')}
                                     </td>
                                     <td data-label="Исключения">
                                         {t.exceptions.length ? (

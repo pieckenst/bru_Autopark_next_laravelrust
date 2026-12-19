@@ -23,6 +23,8 @@ import { day, Grid, optional, Search } from './office/shared';
 type Point = { stop: number; arrival: number; departure: number; meters: number };
 type Edition = {
     geo_set?: number | null;
+    duration_min?: number | null;
+    periods?: { starts: string; ends: string }[];
     state?: string | null;
     id: number;
     line_id: number;
@@ -438,6 +440,16 @@ export function TripPath({ b, t }: { b: Register; t: Trip }) {
                 {edition.detour ? 'Объезд' : 'Версия'} №{edition.id} · {km(t.meters)}
             </summary>
             <p>{edition.reason}</p>
+            <p>
+                До конечной по расчёту ·{' '}
+                {edition.duration_min == null
+                    ? 'Нет данных'
+                    : edition.duration_min + ' мин · ' + clock(t.start_min + edition.duration_min)}
+            </p>
+            <p>
+                По расписанию · {t.end_min - t.start_min} мин · Фактически ·{' '}
+                {t.arrived != null && t.departed != null ? t.arrived - t.departed + ' мин' : 'Нет данных'}
+            </p>
             <small>{sourceLabel(edition.provenance)}</small>
             {edition.geometry && <RouteShape shape={edition.geometry} />}
             <p>
@@ -486,9 +498,11 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                 head={['Номер', 'Срок', 'Вид', 'Путь', 'Длина', 'Основание']}
                 rows={editions.map((e) => [
                     e.id,
-                    date(e.starts) + ' — ' + date(e.ends),
+                    e.periods?.length
+                        ? e.periods.map((p) => date(p.starts) + ' — ' + date(p.ends)).join(', ')
+                        : date(e.starts) + ' — ' + date(e.ends),
                     e.geo_set
-                        ? 'Набор №' + e.geo_set + ' · ' + (e.state === 'active' ? 'Действует' : 'Архив')
+                        ? 'Набор №' + e.geo_set + ' · ' + (e.state === 'active' ? 'Опубликован' : 'Архив')
                         : e.detour
                           ? 'Объезд'
                           : 'Обычный',
@@ -500,6 +514,7 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                     (e.provenance?.quality === 'estimate' ? '≈ ' : '') + km(e.meters),
                     <div>
                         {e.reason}
+                        <small>До конечной · {e.duration_min == null ? 'Нет данных' : e.duration_min + ' мин'}</small>
                         <small>{sourceLabel(e.provenance)}</small>
                         {e.geometry && <RouteShape shape={e.geometry} />}
                     </div>,
@@ -568,6 +583,7 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                                         day('ends', 'По дату включительно', b.date),
                                         check('detour', 'Временный объезд'),
                                         num('meters', 'Протяжённость, м', line.meters),
+                                        { ...num('duration_min', 'Расчётное время до конечной, мин'), optional: true },
                                         field('reason', 'Основание'),
                                         {
                                             name: 'geometry',

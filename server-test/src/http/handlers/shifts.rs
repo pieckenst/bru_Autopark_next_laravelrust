@@ -51,7 +51,7 @@ pub async fn dataset(
         FROM shifts s JOIN live_access l ON l.depot_id=s.depot_id
         JOIN geo_sets g ON g.depot_id=s.depot_id AND g.id={id}
         LEFT JOIN geo_sets old ON old.depot_id=g.depot_id AND old.kind=g.kind
-            AND CASE WHEN {against}::bigint IS NULL THEN old.state='active' ELSE old.id={against} END
+            AND CASE WHEN {against}::bigint IS NULL THEN old.coverage @> s.service_date ELSE old.id={against} END
         WHERE s.id={sid} AND l.user_id={uid} AND (l.role='admin' OR 'catalog'=ANY(l.permissions))
             AND ({against}::bigint IS NULL OR old.id IS NOT NULL)"
     )

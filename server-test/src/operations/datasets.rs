@@ -4,6 +4,16 @@ use std::collections::HashSet;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
+    Upload {
+        bundle: String,
+        part: i64,
+        total: i64,
+        chunk: String,
+        signature: String,
+    },
+    Complete {
+        bundle: String,
+    },
     Import {
         manifest: Value,
         features: Vec<Value>,
@@ -32,7 +42,7 @@ pub enum Change {
 impl Change {
     pub fn permission(&self) -> &'static str {
         match self {
-            Self::Import { .. } | Self::Check { .. } => "catalog",
+            Self::Upload { .. } | Self::Complete { .. } | Self::Import { .. } | Self::Check { .. } => "catalog",
             _ => "admin",
         }
     }
@@ -47,12 +57,17 @@ impl Change {
 
 // Audit and idempotency keys identify the request without keeping a second copy of the geometry.
 pub(super) async fn audit(payload: &Value) -> laravel::Result<Value> {
+    ensure(
+        serde_json::to_vec(payload)?.len() <= 1_500_000,
+        "Операция превышает 1,5 МБ. Используй загрузку частями",
+    )?;
     let digest = db::query!("SELECT encode(sha256(convert_to({payload}::jsonb::text,'UTF8')),'hex')")
         .scalar::<String>()
         .await?
         .or_abort(500)?;
     let mut compact = payload.clone();
     if let Some(obj) = compact["change"].as_object_mut() {
+        obj.remove("chunk");
         obj.remove("features");
         obj.remove("manifest");
         obj.insert("digest".into(), json!(digest));
@@ -95,6 +110,10 @@ fn structure(kind: &str, f: &Value) -> laravel::Result<()> {
     }
     if kind == "routes" {
         ensure(
+            f["duration_min"].as_i64().is_some_and(|m| (1..=2880).contains(&m)),
+            "Укажи полную продолжительность до конечной, от 1 до 2880 минут",
+        )?;
+        ensure(
             f["path"]
                 .as_array()
                 .is_some_and(|p| (2..=150).contains(&p.len()) && p.iter().all(Value::is_string))
@@ -110,7 +129,7 @@ fn structure(kind: &str, f: &Value) -> laravel::Result<()> {
     }
     let numeric: &[&str] = match kind {
         "stops" => &["stop"],
-        "routes" => &["line", "meters"],
+        "routes" => &["line", "meters", "duration_min"],
         "schedules" => &["line", "start", "end", "demand", "fare", "weekdays"],
         "matrix" => &["seconds", "meters"],
         "depots" => &["yard"],
@@ -167,8 +186,8 @@ async fn load(
         }
     }
     ensure(
-        !features.is_empty() && features.len() <= 5000,
-        "В наборе должно быть от 1 до 5000 объектов",
+        !features.is_empty() && features.len() <= 25000,
+        "В наборе должно быть от 1 до 25000 объектов",
     )?;
     let mut ids = HashSet::new();
     for f in features {
@@ -187,40 +206,45 @@ async fn load(
     Ok(json!({"dataset":id}))
 }
 
-// A road shape must visit the declared stop positions in order. Never snap to the
-// opposite platform or infer a missing section from the coordinates.
-async fn validate_positions(id: i64, issues: &mut Value) -> laravel::Result<()> {
-    let rows = db::query!("SELECT to_jsonb(ARRAY(SELECT jsonb_build_object('id',f.key,'shape',f.body->'geometry'->'coordinates',
-        'verified',g.manifest->>'quality'='verified' AND a.manifest->>'quality'<>'verified',
-        'positions',ARRAY(SELECT p.body->'geometry'->'coordinates'
-            FROM jsonb_array_elements_text(CASE WHEN g.kind='routes' THEN f.body->'path' ELSE jsonb_build_array(f.body->'from',f.body->'to') END)
-                WITH ORDINALITY point(key,n)
-            JOIN geo_features p ON p.dataset=a.id AND p.key=point.key ORDER BY point.n))
-        FROM geo_sets g JOIN geo_features f ON f.dataset=g.id JOIN geo_sets a ON a.depot_id=g.depot_id AND a.kind='stops' AND a.state='active'
-        WHERE g.id={id} AND g.kind IN ('matrix','routes')))")
-        .scalar::<Value>().await?.or_abort(500)?;
-    for row in rows.as_array().or_abort(500)? {
-        let shape = row["shape"].as_array().or_abort(422)?;
-        let points = row["positions"].as_array().or_abort(422)?;
-        let mut path = shape.iter();
-        let same = |a: &Value, b: &Value| a[0].as_f64() == b[0].as_f64() && a[1].as_f64() == b[1].as_f64();
-        let valid = points.len() >= 2
-            && same(&points[0], &shape[0])
-            && same(points.last().unwrap(), shape.last().unwrap())
-            && points.iter().all(|p| path.any(|v| same(p, v)));
-        let problem = if !valid {
-            "Трасса должна проходить через позиции остановок по порядку, включая начало и конец"
-        } else if row["verified"] == true {
-            "Для проверенной трассы нужны проверенные позиции"
-        } else {
-            continue;
-        };
-        issues
-            .as_array_mut()
-            .or_abort(500)?
-            .push(json!({"id":row["id"],"problem":problem}));
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    manifest: Value,
+    checksum: Option<String>,
+    features: Vec<Value>,
+}
+
+async fn complete(ctx: &Context, bundle: &str) -> laravel::Result<Value> {
+    let d = ctx.depot;
+    let uid = ctx.uid;
+    if let Some(id) = db::query!(
+        "SELECT dataset FROM geo_uploads WHERE depot_id={d} AND actor={uid} AND bundle={bundle} AND dataset IS NOT NULL"
+    )
+    .scalar::<i64>()
+    .await?
+    {
+        return Ok(json!({"dataset":id}));
     }
-    Ok(())
+    let body = db::query!("SELECT coalesce(geo_assemble({d},{uid},{bundle}),'')")
+        .scalar::<String>()
+        .await?
+        .or_abort(500)?;
+    ensure(
+        !body.is_empty(),
+        "Не все части получены или контрольная сумма пакета не совпадает",
+    )?;
+    let Ok(data) = serde_json::from_str::<Bundle>(&body) else {
+        laravel::abort!(422, "Проверь структуру пакета")
+    };
+    let result = load(ctx, &data.manifest, &data.features, &data.checksum).await?;
+    let id = result["dataset"].as_i64().or_abort(500)?;
+    db::query!("UPDATE geo_uploads SET dataset={id} WHERE depot_id={d} AND actor={uid} AND bundle={bundle}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM geo_parts WHERE depot_id={d} AND actor={uid} AND bundle={bundle}")
+        .delete()
+        .await?;
+    Ok(result)
 }
 
 pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Value> {
@@ -228,6 +252,23 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
     let d = ctx.depot;
     let uid = ctx.uid;
     let (id, allowed, next): (&i64, &[&str], &str) = match change {
+        Upload {
+            bundle,
+            part,
+            total,
+            chunk,
+            signature,
+        } => {
+            ensure(
+                db::query!("SELECT geo_stage({d},{uid},{bundle},{part},{total},{chunk},{signature})")
+                    .scalar::<bool>()
+                    .await?
+                    == Some(true),
+                "Проверь номер, размер, контрольную сумму части и лимит открытых пакетов",
+            )?;
+            return Ok(json!({"received":part,"total":total}));
+        }
+        Complete { bundle } => return complete(ctx, bundle).await,
         Import {
             manifest,
             features,
@@ -250,21 +291,16 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
     )?;
     let mut issues = json!([]);
     if next == "archived" {
-        let safe=db::query!("SELECT kind<>'stops' OR NOT EXISTS(
-            SELECT 1 FROM geo_sets g WHERE g.depot_id={d} AND g.state='active' AND g.kind IN ('routes','matrix','depots','restrictions'))
-            FROM geo_sets WHERE id={id}").scalar::<bool>().await?;
-        ensure(safe == Some(true), "Сначала архивируй зависимые слои")?;
-        db::query!("UPDATE timetable_templates SET active=false WHERE geo_set={id}")
-            .update()
-            .await?;
+        ensure(
+            db::query!("SELECT geo_retire({id},{uid})").scalar::<bool>().await? == Some(true),
+            "Сначала архивируй зависимые слои на этот период",
+        )?;
+        return Ok(json!({"dataset":id,"state":next,"issues":issues}));
     } else if next != "rejected" {
         issues = db::query!("SELECT geo_issues({id})")
             .scalar::<Value>()
             .await?
             .or_abort(500)?;
-        if issues.as_array().is_some_and(Vec::is_empty) {
-            validate_positions(*id, &mut issues).await?;
-        }
         let valid = issues.as_array().is_some_and(Vec::is_empty);
         ensure(
             valid || next == "checked",
@@ -276,26 +312,10 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
         }
     }
     if next == "active" {
-        if current == "checked" {
-            db::query!("INSERT INTO geo_events(dataset,actor,state) VALUES({id},{uid},'approved')")
-                .insert()
-                .await?;
-        }
         let compatible = db::query!("SELECT geo_publish({id},{uid})").scalar::<bool>().await?;
         ensure(
             compatible == Some(true),
             "Версия несовместима с действующими наборами. Проверь платформы и даты",
-        )?;
-        let unsafe_downgrade = db::query!(
-            "SELECT EXISTS(SELECT FROM geo_sets s JOIN geo_sets g ON g.depot_id=s.depot_id
-           WHERE s.id={id} AND s.kind='stops' AND s.manifest->>'quality'='estimate'
-           AND g.kind IN ('matrix','routes') AND g.state='active' AND g.manifest->>'quality'='verified')"
-        )
-        .scalar::<bool>()
-        .await?;
-        ensure(
-            unsafe_downgrade == Some(false),
-            "Сначала архивируй наборы с проверенными трассами",
         )?;
     } else {
         db::query!("UPDATE geo_sets SET state={next} WHERE id={id}")

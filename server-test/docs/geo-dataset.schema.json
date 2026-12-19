@@ -61,7 +61,7 @@
         "features": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 5000,
+            "maxItems": 25000,
             "items": {
                 "type": "object",
                 "required": ["id"],
@@ -177,7 +177,7 @@
                 "properties": {
                     "features": {
                         "items": {
-                            "required": ["line", "path", "points", "meters", "geometry"],
+                            "required": ["line", "path", "points", "meters", "geometry", "duration_min"],
                             "properties": {
                                 "line": {
                                     "$ref": "#/$defs/positive"
@@ -216,6 +216,11 @@
                                 },
                                 "geometry": {
                                     "$ref": "#/$defs/line"
+                                },
+                                "duration_min": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2880
                                 }
                             }
                         }
@@ -327,6 +332,9 @@
                                 },
                                 "fare": {
                                     "$ref": "#/$defs/positive"
+                                },
+                                "geometry": {
+                                    "type": "null"
                                 }
                             }
                         }
@@ -360,6 +368,9 @@
                                 },
                                 "to": {
                                     "$ref": "#/$defs/text"
+                                },
+                                "geometry": {
+                                    "type": "null"
                                 }
                             }
                         }
@@ -393,6 +404,9 @@
                                 },
                                 "reason": {
                                     "$ref": "#/$defs/text"
+                                },
+                                "geometry": {
+                                    "type": "null"
                                 }
                             }
                         }

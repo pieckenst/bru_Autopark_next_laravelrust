@@ -71,6 +71,8 @@ pub enum Change {
         meters: i64,
         points: Vec<Point>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        duration_min: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         provenance: Option<Provenance>,
         #[serde(skip_serializing_if = "Option::is_none")]
         geometry: Option<Geometry>,
@@ -188,6 +190,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             reason,
             meters,
             points,
+            duration_min,
             geometry,
             provenance,
         } => {
@@ -232,9 +235,13 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
                 (last, offset, distance) = (p.stop, p.departure, p.meters);
             }
             ensure(endpoints[1] != last, "Повтор конечной остановки")?;
+            ensure(
+                duration_min.is_none_or(|m| m > offset && m <= 2880),
+                "Прибытие на конечную должно быть позже последней промежуточной остановки",
+            )?;
             let nodes = json!(points);
-            db::query!("INSERT INTO route_editions(depot_id,line_id,actor,starts,ends,detour,reason,meters,points,last_offset,provenance,geometry)
-                SELECT {d},{line},{uid},{starts}::text::date,{ends}::text::date,{detour},{reason},{meters},{nodes},{offset},{source},{shape}
+            db::query!("INSERT INTO route_editions(depot_id,line_id,actor,starts,ends,detour,reason,meters,points,last_offset,duration_min,provenance,geometry)
+                SELECT {d},{line},{uid},{starts}::text::date,{ends}::text::date,{detour},{reason},{meters},{nodes},{offset},{duration_min},{source},{shape}
                 WHERE NOT EXISTS(SELECT FROM jsonb_to_recordset({nodes}) p(stop bigint)
                    LEFT JOIN stops s ON s.id=p.stop AND s.depot_id={d} WHERE s.id IS NULL)
                 ON CONFLICT DO NOTHING RETURNING id").scalar::<i64>().await?

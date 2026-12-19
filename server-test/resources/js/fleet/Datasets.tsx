@@ -1,7 +1,16 @@
 import { useState, useEffect } from 'react';
 import { Upload, Download } from 'lucide-react';
 import { api, date, request, type Tools } from './model';
-import { layers, decodeSet, exportSet, type Bundle, type Feature, type Layer, type Manifest } from './datasetFiles';
+import {
+    uploadParts,
+    layers,
+    decodeSet,
+    exportSet,
+    type Bundle,
+    type Feature,
+    type Layer,
+    type Manifest,
+} from './datasetFiles';
 import { RouteShape, type Shape } from './Geography';
 import { usePage } from './usePage';
 
@@ -9,7 +18,7 @@ const states = {
     loaded: 'Загружен',
     checked: 'Проверен',
     approved: 'Утверждён',
-    active: 'Действует',
+    active: 'Опубликован',
     archived: 'Архивный',
     rejected: 'Отклонён',
 };
@@ -18,10 +27,11 @@ export type Dataset = {
     id: number;
     manifest: Manifest;
     state: Status;
+    periods?: { starts: string; ends: string }[];
     count: number;
     checksum: string;
     validation?: { at: string; issues: { id: string; problem: string }[] } | null;
-    history: { state: Status; actor: number; at: string }[];
+    history: { state: Status; coverage?: string | null; actor: number; at: string }[];
 };
 type Diff = { id: string; before: Feature | null; after: Feature | null };
 type Preview = Bundle & { against: number | null; changes: Diff[] };
@@ -123,7 +133,7 @@ function Inspection({ b, open, item }: Tools & { item: Dataset }) {
     const reference =
         against ||
         String(
-            peers.find((x) => x.state === 'active')?.id ??
+            peers.find((x) => x.periods?.some((p) => p.starts <= m.starts && m.starts <= p.ends))?.id ??
                 peers.find((x) => x.state === 'archived')?.id ??
                 peers[0]?.id ??
                 '',
@@ -156,7 +166,11 @@ function Inspection({ b, open, item }: Tools & { item: Dataset }) {
                         ' · ' +
                         m.version +
                         (action === 'activate' || action === 'restore'
-                            ? ' — заменит действующий набор этого слоя. Утверждённые планы сохранятся.'
+                            ? ' — заменит данные слоя только в период с ' +
+                              date(m.starts) +
+                              ' по ' +
+                              date(m.ends) +
+                              '. Утверждённые планы сохранятся.'
                             : ''),
                 )
             }
@@ -181,13 +195,20 @@ function Inspection({ b, open, item }: Tools & { item: Dataset }) {
             <p>
                 {date(m.starts)} — {date(m.ends)} · {m.license}
             </p>
+            {item.periods?.map((p) => (
+                <p key={p.starts}>
+                    Действует с {date(p.starts)} по {date(p.ends)}{' '}
+                    {p.starts <= b.date && b.date <= p.ends ? '· на дату смены' : ''}
+                </p>
+            ))}
             <details>
                 <summary>Манифест и история</summary>
                 <p>SHA-256 · {item.checksum}</p>
                 <pre>{JSON.stringify(m, null, 2)}</pre>
                 {item.history.map((h, i) => (
                     <p key={i}>
-                        {new Date(h.at).toLocaleString('ru')} · {states[h.state]} · сотрудник №{h.actor}
+                        {new Date(h.at).toLocaleString('ru')} · {states[h.state]} · сотрудник №{h.actor}{' '}
+                        {h.coverage && <small>{h.coverage}</small>}
                     </p>
                 ))}
             </details>
@@ -255,16 +276,49 @@ export function Datasets({ b, open }: Tools) {
     const [filter, choose] = useState<Layer | ''>('');
     const [id, select] = useState<number>();
     const [error, warn] = useState('');
+    const [pending, prepare] = useState<Bundle>();
+    const [progress, track] = useState('');
+    async function upload(pack: Bundle) {
+        warn('');
+        track('Проверка контрольной суммы…');
+        try {
+            const bundle = await uploadParts(pack, async (part) => {
+                track('Загрузка части ' + part.part + ' из ' + part.total);
+                await request(api + '/' + b.id + '/operations', {
+                    key: crypto.randomUUID(),
+                    revision: b.revision,
+                    command: { type: 'dataset', change: { action: 'upload', ...part } },
+                });
+            });
+            prepare(undefined);
+            open(
+                'Собрать версию',
+                { type: 'dataset', change: { action: 'complete', bundle } },
+                [],
+                pack.manifest.version +
+                    ' · При сборке проверяются все части и общая контрольная сумма. Публикация выполняется отдельно.',
+            );
+        } catch (e) {
+            warn((e as Error).message);
+        } finally {
+            track('');
+        }
+    }
     const entries = (b.datasets ?? []).filter((x) => !filter || x.manifest.kind === filter);
     const current = entries.find((x) => x.id === id) ?? entries[0];
     async function read(file: File) {
         warn('');
         try {
-            if (file.size > 1500000) throw new Error('Размер файла превышает 1,5 МБ.');
+            prepare(undefined);
+            if (file.size > 24000000) throw new Error('Размер файла превышает 24 МБ.');
             const pack = decodeSet(await file.text());
             const m = pack.manifest;
             choose(m.kind);
             select(undefined);
+            if (new TextEncoder().encode(JSON.stringify(pack)).length > 1400000) {
+                prepare(pack);
+                return;
+            }
             open(
                 'Загрузить версию',
                 { type: 'dataset', change: { action: 'import', ...pack } },
@@ -290,6 +344,7 @@ export function Datasets({ b, open }: Tools) {
                     <Upload />
                     Загрузить версию
                     <input
+                        disabled={!!progress}
                         aria-label="Файл набора"
                         type="file"
                         accept=".json,.geojson,.csv"
@@ -301,7 +356,21 @@ export function Datasets({ b, open }: Tools) {
                     />
                 </label>
             </div>
-            <p>JSON, GeoJSON или CSV с манифестом · до 1,5 МБ. Утверждение и восстановление доступны администратору.</p>
+            <p>
+                JSON, GeoJSON или CSV с манифестом · до 24 МБ с передачей частями. Утверждение и восстановление доступны
+                администратору.
+            </p>
+            {pending && (
+                <div className="panel">
+                    <h2>
+                        {pending.manifest.version} · {pending.features.length} объектов
+                    </h2>
+                    <p>{pending.manifest.source} · Части без сборки удаляются при следующей загрузке через сутки.</p>
+                    <button disabled={!!progress} onClick={() => void upload(pending)}>
+                        {progress || 'Передать пакет частями'}
+                    </button>
+                </div>
+            )}
             {error && <p role="alert">{error}</p>}
             <div className="geo-registry">
                 <section className="panel">
@@ -332,7 +401,11 @@ export function Datasets({ b, open }: Tools) {
                             <strong>{x.manifest.version}</strong>
                             <span>{layers[x.manifest.kind]}</span>
                             <small>
-                                №{x.id} · {states[x.state]} · {date(x.manifest.starts)}
+                                №{x.id} ·{' '}
+                                {x.periods?.some((p) => p.starts <= b.date && b.date <= p.ends)
+                                    ? 'Действует на дату смены'
+                                    : states[x.state]}{' '}
+                                · {date(x.manifest.starts)}
                             </small>
                         </button>
                     ))}

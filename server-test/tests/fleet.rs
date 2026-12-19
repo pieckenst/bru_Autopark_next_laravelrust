@@ -318,12 +318,20 @@ async fn dataset_direction_gates_restrictions_and_frozen_schedule(app: Applicati
         geo_import(
             "routes",
             version,
-            json!([{"id":"out","line":line,"meters":m,
+            json!([{"id":"out","line":line,"meters":m,"duration_min":35,
         "path":["west","center","east"],"points":[{"stop":middle,"arrival":5,"departure":6,"meters":3000}],
         "geometry":{"type":"LineString","coordinates":[[11,20],[13,20],[12,20]]}}]),
         )
     };
     let r1 = publish_geo(&mut c, route("t1", 9100)).await;
+    let short = geo_import(
+        "schedules",
+        "too-short",
+        json!([{"id":"slot","line":line,"label":"S1","start":1430,"end":1464,"weekdays":127,"demand":20,"fare":100}]),
+    );
+    let wrong = c.ok(short).await["dataset"].as_i64().unwrap();
+    c.ok(geo_step(wrong, "check")).await;
+    c.post(geo_step(wrong, "activate"), 422).await;
     let sch = publish_geo(
         &mut c,
         geo_import(
@@ -3379,5 +3387,171 @@ async fn legacy_initial_alias_creates_the_park(app: Application) -> laravel::Res
             .as_deref(),
         Some("Автопарк №1")
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn geographic_calendar_keeps_periods_and_failure_is_atomic(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let d = b["depot_id"].as_i64().unwrap();
+    let uid = c.user.id as i64;
+    let mut stops = geo_import("stops", "base", platforms(&b));
+    stops["change"]["manifest"]["quality"] = json!("verified");
+    let base = publish_geo(&mut c, stops.clone()).await;
+    let mut incoming = geo_import(
+        "matrix",
+        "m",
+        json!([{"id":"a","from":"west","to":"east","meters":4000,"seconds":600,"time_basis":"model","geometry":{"type":"LineString","coordinates":[[11,20],[12,20]]}}]),
+    );
+    incoming["change"]["manifest"]["quality"] = json!("verified");
+    let matrix = publish_geo(&mut c, incoming).await;
+    let mut future = stops.clone();
+    future["change"]["manifest"]["version"] = json!("future");
+    future["change"]["manifest"]["starts"] = json!("2030-01-01");
+    future["change"]["manifest"]["ends"] = json!("2030-01-31");
+    let next = publish_geo(&mut c, future).await;
+    let periods=db::query!("SELECT to_jsonb(ARRAY(SELECT g.id FROM (VALUES (date '2029-12-31'),(date '2030-01-01'),(date '2030-01-31'),(date '2030-02-01')) v(day)
+      JOIN geo_sets g ON g.depot_id={d} AND g.kind='stops' AND g.coverage @> v.day ORDER BY v.day))").scalar::<Value>().await?.unwrap();
+    assert_eq!(periods, json!([base, next, next, base]));
+    for day in ["2029-12-31", "2030-01-04", "2030-02-01"] {
+        assert_eq!(db::query!("SELECT count(*) FROM jsonb_array_elements(road_matrix({d},{day}::text::date)) x WHERE (x->>'dataset')::bigint={matrix}").scalar::<i64>().await?,Some(1));
+    }
+    for key in ["direction", "geometry", "quality"] {
+        let mut bad = stops.clone();
+        bad["change"]["manifest"]["version"] = json!(key);
+        if key == "quality" {
+            bad["change"]["manifest"][key] = json!("estimate");
+        } else if key == "geometry" {
+            bad["change"]["features"][1][key]["coordinates"] = json!([11, 21]);
+        } else {
+            bad["change"]["features"][1][key] = json!("Обратное");
+        }
+        let id = c.ok(bad).await["dataset"].as_i64().unwrap();
+        c.ok(geo_step(id, "check")).await;
+        let before = db::query!("SELECT geo_catalog({d})").scalar::<Value>().await?;
+        assert_eq!(
+            db::query!("SELECT geo_publish({id},{uid})").scalar::<bool>().await?,
+            Some(false)
+        );
+        assert_eq!(db::query!("SELECT geo_catalog({d})").scalar::<Value>().await?, before);
+        c.post(geo_step(id, "activate"), 422).await;
+        assert_eq!(db::query!("SELECT geo_catalog({d})").scalar::<Value>().await?, before);
+    }
+    c.ok(geo_step(matrix, "archive")).await;
+    c.ok(geo_step(next, "archive")).await;
+    c.post(geo_step(matrix, "restore"), 422).await;
+    c.ok(geo_step(next, "restore")).await;
+    c.ok(geo_step(matrix, "restore")).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn direct_routes_need_a_terminal_arrival_and_valid_geometry(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    publish_geo(&mut c, geo_import("stops", "p", platforms(&b))).await;
+    let line=db::query!("WITH added AS (INSERT INTO lines(depot_id,code,meters) SELECT id,'DIRECT',1000 FROM depots WHERE demo RETURNING id,depot_id),
+      paths AS (INSERT INTO line_stops SELECT a.depot_id,a.id,row_number() OVER(ORDER BY s.id),s.id FROM added a JOIN stops s ON s.depot_id=a.depot_id WHERE s.name IN ('Западная','Восточная'))
+      SELECT id FROM added").scalar::<i64>().await?.unwrap();
+    let route = geo_import(
+        "routes",
+        "direct",
+        json!([{"id":"d","line":line,"meters":1000,"path":["west","east"],"points":[],"duration_min":14,"geometry":{"type":"LineString","coordinates":[[11,20],[12,20]]}}]),
+    );
+    let mut bad = route.clone();
+    bad["change"]["features"][0]["duration_min"] = Value::Null;
+    c.post(bad, 422).await;
+    publish_geo(&mut c, route).await;
+    assert_eq!(db::query!("SELECT last_offset=0 AND duration_min=14 AND route_fits(line_id,current_date,14) AND NOT route_fits(line_id,current_date,13) FROM route_editions WHERE line_id={line}").scalar::<bool>().await?,Some(true));
+    for g in [
+        json!({}),
+        json!({"coordinates":[[11,20],[12,20]]}),
+        json!({"type":"LineString"}),
+        json!({"type":"LineString","coordinates":[[11,20],[11,20]]}),
+        json!({"type":"LineString","coordinates":[[11,91],[12,20]]}),
+        json!({"type":"LineString","coordinates":[[11,"20"],[12,20]]}),
+    ] {
+        assert_eq!(
+            db::query!("SELECT geo_shape_valid({g},'LineString')")
+                .scalar::<bool>()
+                .await?,
+            Some(false)
+        );
+    }
+    db::transaction(async |tx| {
+        tx.query(
+            "DO $$ BEGIN
+          BEGIN UPDATE route_editions SET geometry='{}'; RAISE EXCEPTION 'invalid geometry accepted';
+          EXCEPTION WHEN check_violation THEN NULL; END;
+          BEGIN UPDATE geo_objects SET body='{}'; RAISE EXCEPTION 'immutable data changed';
+          EXCEPTION WHEN check_violation THEN NULL; END;
+        END $$",
+        )
+        .unprepared()
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+#[laravel::test]
+async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let mut cmd = geo_import("stops", "large", platforms(&b));
+    cmd["change"]["features"][0]["comment"] = json!("я".repeat(780000));
+    c.post(cmd.clone(), 422).await;
+    let mut data = cmd["change"].take();
+    data.as_object_mut().unwrap().remove("action");
+    let payload = data.to_string();
+    async fn digest(s: &str) -> String {
+        db::query!("SELECT encode(sha256(convert_to({s},'UTF8')),'hex')")
+            .scalar::<String>()
+            .await
+            .unwrap()
+            .unwrap()
+    }
+    let bundle = digest(&payload).await;
+    let complete = json!({"type":"dataset","change":{"action":"complete","bundle":bundle}});
+    let mut parts = vec![];
+    let mut tail = payload.as_str();
+    while !tail.is_empty() {
+        let (chunk, rest) = tail.split_at(tail.floor_char_boundary(550000));
+        parts.push(chunk);
+        tail = rest;
+    }
+    for (i, chunk) in parts.iter().enumerate().rev() {
+        let item = json!({"type":"dataset","change":{"action":"upload","bundle":bundle,"total":parts.len(),"part":i+1,"chunk":chunk,"signature":digest(chunk).await}});
+        if i == 1 {
+            let mut bad = item.clone();
+            bad["change"]["signature"] = json!("invalid");
+            c.post(bad, 422).await;
+        }
+        c.ok(item.clone()).await;
+        c.ok(item).await;
+        if i > 0 {
+            c.post(complete.clone(), 422).await;
+            assert_eq!(
+                db::query!("SELECT count(*) FROM geo_sets").scalar::<i64>().await?,
+                Some(0)
+            );
+        }
+    }
+    let id = c.ok(complete.clone()).await["dataset"].as_i64().unwrap();
+    assert_eq!(c.ok(complete).await["dataset"], id);
+    assert_eq!(
+        db::query!("SELECT count(*) FROM geo_parts").scalar::<i64>().await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM operations WHERE payload->'change'->'chunk' IS NOT NULL")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    c.post(geo_step(id, "activate"), 422).await;
+    c.ok(geo_step(id, "check")).await;
+    c.ok(geo_step(id, "activate")).await;
     Ok(())
 }

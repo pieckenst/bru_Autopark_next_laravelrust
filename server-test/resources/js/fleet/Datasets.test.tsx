@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Datasets, type Dataset } from './Datasets';
-import { decodeSet, encodeSet, type Bundle } from './datasetFiles';
+import { uploadParts, decodeSet, encodeSet, type Bundle } from './datasetFiles';
 import type { Board } from './model';
 const pack: Bundle = {
     manifest: {
@@ -27,6 +27,34 @@ describe('Геоданные', () => {
         it('обмен с манифестом и контрольной суммой · ' + format, () => {
             expect(decodeSet('\uFEFF' + encodeSet(pack, format))).toEqual(pack);
         });
+    it('проверяет коллекцию, типы и диапазон координат', () => {
+        for (const features of [null, {}, 'x', [null], [1], [{ type: 'Feature', properties: 'x', geometry: null }]]) {
+            expect(() =>
+                decodeSet(JSON.stringify({ type: 'FeatureCollection', manifest: pack.manifest, features })),
+            ).toThrow(/GeoJSON/);
+        }
+        for (const geometry of [
+            null,
+            {},
+            { type: 'Point' },
+            { type: 'Point', coordinates: [1, 91] },
+            { type: 'Point', coordinates: ['1', 10] },
+            { type: 'LineString', coordinates: [1, 1] },
+        ]) {
+            expect(() => decodeSet(JSON.stringify({ ...pack, features: [{ id: 'p', geometry }] }))).toThrow(/WGS84/);
+        }
+    });
+    it('передаёт UTF-8 по частям без разрыва символов', async () => {
+        const big = { ...pack, features: [{ ...pack.features[0], note: 'Могилёв🚍'.repeat(120000) }] };
+        const parts: string[] = [];
+        const digest = await uploadParts(big, async (p) => {
+            expect(p.signature).toHaveLength(64);
+            expect(p.part).toBe(parts.push(p.chunk));
+        });
+        expect(parts.length).toBeGreaterThan(3);
+        expect(digest).toHaveLength(64);
+        expect(JSON.parse(parts.join(''))).toEqual(big);
+    });
     it('отклоняет файл без манифеста', () => {
         expect(() => decodeSet('{"type":"FeatureCollection","features":[]}')).toThrow();
         expect(() => decodeSet('record,payload\n"feature","{}"')).toThrow();
