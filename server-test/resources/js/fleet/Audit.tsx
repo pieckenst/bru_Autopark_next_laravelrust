@@ -30,6 +30,11 @@ const fields: Record<string, string> = {
     unlink: 'Отвязка личного дела',
     previous_employee_id: 'Прежнее личное дело',
     transfer: 'Перегон',
+    yard: 'Депо',
+    verified_only: 'Только проверенные переезды',
+    provenance: 'Происхождение данных',
+    quality: 'Качество',
+    geometry: 'Геометрия',
     qty: 'Количество',
     price: 'Цена',
     name: 'Название',
@@ -178,6 +183,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
                 origin: () => b.stops.find((s) => s.id === v)?.name,
                 destination: () => b.stops.find((s) => s.id === v)?.name,
                 location: () => b.stops.find((s) => s.id === v)?.name,
+                yard: () => b.stops.find((s) => s.id === v)?.name,
                 bay: () => b.bays.find((x) => x.id === v)?.name,
                 trip: () => b.trips.find((t) => t.id === v)?.label,
                 crew: () => b.crews.find((c) => c.id === v)?.number,
@@ -192,6 +198,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
             return lookup[k]?.() ?? String(v);
         }
         if (typeof v === 'string') {
+            if (k === 'quality') return v === 'verified' ? 'Проверено' : 'Оценка';
             if (k === 'role') return roles[v] ?? v;
             if (k === 'capability') return b.office.capabilities.find((c) => c.code === v)?.label ?? v;
             if (
@@ -216,6 +223,7 @@ export function Audit({ b, data }: { b: Board; data: Record<string, unknown> | n
             return ['method', 'kind', 'status', 'channel', 'mode'].includes(k) ? (names[v] ?? v) : v;
         }
         if (Array.isArray(v)) {
+            if (k === 'coordinates') return String(v.length) + ' точек';
             if (k === 'path') return v.map((id) => b.stops.find((s) => s.id === id)?.name ?? String(id)).join(' → ');
             return v.map((item) => display(k, item)).join('; ');
         }

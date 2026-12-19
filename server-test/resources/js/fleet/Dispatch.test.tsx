@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
 import { Planning } from './Dispatch';
+import { mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';
 import { distanceLabel, mileage, planIndex, sumMileage } from './mileage';
 
@@ -111,6 +112,12 @@ describe('Planning calculation status', () => {
         expect(html).not.toContain('Данные парка изменились после расчёта');
         expect(approvalButtons(html)).toHaveLength(0);
     });
+    it('keeps pre-migration results readable but requires a fresh calculation for approval', () => {
+        const html = render(8, [], { ...calculation, legacy_matrix: true });
+        expect(html).toContain('до обновления матрицы');
+        expect(approvalButtons(html).every((attributes) => attributes.includes('disabled'))).toBe(true);
+        expect(render(8, [plan], { ...calculation, legacy_matrix: true })).toContain('Расчёт утверждён · версия 3');
+    });
 });
 
 describe('Assignment distance', () => {
@@ -171,7 +178,16 @@ describe('Assignment distance', () => {
             mileage({ ...trip, cancelled: 0 }, row),
             mileage(trip, { ...row, crew_id: null }),
         ]);
-        expect(sum).toEqual({ assigned: 2, service: 25134, deadhead: 2355, total: 27489, estimated: false });
+        expect(sum).toEqual({
+            assigned: 2,
+            service: 25134,
+            deadhead: 2355,
+            homebound: 0,
+            minutes: null,
+            total: 27489,
+            estimated: false,
+            uncertain: true,
+        });
         expect(distanceLabel(sum.total)).toBe('27,489 км');
     });
     it('keeps missing lengths unknown and distinguishes a zero transfer', () => {
@@ -194,12 +210,60 @@ describe('Assignment distance', () => {
             assigned: 1,
             service: 16201,
             deadhead: 2354,
+            homebound: 0,
+            minutes: null,
+            uncertain: true,
             total: 18555,
             estimated: false,
         });
         expect(sumMileage(measure([row], null)).total).toBe(18555);
         expect(sumMileage(measure([row], 9)).assigned).toBe(0);
         expect(sumMileage(measure([row])).assigned).toBe(0);
+    });
+    it('counts saved travel once and exports both sources without using the current road matrix', () => {
+        const inbound = {
+            origin: 2,
+            destination: 1,
+            meters: 2354,
+            minutes: 6,
+            provenance: { quality: 'verified', source: 'Замер', retrieved: '2025-01-02' },
+        } as const;
+        const homebound = {
+            origin: 3,
+            destination: 2,
+            meters: 3170,
+            minutes: 9,
+            provenance: { quality: 'estimate', source: 'Модель', retrieved: '2025-01-03' },
+        } as const;
+        const rows = [{ ...row, inbound, homebound }];
+        const b = {
+            ...board,
+            plans: [{ ...plan, rows }],
+            yard: 2,
+            verified_only: true,
+            office: { permissions: ['dispatcher'] },
+            stops: [{ id: 2, name: 'Депо', address: null, code: null, zone: null }],
+        };
+        const measured = planIndex(b)(rows, 3);
+        expect(sumMileage(measured)).toMatchObject({ homebound: 3170, total: 18091, minutes: 15, uncertain: true });
+        const [header, data] = mileageRows(measured);
+        expect(data[header.indexOf('Всего, м')]).toBe(18091);
+        expect(data[header.indexOf('Депо возврата')]).toBe('Депо');
+        expect(data[header.indexOf('Источник подачи')]).toBe('Проверено · Замер · 02.01.2025');
+        expect(data[header.indexOf('Источник возврата')]).toBe('Оценка · Модель · 03.01.2025');
+        const html = renderToStaticMarkup(<Planning b={b} open={() => undefined} />);
+        expect(html).toContain('Выезд и возврат · Депо');
+        expect(html).toContain('≈ 18,091 км');
+        expect(html).toContain('15 мин');
+        expect(html).toContain('Настроить выход');
+        const roads = renderToStaticMarkup(
+            <Planning b={{ ...b, transfers: [inbound, homebound] }} open={() => undefined} />,
+        );
+        expect(roads).toContain('Недостающие прямые переезды · 1');
+        expect(roads).toContain('нет проверки');
+        expect(
+            renderToStaticMarkup(<Planning b={{ ...b, trips: [{ ...trip, departed: 298 }] }} open={() => undefined} />),
+        ).not.toContain('Настроить выход');
     });
     it('renders only the first page in time order but counts the full release', () => {
         const trips = Array.from({ length: 120 }, (_, i) => ({

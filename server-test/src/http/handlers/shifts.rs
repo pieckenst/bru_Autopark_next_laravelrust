@@ -109,7 +109,8 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
                 ORDER BY o.id DESC LIMIT 100
             ) e))
             FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
-            LEFT JOIN LATERAL (SELECT c.id,to_jsonb(c)-'snapshot' AS proposal,
+            LEFT JOIN LATERAL (SELECT c.id,(to_jsonb(c)-'snapshot') || jsonb_build_object(
+                'legacy_matrix', NOT jsonb_exists(c.snapshot,'verified_only')) AS proposal,
                 planning_projection(c.snapshot,a.permissions,a.employee_id) AS projection
                 FROM calculations c WHERE c.shift_id=s.id AND ({calculation}::bigint IS NULL OR c.id={calculation})
                 ORDER BY c.id DESC LIMIT 1) calc ON true

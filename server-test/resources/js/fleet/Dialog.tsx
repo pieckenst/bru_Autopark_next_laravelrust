@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { X, Plus, ChevronRight } from 'lucide-react';
 import { UncertainSave, weekdayNames, type Command, type Field } from './model';
+import { readGeography } from './Geography';
 export type Editor = { title: string; command: Command; fields: Field[]; description?: string; key: string };
 function PathInput({ field }: { field: Field }) {
     const [nodes, setNodes] = useState<number[]>([]);
@@ -57,6 +58,7 @@ function validNewPassword(value: string) {
 function control(f: Field, trip?: string) {
     const props = { name: f.name, required: !f.optional, defaultValue: f.value == null ? undefined : String(f.value) };
     if (f.kind === 'decimal') return <input {...props} type="number" step="any" />;
+    if (f.kind === 'geometry') return <textarea {...props} rows={3} maxLength={100000} spellCheck={false} />;
     if (f.kind === 'path') return <PathInput field={f} />;
     if (f.options)
         return (
@@ -144,6 +146,14 @@ export function Dialog({
         if (!pending) {
             const data = new FormData(e.currentTarget);
             for (const f of fields) cmd[f.name] = value(f, data);
+            if ('geo_source' in cmd) {
+                try {
+                    readGeography(cmd);
+                } catch (err) {
+                    setError((err as Error).message);
+                    return;
+                }
+            }
             if (fields.some((f) => f.kind === 'weekdays' && !cmd[f.name])) {
                 setError('Выбери хотя бы один день недели.');
                 return;

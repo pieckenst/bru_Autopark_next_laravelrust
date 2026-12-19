@@ -30,6 +30,7 @@ body {
 }
 button,
 input,
+textarea,
 select {
     font: inherit;
     border: 1px solid var(--border);
@@ -77,6 +78,7 @@ button.icon {
     background: transparent;
 }
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
 summary:focus-visible {
@@ -91,6 +93,7 @@ label {
     font-size: 13px;
 }
 label input,
+label textarea,
 label select {
     color: var(--ink);
 }
@@ -461,6 +464,18 @@ em {
 }
 .plan-details td:nth-child(2) {
     max-width: 27em;
+}
+.plan-details td:nth-child(5),
+.plan-details details,
+.route-editions td:is(:nth-child(4), :nth-child(6)),
+.road-register td:last-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+    .route-editions td:nth-child(6) {
+        min-width: 175px;
+    }
 }
 @media (min-width: 761px) {
     .plan-details :is(th, td):nth-last-child(-n + 3) {

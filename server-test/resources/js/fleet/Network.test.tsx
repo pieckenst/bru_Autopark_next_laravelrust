@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
+import { readGeography, RouteShape } from './Geography';
 import type { Board, Trip } from './model';
 
 const lines = [
@@ -58,6 +59,45 @@ const b = {
 };
 
 describe('Route register and timetables', () => {
+    it('separates sourced roads from estimates and unknown legacy transfers', () => {
+        const road = { origin: 1, destination: 2, meters: 1300, minutes: 5 };
+        const provenance = { source: 'Учебный пример', retrieved: '2025-01-01', quality: 'verified' } as const;
+        const transfers = [
+            road,
+            { ...road, origin: 2, destination: 1, provenance },
+            { ...road, origin: 3, provenance: { ...provenance, quality: 'estimate' as const } },
+        ];
+        const html = renderToStaticMarkup(<Routes b={{ ...b, transfers }} open={vi.fn()} />);
+        expect(html).toContain('Проверено 1 из 3');
+        expect(html).toContain('Оценка · Учебный пример');
+        expect(html).toContain('Источник не указан');
+        expect(html).toContain('Нет координат');
+    });
+    it('keeps WGS84 longitude first and rejects incomplete provenance or invalid GeoJSON', () => {
+        const shape = {
+            type: 'LineString' as const,
+            coordinates: [
+                [2, 1],
+                [3, 4],
+            ] as [number, number][],
+        };
+        const cmd = {
+            type: 'network',
+            geometry: JSON.stringify(shape),
+            geo_source: 'Модель',
+            geo_date: '2025-01-01',
+            geo_quality: 'estimate',
+        };
+        expect(() => readGeography({ ...cmd, geo_source: '' })).toThrow('источником');
+        expect(() => readGeography({ ...cmd, geometry: '[]' })).toThrow('LineString');
+        readGeography(cmd);
+        expect(cmd).toEqual({
+            type: 'network',
+            geometry: shape,
+            provenance: { source: 'Модель', retrieved: '2025-01-01', quality: 'estimate' },
+        });
+        expect(renderToStaticMarkup(<RouteShape shape={shape} />)).toContain('<polyline');
+    });
     it('lists every route variant and preserves stop order, including routes with no trips', () => {
         expect(orderedVariants(lines).map((l) => l.id)).toEqual([9, 7, 8]);
         const html = renderToStaticMarkup(<Routes b={b} open={vi.fn()} />);

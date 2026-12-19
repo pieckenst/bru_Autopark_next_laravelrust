@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { RouteShape, sourceFields, sourceLabel, type Shape } from './Geography';
 import { matchingDirections, PassengerSchedule, type PassengerData, type PassengerRoute } from './Passenger';
 import {
     type Board,
+    type Provenance,
     type Open,
     type Trip,
     request,
@@ -28,6 +30,8 @@ type Edition = {
     reason: string;
     meters: number;
     points: Point[];
+    geometry?: Shape | null;
+    provenance?: Provenance | null;
 };
 type Direction = PassengerRoute & { external_id: string };
 type Pack = { schema: number; version: string; retrieved: string; routes: Direction[] };
@@ -58,6 +62,7 @@ export function stopForm(s: Stop, open: Open) {
             optional(field('zone', 'Зона', s.zone ?? undefined)),
             optional({ kind: 'decimal', name: 'latitude', label: 'Широта', value: s.latitude ?? undefined }),
             optional({ kind: 'decimal', name: 'longitude', label: 'Долгота', value: s.longitude ?? undefined }),
+            ...sourceFields(false, s.provenance),
             optional(
                 pick(
                     'accessible',
@@ -70,7 +75,7 @@ export function stopForm(s: Stop, open: Open) {
                 ),
             ),
         ],
-        'Координаты WGS84 указываются парой.',
+        'Укажи пару WGS84. Если источник координат неизвестен, оставь все три поля происхождения пустыми.',
     );
 }
 
@@ -431,6 +436,8 @@ export function TripPath({ b, t }: { b: Register; t: Trip }) {
                 {edition.detour ? 'Объезд' : 'Версия'} №{edition.id} · {km(t.meters)}
             </summary>
             <p>{edition.reason}</p>
+            <small>{sourceLabel(edition.provenance)}</small>
+            {edition.geometry && <RouteShape shape={edition.geometry} />}
             <p>
                 {stop(b, t.origin)} · {clock(t.start_min)}
             </p>
@@ -469,7 +476,7 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                 ![p.arrival, p.departure, p.meters].every(Number.isInteger),
         ) || points.at(-1)?.stop === line.path.at(-1);
     return (
-        <section className="panel">
+        <section className="panel route-editions">
             <h2>
                 №{line.code} · вариант {line.variant} · версии пути
             </h2>
@@ -484,8 +491,12 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                         ...e.points.map((p) => stop(b, p.stop) + ' (+' + p.arrival + ' / +' + p.departure + ')'),
                         stop(b, line.path.at(-1)!),
                     ].join(' → '),
-                    km(e.meters),
-                    e.reason,
+                    (e.provenance?.quality === 'estimate' ? '≈ ' : '') + km(e.meters),
+                    <div>
+                        {e.reason}
+                        <small>{sourceLabel(e.provenance)}</small>
+                        {e.geometry && <RouteShape shape={e.geometry} />}
+                    </div>,
                 ])}
             />
             {can(b, 'catalog') && (
@@ -552,8 +563,15 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                                         check('detour', 'Временный объезд'),
                                         num('meters', 'Протяжённость, м', line.meters),
                                         field('reason', 'Основание'),
+                                        {
+                                            name: 'geometry',
+                                            label: 'Трасса GeoJSON LineString · долгота, широта',
+                                            kind: 'geometry',
+                                            optional: true,
+                                        },
+                                        ...sourceFields(false),
                                     ],
-                                    'Объезд имеет приоритет на указанные даты. Версия применяется при создании новых рейсов.',
+                                    'Версия действует для новых рейсов. Объезд имеет приоритет. Для трассы нужны источник, дата получения и качество. Длина задаётся в метрах отдельно.',
                                 )
                             }
                         >

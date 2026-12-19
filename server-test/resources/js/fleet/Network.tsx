@@ -1,10 +1,11 @@
 import { usePage } from './usePage';
+import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { useState } from 'react';
 import { Plus, Search, Printer } from 'lucide-react';
 import { Timetable } from './Timetable';
-import { type Board, type Open, at, bus, can, clock, date, field, km, num, pick, status, stop } from './model';
+import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
 
 type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
     Partial<Pick<Board, 'date' | 'network' | 'depot_id' | 'mogilev_populated'>> & {
@@ -81,7 +82,14 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
         );
     const directions = usePage(filtered, query, 12);
     const stationPage = usePage(filteredStops, stopQuery, 12);
-    const transfers = usePage(b.transfers, '', 12);
+    const [roadQuery, findRoad] = useState('');
+    const roads = b.transfers.filter((x) =>
+        [stop(b, x.origin), stop(b, x.destination), sourceLabel(x.provenance)]
+            .join(' ')
+            .toLowerCase()
+            .includes(roadQuery.trim().toLowerCase()),
+    );
+    const transfers = usePage(roads, roadQuery, 12);
     return (
         <>
             <div className="row between heading">
@@ -262,6 +270,9 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                                         {s.latitude}, {s.longitude}
                                                     </a>
                                                 )}
+                                                <small>
+                                                    {s.latitude == null ? 'Нет координат' : sourceLabel(s.provenance)}
+                                                </small>
                                                 {edit && <button onClick={() => stopForm(s, open)}>Реквизиты</button>}
                                             </td>
                                             <td data-label="Маршруты">
@@ -286,31 +297,46 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                             </p>
                         )}
                     </section>
-                    <section className="panel">
+                    <section className="panel road-register">
                         <div className="row between">
-                            <h2>Подача между остановками</h2>
+                            <h2>Переезды между остановками</h2>
                             {transfers.navigation}
+                            <label className="search">
+                                <Search />
+                                <input
+                                    aria-label="Поиск переезда"
+                                    placeholder="Остановка или источник"
+                                    value={roadQuery}
+                                    onChange={(e) => findRoad(e.target.value)}
+                                />
+                            </label>
                             {edit && (
                                 <button
                                     onClick={() =>
                                         open(
-                                            'Задать подачу',
+                                            'Дорожный переезд',
                                             { type: 'transfer' },
                                             [
                                                 pick('origin', 'Откуда', stops),
-                                                pick('destination', 'Куда', stops),
+                                                pick('destination', 'Куда', stops, stops[1]?.[0]),
                                                 num('minutes', 'Время, мин'),
                                                 num('meters', 'Расстояние, м'),
+                                                ...sourceFields(true),
                                             ],
-                                            'Обновит только указанное направление. Обратный путь задаётся отдельно.',
+                                            'Новая версия действует с даты выбранной смены до следующей версии. Обратный путь задаётся отдельно. Проверяй проезд автобуса по направлению.',
                                         )
                                     }
                                     disabled={stops.length < 2}
                                 >
-                                    <Plus /> Путь
+                                    <Plus /> Переезд
                                 </button>
                             )}
                         </div>
+                        <p>
+                            Проверено {b.transfers.filter((x) => x.provenance?.quality === 'verified').length} из{' '}
+                            {b.transfers.length}
+                            {b.date && ' · на ' + date(b.date)}. Для подачи и возврата нужны отдельные направления.
+                        </p>
                         <div className="scroll">
                             <table>
                                 <thead>
@@ -319,6 +345,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                         <th>Куда</th>
                                         <th>Время</th>
                                         <th>Расстояние</th>
+                                        <th>Источник и качество</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -327,13 +354,25 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                             <td data-label="Откуда">{stop(b, x.origin)}</td>
                                             <td data-label="Куда">{stop(b, x.destination)}</td>
                                             <td data-label="Время">{x.minutes} мин</td>
-                                            <td data-label="Расстояние">{km(x.meters)}</td>
+                                            <td data-label="Расстояние">
+                                                {distanceLabel(x.meters, x.provenance?.quality !== 'verified')}
+                                            </td>
+                                            <td data-label="Источник и качество">
+                                                {sourceLabel(x.provenance)}
+                                                <small>
+                                                    {x.starts
+                                                        ? 'С ' + date(x.starts) + ' · версия ' + x.version
+                                                        : 'Исходные данные'}
+                                                    {!x.provenance && ' · не проверено'}
+                                                </small>
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
                         </div>
                         {!b.transfers.length && <p>Перегоны между остановками не заданы.</p>}
+                        {!!b.transfers.length && !roads.length && <p>Переезды не найдены.</p>}
                     </section>
                 </>
             )}

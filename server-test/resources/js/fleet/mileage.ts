@@ -1,7 +1,15 @@
 import { type Assignment, type Board, type Trip, km } from './model';
 
 type Input = Pick<Trip, 'meters' | 'cancelled'>;
-type Distance = { service: number | null; deadhead: number | null; total: number | null; estimated: boolean };
+type Distance = {
+    service: number | null;
+    deadhead: number | null;
+    homebound: number | null;
+    minutes: number | null;
+    total: number | null;
+    estimated: boolean;
+    uncertain: boolean;
+};
 const add = (a: number | null, b: number | null) =>
     a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
 
@@ -9,35 +17,70 @@ export function estimatedLines(b: Partial<Pick<Board, 'network' | 'mogilev_popul
     const batch = b.mogilev_populated && b.network?.batches.find((x) => x.version === 'mogilev-btrans-20261217');
     return new Set(batch ? Object.values(batch.published) : []);
 }
+export function estimatedService(b: Partial<Pick<Board, 'network' | 'mogilev_populated'>>) {
+    const lines = estimatedLines(b);
+    const editions = new Set(b.network?.editions.filter((e) => e.provenance?.quality === 'estimate').map((e) => e.id));
+    return (t: Trip) => (t.edition_id == null ? lines.has(t.line_id) : editions.has(t.edition_id));
+}
 
 // The edition is frozen on the trip. The crew and its inbound leg belong to the selected plan.
 export function mileage(
     trip: Input | undefined,
-    row: Pick<Assignment, 'crew_id' | 'deadhead'>,
+    row: Pick<Assignment, 'crew_id' | 'deadhead' | 'inbound' | 'homebound'>,
     estimated = false,
     cancelled = trip?.cancelled != null,
 ) {
     const state = cancelled ? 'cancelled' : row.crew_id == null ? 'missing' : 'assigned';
     const service = trip && Number.isSafeInteger(trip.meters) && trip.meters > 0 ? trip.meters : null;
     const deadhead = Number.isSafeInteger(row.deadhead) && row.deadhead >= 0 ? row.deadhead : null;
+    const homebound = row.homebound?.meters ?? 0;
+    const minutes = add(row.inbound?.minutes ?? (deadhead === 0 ? 0 : null), row.homebound?.minutes ?? 0);
+    const uncertain =
+        (deadhead !== 0 && row.inbound?.provenance?.quality !== 'verified') ||
+        (homebound > 0 && row.homebound?.provenance?.quality !== 'verified');
     const distance: Distance | null =
-        state === 'assigned' ? { service, deadhead, total: add(service, deadhead), estimated } : null;
+        state === 'assigned'
+            ? {
+                  service,
+                  deadhead,
+                  homebound,
+                  minutes,
+                  total: add(add(service, deadhead), homebound),
+                  estimated,
+                  uncertain,
+              }
+            : null;
     return { state, distance };
 }
 
 export function sumMileage(rows: { distance: Distance | null }[]): Distance & { assigned: number } {
     let service: number | null = 0,
+        homebound: number | null = 0,
+        minutes: number | null = 0,
         deadhead: number | null = 0;
     let assigned = 0,
+        uncertain = false,
         estimated = false;
     for (const { distance } of rows) {
         if (!distance) continue;
         assigned++;
         estimated ||= distance.estimated;
+        uncertain ||= distance.uncertain;
+        homebound = add(homebound, distance.homebound);
+        minutes = add(minutes, distance.minutes);
         service = add(service, distance.service);
         deadhead = add(deadhead, distance.deadhead);
     }
-    return { assigned, service, deadhead, total: add(service, deadhead), estimated };
+    return {
+        assigned,
+        service,
+        deadhead,
+        homebound,
+        minutes,
+        total: add(add(service, deadhead), homebound),
+        estimated,
+        uncertain,
+    };
 }
 
 export const distanceLabel = (meters: number | null, estimated = false) =>
@@ -52,7 +95,7 @@ export function planIndex(b: PlanBoard) {
     const trips = new Map(b.trips.map((t) => [t.id, t]));
     const crews = new Map(b.crews.map((c) => [c.id, c]));
     const stops = new Map(b.stops.map((s) => [s.id, s.name]));
-    const estimates = estimatedLines(b);
+    const estimated = estimatedService(b);
     // undefined = live shift, null = original release, number = archived calculation.
     return (assignments: Assignment[], calculation?: number | null) => {
         const cancelled = new Set(calculation == null ? [] : b.cancelled_by_calculation?.[calculation]);
@@ -68,7 +111,9 @@ export function planIndex(b: PlanBoard) {
                 crew,
                 from,
                 to,
-                ...mileage(trip, row, trip && trip.edition_id == null && estimates.has(trip.line_id), isCancelled),
+                origin: row.inbound && stops.get(row.inbound.origin),
+                yard: row.homebound && stops.get(row.homebound.destination),
+                ...mileage(trip, row, trip && estimated(trip), isCancelled),
             };
         });
     };

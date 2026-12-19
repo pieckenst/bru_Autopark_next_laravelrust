@@ -1,4 +1,4 @@
-import { estimatedLines, mileage, sumMileage } from './mileage';
+import { estimatedService, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
 import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
@@ -185,11 +185,19 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             note: 'Норма рассчитана по пробегу. Заправленный объём не показывает фактический расход без остатков в баке.',
         };
     }
-    const estimates = estimatedLines(b);
-    const distances = trips.map((t) => mileage(t, t, t.edition_id == null && estimates.has(t.line_id)));
+    const estimated = estimatedService(b);
+    const distances = trips.map((t) => mileage(t, t, estimated(t)));
     const totals = sumMileage(distances);
     const columns = (d: (typeof distances)[number]['distance']) =>
-        d ? [d.service ?? 'Нет данных', d.deadhead ?? 'Нет данных', d.total ?? 'Нет данных'] : ['—', '—', '—'];
+        d
+            ? [
+                  d.service ?? 'Нет данных',
+                  d.deadhead ?? 'Нет данных',
+                  d.homebound ?? 'Нет данных',
+                  d.minutes ?? 'Нет данных',
+                  d.total ?? 'Нет данных',
+              ]
+            : ['—', '—', '—', '—', '—'];
     return {
         title: 'План и факт по рейсам',
         headers: [
@@ -202,6 +210,8 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             'Состояние',
             'По маршруту, м',
             'Подача, м',
+            'Возврат, м',
+            'Без пассажиров, мин',
             'Всего, м',
             'Продажи',
             'Возвраты',
@@ -238,8 +248,9 @@ function report(b: Tools['b'], mode: string, filter: number): Report {
             money(sum(trips.map((t) => t.revenue))),
         ],
         note:
-            'Пробег по плану включает маршрут и подачу для назначенных рейсов без отмен.' +
-            (totals.estimated ? ' Включены оценочные длины направлений.' : ''),
+            'Пробег по плану включает маршрут, подачу и предусмотренный планом возврат для назначенных рейсов без отмен.' +
+            (totals.estimated ? ' Включены оценочные длины направлений.' : '') +
+            (totals.uncertain ? ' Есть непроверенные переезды.' : ''),
     };
 }
 export function Reports({ b }: Tools) {
@@ -381,6 +392,7 @@ const actions: Record<string, string> = {
     driver: 'Водитель',
     stop: 'Остановка',
     transfer: 'Подача',
+    depot_run: 'Выезд и возврат в депо',
     line: 'Маршрут',
     crew: 'Экипаж',
     trip: 'Рейс',

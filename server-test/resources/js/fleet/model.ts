@@ -29,7 +29,18 @@ export type Crew = Omit<Bus, 'id' | 'state' | 'plate' | 'seated'> & {
     reserve: boolean;
     ban: number | null;
 };
-export type Trip = {
+export type Provenance = { source: string; retrieved: string; quality: 'estimate' | 'verified' };
+export type Transfer = {
+    origin: number;
+    destination: number;
+    minutes: number;
+    meters: number;
+    starts?: string | null;
+    version?: number | null;
+    provenance?: Provenance | null;
+};
+type Movements = { inbound?: Transfer | null; homebound?: Transfer | null };
+export type Trip = Movements & {
     conflict: string | null;
     edition_id?: number | null;
     line_id: number;
@@ -55,9 +66,12 @@ export type Trip = {
     refunds: number;
     revenue: number;
 };
-export type Assignment = { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
-type Proposal = { rows: Assignment[]; score: { missed: number; meters: number; changes: number; reserves: number } };
-type Alternatives = {
+export type Assignment = Movements & { trip_id: number; crew_id: number | null; deadhead: number; reason?: string };
+type Proposal = {
+    rows: Assignment[];
+    score: { missed: number; meters: number; minutes?: number; changes: number; reserves: number };
+};
+type Alternatives = Pick<Board, 'yard' | 'verified_only'> & {
     active_trips: number;
     requested: { trip: number; crew: number } | null;
     allow_reserve: boolean;
@@ -87,6 +101,8 @@ export function weekdaysLabel(mask: number) {
     return weekdayNames.filter((_, i) => mask & (1 << i)).join(', ');
 }
 export type Board = Shift & {
+    yard?: number | null;
+    verified_only?: boolean;
     demo: boolean;
     mogilev_populated: boolean;
     office: Office;
@@ -113,11 +129,12 @@ export type Board = Shift & {
         accessible?: boolean | null;
         latitude?: number | null;
         longitude?: number | null;
+        provenance?: Provenance | null;
     })[];
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
-    transfers: { origin: number; destination: number; minutes: number; meters: number }[];
+    transfers: Transfer[];
     cancelled_by_calculation?: Record<number, number[]> | null;
-    calculation: { id: number; alternatives: Alternatives; revision: number } | null;
+    calculation: { id: number; alternatives: Alternatives; revision: number; legacy_matrix?: boolean } | null;
     plans: {
         version: number;
         calculation_id: number | null;
@@ -157,7 +174,14 @@ export type Board = Shift & {
         free: number;
         requested: number;
     })[];
-    balances: { order_id: number; part_id: number; reserved: number; requested: number; used: number; cost: number }[];
+    balances: {
+        order_id: number;
+        part_id: number;
+        reserved: number;
+        requested: number;
+        used: number;
+        cost: number;
+    }[];
     fuel: { id: number; crew_id: number; odometer: number; km: number; ml: number; cost: number }[];
     tickets: {
         id: number;
@@ -184,7 +208,18 @@ export type Option = [string | number, string];
 export type Field = {
     name: string;
     label: string;
-    kind?: 'number' | 'date' | 'clock' | 'check' | 'path' | 'string' | 'password' | 'email' | 'weekdays' | 'decimal';
+    kind?:
+        | 'number'
+        | 'date'
+        | 'clock'
+        | 'check'
+        | 'path'
+        | 'string'
+        | 'password'
+        | 'email'
+        | 'weekdays'
+        | 'decimal'
+        | 'geometry';
     value?: string | number | boolean;
     options?: Option[];
     optionsFor?: (values: Record<string, string>) => Option[];

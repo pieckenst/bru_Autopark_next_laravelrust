@@ -2252,6 +2252,42 @@ async fn plan_snapshots_keep_their_own_cancellations(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn historical_matrix_stays_readable_and_viewers_cannot_manage_roads(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let sid = c.sid;
+    let uid = c.user.id as i64;
+    let legacy = json!({"active_trips":3,"allow_reserve":false,"limited":false,"visited":1,
+        "best":{"rows":[],"score":{"missed":3,"meters":0,"changes":0,"reserves":0}}});
+    let id = db::query!(
+        "INSERT INTO calculations(shift_id,actor,revision,snapshot,alternatives)
+        VALUES({sid},{uid},1,planning_input({sid})-'verified_only'-'yard',{legacy}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    assert_eq!(c.board().await["calculation"]["legacy_matrix"], true);
+    c.post(
+        json!({"type":"approve","method":"best","calculation":id,"reason":"Старый снимок"}),
+        409,
+    )
+    .await;
+    db::query!("UPDATE depot_access SET role='viewer' WHERE user_id={uid}")
+        .update()
+        .await?;
+    let b = c.board().await;
+    assert_eq!(b["calculation"]["alternatives"]["best"]["score"]["missed"], 3);
+    let yard = &b["stops"][0]["id"];
+    c.post(json!({"type":"depot_run","yard":yard,"verified_only":true}), 403)
+        .await;
+    c.post(
+        json!({"type":"transfer","origin":yard,"destination":b["stops"][1]["id"],"minutes":7,"meters":2100}),
+        403,
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
 async fn strict_depot_runs_use_only_verified_roads_and_freeze_approval(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;
     let b = c.board().await;

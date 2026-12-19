@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { usePage } from './usePage';
 import { PlanMileage } from './PlanMileage';
-import { type PlanBoard, distanceLabel, estimatedLines, planIndex, sumMileage } from './mileage';
+import { type PlanBoard, distanceLabel, estimatedService, planIndex, sumMileage } from './mileage';
 import { addTrip } from './Network';
 import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
 import {
@@ -25,11 +25,46 @@ import {
 
 type PlanningTools = {
     b: PlanBoard &
-        Pick<Board, 'id' | 'calculation' | 'plans' | 'revision' | 'role'> & {
+        Pick<Board, 'id' | 'calculation' | 'plans' | 'revision' | 'role' | 'yard' | 'verified_only'> &
+        Partial<Pick<Board, 'transfers'>> & {
             office: Pick<Board['office'], 'permissions'>;
         };
     open: Tools['open'];
 };
+
+function DepotRoads({ b }: Pick<PlanningTools, 'b'>) {
+    const yard = b.yard;
+    if (yard == null || !b.transfers) return null;
+    const known = new Map(b.transfers.map((x) => [x.origin + '/' + x.destination, x]));
+    const missing = new Map<string, string>();
+    function inspect(a: number, z: number) {
+        const key = a + '/' + z;
+        if (a === z || missing.has(key)) return;
+        const x = known.get(key);
+        if (x && (!b.verified_only || x.provenance?.quality === 'verified')) return;
+        missing.set(key, stop(b, a) + ' → ' + stop(b, z) + (x ? ' · нет проверки' : ' · нет пути'));
+    }
+    for (const t of b.trips) {
+        if (t.cancelled != null) continue;
+        if (t.departed == null) inspect(yard, t.origin);
+        inspect(t.destination, yard);
+    }
+    if (!missing.size) return null;
+    return (
+        <details>
+            <summary>Недостающие прямые переезды · {missing.size}</summary>
+            <small>
+                Депо нужно в начале и конце выхода. Между рейсами возможны другие переезды. Проверь направления в
+                «Маршрутах».
+            </small>
+            <ul>
+                {[...missing].map(([key, message]) => (
+                    <li key={key}>{message}</li>
+                ))}
+            </ul>
+        </details>
+    );
+}
 
 function Calculate({ b, open }: PlanningTools) {
     if (!can(b, 'dispatcher')) return null;
@@ -42,7 +77,7 @@ function Calculate({ b, open }: PlanningTools) {
                     'Расчёт назначений',
                     { type: 'calculate' },
                     [check('reserve', 'Разрешить резервные автобусы', b.calculation?.alternatives.allow_reserve)],
-                    'Сначала сокращаем число непокрытых рейсов, затем километры подачи, число замен и занятых резервных экипажей. Действующий план сохранится до утверждения.',
+                    'Сначала сокращаем число непокрытых рейсов, затем холостой пробег, минуты без пассажиров, число замен и резервных экипажей. Действующий план сохранится до утверждения.',
                 )
             }
         >
@@ -166,7 +201,7 @@ function Controls({ b, open, t }: { t: Trip } & Tools) {
 }
 export function Dispatch({ b, open }: Tools) {
     const [query, filter] = useState('');
-    const estimates = estimatedLines(b);
+    const estimated = estimatedService(b);
     const problems = b.trips.filter((t) => trouble(status(b, t)));
     const active = b.trips.filter((t) => t.cancelled == null);
     const filtered = b.trips.filter((t) =>
@@ -272,9 +307,7 @@ export function Dispatch({ b, open }: Tools) {
                                     </td>
                                     <td data-label="Направление">
                                         {stop(b, t.origin)} <ArrowRight /> {stop(b, t.destination)}
-                                        <small>
-                                            {distanceLabel(t.meters, t.edition_id == null && estimates.has(t.line_id))}
-                                        </small>
+                                        <small>{distanceLabel(t.meters, estimated(t))}</small>
                                     </td>
                                     <td data-label="План">
                                         {clock(t.start_min)} – {clock(t.end_min)}
@@ -323,7 +356,7 @@ export function Planning({ b, open }: PlanningTools) {
     const approved = calc ? b.plans.find((p) => p.calculation_id === calc.id) : undefined;
     const currentPlan = b.plans[0];
     const activeApproval = approved && approved.version === currentPlan?.version;
-    const stale = Boolean(calc && !approved && calc.revision !== b.revision);
+    const stale = Boolean(calc && !approved && (calc.legacy_matrix || calc.revision !== b.revision));
     const [selected, select] = useState('');
     const context = [currentPlan?.version, calc?.id].join('/') + '/';
     const measure = planIndex(b);
@@ -393,6 +426,47 @@ export function Planning({ b, open }: PlanningTools) {
                     <Calculate b={b} open={open} />
                 </div>
             </div>
+            <section className="panel row between">
+                <div>
+                    <b>
+                        {b.yard == null ? 'Старт по экипажам · без возврата' : 'Выезд и возврат · ' + stop(b, b.yard)}
+                    </b>
+                    <small className="block">
+                        {b.verified_only
+                            ? 'Только проверенные переезды'
+                            : 'Допускаются оценки и переезды без источника'}
+                    </small>
+                    <DepotRoads b={b} />
+                </div>
+                {can(b, 'dispatcher') &&
+                    (b.trips.some((t) => t.departed != null) ? (
+                        <small>После первого отправления режим смены зафиксирован.</small>
+                    ) : (
+                        <button
+                            onClick={() =>
+                                open(
+                                    'Режим выхода на смену',
+                                    { type: 'depot_run' },
+                                    [
+                                        {
+                                            ...pick(
+                                                'yard',
+                                                'Остановка депо',
+                                                b.stops.map((s) => [s.id, s.name]),
+                                                b.yard ?? undefined,
+                                            ),
+                                            optional: true,
+                                        },
+                                        check('verified_only', 'Только проверенные переезды', b.verified_only),
+                                    ],
+                                    'Все экипажи выезжают из выбранного депо и возвращаются до конца работы. Без депо остаются их начальные остановки. Переезды задаются в разделе «Маршруты». После изменения пересчитай план.',
+                                )
+                            }
+                        >
+                            Настроить выход
+                        </button>
+                    ))}
+            </section>
             {sol && calc ? (
                 <>
                     <p>
@@ -403,6 +477,10 @@ export function Planning({ b, open }: PlanningTools) {
                             : sol.best
                               ? 'поиск завершён'
                               : 'нет допустимого решения'}
+                        <small className="block">
+                            {sol.yard == null ? 'Без возврата в депо' : 'Депо · ' + stop(b, sol.yard)} ·{' '}
+                            {sol.verified_only ? 'только проверенные переезды' : 'разрешены непроверенные переезды'}
+                        </small>
                     </p>
                     {sol.requested && (
                         <div>
@@ -421,6 +499,10 @@ export function Planning({ b, open }: PlanningTools) {
                             {activeApproval
                                 ? 'Действующая версия плана'
                                 : 'Сейчас действует версия ' + currentPlan.version}
+                        </p>
+                    ) : calc.legacy_matrix ? (
+                        <p className="alert">
+                            Расчёт сделан до обновления матрицы переездов. Для утверждения пересчитай план.
                         </p>
                     ) : stale ? (
                         <p className="alert">Данные парка изменились после расчёта. Для утверждения пересчитай план.</p>
@@ -443,13 +525,26 @@ export function Planning({ b, open }: PlanningTools) {
                                                 </dd>
                                                 <dt>Подача</dt>
                                                 <dd>{sum.assigned ? distanceLabel(sum.deadhead) : '—'}</dd>
+                                                <dt>Возврат</dt>
+                                                <dd>
+                                                    {sum.assigned && sol.yard != null
+                                                        ? distanceLabel(sum.homebound)
+                                                        : '—'}
+                                                </dd>
+                                                <dt>Без пассажиров</dt>
+                                                <dd>
+                                                    {sum.assigned && sum.minutes != null ? sum.minutes + ' мин' : '—'}
+                                                </dd>
                                                 <dt>Всего</dt>
                                                 <dd>
                                                     <b>
-                                                        {sum.assigned ? distanceLabel(sum.total, sum.estimated) : '—'}
+                                                        {sum.assigned
+                                                            ? distanceLabel(sum.total, sum.estimated || sum.uncertain)
+                                                            : '—'}
                                                     </b>
                                                 </dd>
                                             </dl>
+                                            {sum.uncertain && <small>Есть непроверенные переезды</small>}
                                             <p>
                                                 Замен {p.score.changes} · резерв {p.score.reserves}
                                             </p>
@@ -488,7 +583,9 @@ export function Planning({ b, open }: PlanningTools) {
                                             )}
                                         </>
                                     ) : (
-                                        <p>Вариант недоступен. Проверь закреплённые рейсы и допуски.</p>
+                                        <p>
+                                            Вариант недоступен. Проверь закрепления, допуски и пути подачи и возврата.
+                                        </p>
                                     )}
                                 </section>
                             );

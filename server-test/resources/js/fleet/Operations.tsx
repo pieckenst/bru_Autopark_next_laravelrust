@@ -78,7 +78,12 @@ export function Catalog({ b, open }: Tools) {
                         .map((d) => [d.id, d.name]);
                 },
             },
-            pick('location', 'Начальная остановка', stops),
+            pick(
+                'location',
+                b.yard == null ? 'Начальная остановка' : 'Начальная остановка при отключении депо',
+                stops,
+                b.yard ?? undefined,
+            ),
             at('available', 'Готов с', 395),
             at('until', 'Окончание смены', 900),
             check('reserve', 'Резерв'),
@@ -154,7 +159,8 @@ export function Catalog({ b, open }: Tools) {
                                             {c?.driver ?? '—'}
                                             {c && (
                                                 <small>
-                                                    {stop(b, c.location)} {c.reserve ? '· резерв' : ''}
+                                                    {b.yard != null && 'Депо · '}
+                                                    {stop(b, b.yard ?? c.location)} {c.reserve ? '· резерв' : ''}
                                                 </small>
                                             )}
                                         </td>
