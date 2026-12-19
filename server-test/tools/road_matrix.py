@@ -3,12 +3,30 @@ import argparse
 import heapq
 import json
 import math
+import os
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
 
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def write_json_atomic(target, payload, **options):
+    """Publish a complete file exclusively, on the same filesystem (NTFS or POSIX)."""
+    target = Path(target)
+    staging = tempfile.NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf-8",
+                                          delete=False)
+    path = Path(staging.name)
+    try:
+        with staging as file:
+            json.dump(payload, file, ensure_ascii=False, allow_nan=False, **options)
+            file.flush()
+            os.fsync(file.fileno())
+        os.link(path, target)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def distance(a, b):
@@ -40,6 +58,8 @@ def fits(tags, parameters):
 
 
 def measurement(points, metres, seconds):
+    if len(points) > 2000:
+        raise ValueError("Geometry exceeds the importer limit of 2000 coordinates")
     if not (len(points) >= 2 and all(map(valid_point, points)) and any(p != points[0] for p in points)
             and 0 < metres <= 1000000 and 0 < seconds <= 172800):
         raise ValueError("Empty route or duration")
@@ -231,9 +251,7 @@ class LocalGraph:
             node, previous, incoming, pending = state
             if metres != best[state]:
                 continue
-            if node == end and previous != pair.get("arrive_from", previous):
-                continue
-            if node == end:
+            if node == end and previous == pair.get("arrive_from", previous):
                 path = [state]
                 while path[-1] in parent:
                     path.append(parent[path[-1]])
@@ -302,7 +320,10 @@ def build(config, source, address_source=None):
     for pair in config["pairs"]:
         if pair.get("purpose", "transfer") not in ("transfer", "dispatch", "return"):
             raise ValueError("Passenger traces require the established itinerary")
-        route = provider.route(pair)
+        try:
+            route = provider.route(pair)
+        except ValueError as error:
+            raise ValueError(f"{pair['id']}: {error}") from error
         route.update({k: pair[k] for k in ("purpose", "from_address", "to_address") if k in pair})
         features.append({k: pair[k] for k in ("id", "from", "to")} | route)
     if isinstance(provider, LocalGraph):
@@ -319,7 +340,6 @@ if __name__ == "__main__":
     parser.add_argument("--addresses", type=Path)
     args = parser.parse_args()
     bundle = build(read(args.config), args.source, args.addresses)
-    with args.output.open("x", encoding="utf-8") as file:
-        json.dump(bundle, file, ensure_ascii=False, indent=2)
+    write_json_atomic(args.output, bundle, indent=2)
     for feature in bundle["features"]:
         print(feature["id"], feature["meters"], "m", feature["seconds"], "s")

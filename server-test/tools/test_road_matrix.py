@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from road_matrix import LocalGraph, build
+from road_matrix import LocalGraph, build, write_json_atomic
 
 
 class RoutingTests(unittest.TestCase):
@@ -16,6 +16,41 @@ class RoutingTests(unittest.TestCase):
 
     def write(self, data):
         self.file.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_wrong_arrival_can_continue_around_loop_but_not_through_gate(self):
+        items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53} for n in range(4)]
+        items.append({"type": "way", "id": 9, "nodes": [0, 3, 1, 2, 3],
+                      "tags": {"oneway": "yes", "highway": "primary"}})
+        pair = {"nodes": [0, 3], "arrive_from": 2}
+        self.write({"elements": items})
+        self.assertEqual(LocalGraph(self.file, {"speed_kmh": 20}).route(pair)["nodes"], [0, 3, 1, 2, 3])
+        items[3]["tags"] = {"barrier": "gate"}
+        self.write({"elements": items})
+        with self.assertRaises(ValueError):
+            LocalGraph(self.file, {"speed_kmh": 20}).route(pair)
+
+    def test_exclusive_publication_survives_write_failure(self):
+        def failed(data, file, **options):
+            file.write("{")
+            raise OSError("no space")
+        with patch("road_matrix.json.dump", failed), self.assertRaises(OSError):
+            write_json_atomic(self.file, {})
+        self.assertEqual(list(self.directory.iterdir()), [])
+        write_json_atomic(self.file, {"v": 1})
+        with self.assertRaises(FileExistsError):
+            write_json_atomic(self.file, {"v": 2})
+        self.assertEqual(json.loads(self.file.read_bytes()), {"v": 1})
+        self.assertEqual(list(self.directory.iterdir()), [self.file])
+
+    def test_local_geometry_limit(self):
+        nodes = [{"type": "node", "id": n, "lon": n / 100000, "lat": 53} for n in range(2001)]
+        nodes.append({"type": "way", "id": 9, "nodes": list(range(2001)),
+                      "tags": {"highway": "primary"}})
+        self.write({"elements": nodes})
+        graph = LocalGraph(self.file, {"speed_kmh": 20})
+        self.assertEqual(len(graph.route({"nodes": [0, 1999]})["nodes"]), 2000)
+        with self.assertRaisesRegex(ValueError, "2000"):
+            graph.route({"nodes": [0, 2000]})
 
     def test_graph_uses_road_shape_and_rejects_forbidden_turns(self):
         nodes = [{"type": "node", "id": i, "lon": x, "lat": y}
@@ -63,6 +98,10 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(result["manifest"]["quality"], "estimate")
             self.assertEqual((row["meters"], row["seconds"], row["time_basis"]), (1720, 235, "model"))
             self.assertEqual(row["geometry"], shape)
+            with patch.dict(shape, coordinates=[[n / 100000, 53] for n in range(2001)]):
+                self.write(response)
+                with self.assertRaisesRegex(ValueError, "p: .*2000"):
+                    build(config, self.directory)
 
 
     def graph(self, tags=None, relation=None, node_tags=None):

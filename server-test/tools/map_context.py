@@ -1,9 +1,8 @@
 """Prepare a small public street backdrop from an explicitly selected OSM extract."""
 import argparse
-import json
 from pathlib import Path
 
-from road_matrix import read, valid_point
+from road_matrix import read, valid_point, write_json_atomic
 
 
 def backdrop(source):
@@ -31,6 +30,5 @@ if __name__ == "__main__":
     cli.add_argument("output", type=Path)
     args = cli.parse_args()
     layer = backdrop(args.source)
-    with args.output.open("x", encoding="utf-8") as file:
-        json.dump(layer, file, ensure_ascii=False, separators=(",", ":"))
+    write_json_atomic(args.output, layer, separators=(",", ":"))
     print(layer["timestamp"], len(layer["roads"]), "streets")
