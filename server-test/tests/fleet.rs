@@ -88,7 +88,14 @@ impl<'a> Client<'a> {
             .json(json!({"key":self.seq.to_string(),"revision":self.rev,"command":command}))
             .await;
         r.assert_status(status);
-        if status == 200 && command["type"] != "calculate" {
+        if status == 200
+            && command["type"] != "calculate"
+            && (command["type"] != "dataset"
+                || matches!(
+                    command["change"]["action"].as_str(),
+                    Some("activate" | "restore" | "archive")
+                ))
+        {
             self.rev += 1
         }
         r.json().clone()
@@ -109,6 +116,245 @@ impl<'a> Client<'a> {
             .clone()
     }
 }
+fn geo_import(kind: &str, version: &str, features: Value) -> Value {
+    json!({"type":"dataset","change":{"action":"import","manifest":{
+        "kind":kind,"format":1,"version":version,"source":"Смоделированный контрольный сценарий",
+        "retrieved":"2025-01-01","starts":"2025-01-01","ends":"2099-12-31","quality":"estimate","license":"internal",
+        "routing":{"provider":"fixture","profile":"bus","graph":"v1"}
+    },"features":features}})
+}
+
+fn geo_step(id: i64, action: &str) -> Value {
+    json!({"type":"dataset","change":{"action":action,"id":id}})
+}
+
+async fn publish_geo(c: &mut Client<'_>, cmd: Value) -> i64 {
+    let id = c.ok(cmd).await["dataset"].as_i64().unwrap();
+    let checked = c.ok(geo_step(id, "check")).await;
+    assert_eq!(checked["issues"], json!([]), "{checked}");
+    c.ok(geo_step(id, "activate")).await;
+    id
+}
+
+fn platforms(b: &Value) -> Value {
+    let mut list = vec![];
+    for (i, key) in ["yard", "west", "east", "center"].into_iter().enumerate() {
+        list.push(
+            json!({"id":key,"stop":b["stops"][i]["id"],"direction":"Контрольное направление",
+            "geometry":{"type":"Point","coordinates":[10+i,20]}}),
+        );
+    }
+    json!(list)
+}
+
+#[laravel::test]
+async fn dataset_import_compare_activate_restore_and_replay(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let points = platforms(&b);
+    let load = geo_import("stops", "p1", points.clone());
+    let first = publish_geo(&mut c, load.clone()).await;
+    assert_eq!(c.ok(load.clone()).await["dataset"], first);
+    let mut collision = load.clone();
+    collision["change"]["features"][0]["direction"] = json!("Другое");
+    c.post(collision, 409).await;
+    let mut bad = load;
+    bad["change"]["checksum"] = json!("incorrect");
+    c.post(bad, 422).await;
+    let road = |key: &str, a: &str, z: &str, m: i32| {
+        let xy = |name: &str| {
+            points.as_array().unwrap().iter().find(|f| f["id"] == name).unwrap()["geometry"]["coordinates"].clone()
+        };
+        json!({"id":key,"from":a,"to":z,"meters":m,"seconds":301,
+        "time_basis":"model","geometry":{"type":"LineString","coordinates":[xy(a),xy(z)]}})
+    };
+    let fixed = road("b", "west", "yard", 2500);
+    let v1 = publish_geo(
+        &mut c,
+        geo_import(
+            "matrix",
+            "m1",
+            json!([road("a", "yard", "west", 2100), fixed, road("c", "yard", "east", 3700)]),
+        ),
+    )
+    .await;
+    c.ok(json!({"type":"depot_run","yard":b["stops"][0]["id"],"verified_only":false}))
+        .await;
+    let proposal = c.ok(json!({"type":"calculate","reserve":false})).await;
+    let calc = proposal["calculation"].as_i64().unwrap();
+    c.ok(json!({"type":"approve","method":"best","calculation":calc,"reason":"Выпуск"}))
+        .await;
+    let history = c.board().await;
+    assert_eq!(history["plan_sources"]["2"][0]["id"], v1);
+    let input_before = db::query!("SELECT snapshot FROM calculations WHERE id={calc}")
+        .scalar::<Value>()
+        .await?
+        .unwrap();
+    let v2 = c
+        .ok(geo_import(
+            "matrix",
+            "m2",
+            json!([fixed, road("a", "yard", "west", 5200), road("d", "east", "west", 1200)]),
+        ))
+        .await["dataset"]
+        .as_i64()
+        .unwrap();
+    let diff = app
+        .get(format!("/api/v1/shifts/{}/datasets/{v2}", c.sid))
+        .acting_as(&c.user)
+        .await;
+    diff.assert_ok().assert_json_count_at("changes", 3);
+    assert_eq!(diff.json()["changes"][0]["before"]["meters"], 2100);
+    assert_eq!(diff.json()["changes"][0]["after"]["meters"], 5200);
+    assert!(diff.json()["changes"][1]["after"].is_null());
+    assert!(diff.json()["changes"][2]["before"].is_null());
+    assert_eq!(
+        db::query!("SELECT count(*) FROM geo_objects").scalar::<i64>().await?,
+        Some(9)
+    );
+    c.post(geo_step(v2, "activate"), 422).await;
+    c.ok(geo_step(v2, "check")).await;
+    c.ok(geo_step(v2, "approve")).await;
+    c.ok(geo_step(v2, "activate")).await;
+    let updated = c.board().await;
+    assert_eq!(updated["plans"], history["plans"]);
+    assert_eq!(updated["plan_sources"], history["plan_sources"]);
+    assert_ne!(updated["transfers"], history["transfers"]);
+    let after = db::query!("SELECT snapshot FROM calculations WHERE id={calc}")
+        .scalar::<Value>()
+        .await?
+        .unwrap();
+    assert_eq!(after, input_before);
+    let replay: app::planning::Input = serde_json::from_value(after)?;
+    let result = replay.solve(false, 120000).best.unwrap();
+    let saved = db::query!("SELECT alternatives->'best' FROM calculations WHERE id={calc}")
+        .scalar::<Value>()
+        .await?
+        .unwrap();
+    assert_eq!(json!(result), saved);
+    c.ok(geo_step(v1, "restore")).await;
+    assert_eq!(c.board().await["transfers"], history["transfers"]);
+    let mut incomplete = points.clone();
+    incomplete.as_array_mut().unwrap().remove(1);
+    let invalid = c.ok(geo_import("stops", "p2", incomplete)).await["dataset"]
+        .as_i64()
+        .unwrap();
+    c.ok(geo_step(invalid, "check")).await;
+    c.post(geo_step(invalid, "activate"), 422).await;
+    c.ok(geo_step(invalid, "reject")).await;
+    assert_eq!(c.board().await["sources"], history["sources"]);
+    c.post(geo_step(first, "archive"), 422).await;
+    c.ok(geo_step(v1, "archive")).await;
+    assert_eq!(c.board().await["transfers"], b["transfers"]);
+    c.ok(geo_step(v1, "restore")).await;
+    assert_eq!(c.board().await["transfers"], history["transfers"]);
+    let mut reversed = road("x", "yard", "west", 500);
+    reversed["geometry"]["coordinates"].as_array_mut().unwrap().reverse();
+    let failed = c.ok(geo_import("matrix", "m3", json!([reversed]))).await["dataset"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        c.ok(geo_step(failed, "check")).await["issues"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let uid = c.user.id as i64;
+    db::query!("UPDATE depot_access SET role='viewer' WHERE user_id={uid}")
+        .update()
+        .await?;
+    c.post(geo_step(v1, "archive"), 403).await;
+    app.get(format!("/api/v1/shifts/{}/datasets/{v1}", c.sid))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn dataset_direction_gates_restrictions_and_frozen_schedule(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let stops = platforms(&b);
+    let p = publish_geo(&mut c, geo_import("stops", "v1", stops)).await;
+    let yard = &b["stops"][0]["id"];
+    let west = &b["stops"][1]["id"];
+    let east = &b["stops"][2]["id"];
+    let middle = &b["stops"][3]["id"];
+    publish_geo(
+        &mut c,
+        geo_import(
+            "depots",
+            "g1",
+            json!([{"id":"gate","yard":yard,"from":"west","to":"east"}]),
+        ),
+    )
+    .await;
+    c.ok(json!({"type":"depot_run","yard":yard,"verified_only":false}))
+        .await;
+    let g = c.board().await;
+    assert_eq!(&g["yard_exit"], west);
+    assert_eq!(&g["yard_entry"], east);
+    publish_geo(
+        &mut c,
+        geo_import(
+            "restrictions",
+            "r1",
+            json!([{"id":"closed","from":"east","to":"west","reason":"Закрыт поворот"}]),
+        ),
+    )
+    .await;
+    let g = c.board().await;
+    assert!(
+        !g["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| &a["origin"] == east && &a["destination"] == west)
+    );
+    let line = &b["trips"][0]["line_id"];
+    let route = |version: &str, m: i64| {
+        geo_import(
+            "routes",
+            version,
+            json!([{"id":"out","line":line,"meters":m,
+        "path":["west","center","east"],"points":[{"stop":middle,"arrival":5,"departure":6,"meters":3000}],
+        "geometry":{"type":"LineString","coordinates":[[11,20],[13,20],[12,20]]}}]),
+        )
+    };
+    let r1 = publish_geo(&mut c, route("t1", 9100)).await;
+    let sch = publish_geo(
+        &mut c,
+        geo_import(
+            "schedules",
+            "s1",
+            json!([{"id":"slot","line":line,"label":"S1","start":800,"end":840,"weekdays":127,"demand":20,"fare":100}]),
+        ),
+    )
+    .await;
+    c.ok(json!({"type":"timetable_generate","first":b["date"],"last":b["date"],"line":line}))
+        .await;
+    publish_geo(&mut c, route("t2", 10100)).await;
+    let now = c.board().await;
+    let trip = now["trips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["label"] == "S1")
+        .unwrap();
+    assert_eq!(trip["meters"], 9100);
+    for id in [p, r1, sch] {
+        assert!(now["sources"].as_array().unwrap().iter().any(|x| x["id"] == id));
+    }
+    let mut broken = route("t3", 11200);
+    broken["change"]["features"][0]["path"] = json!(["west", "east"]);
+    let id = c.ok(broken).await["dataset"].as_i64().unwrap();
+    assert_eq!(c.ok(geo_step(id, "check")).await["issues"].as_array().unwrap().len(), 1);
+    c.post(geo_step(id, "activate"), 422).await;
+    Ok(())
+}
+
 #[laravel::test]
 async fn reassignment_preserves_tickets_and_history(app: Application) -> laravel::Result<()> {
     let mut c = Client::new(&app).await?;

@@ -2,6 +2,7 @@ use laravel::{db, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod catalog;
+mod datasets;
 pub(crate) mod depots;
 mod dispatch;
 mod ledger;
@@ -17,6 +18,9 @@ mod workshop;
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     PopulateMogilev {},
+    Dataset {
+        change: datasets::Change,
+    },
     Vehicle {
         change: vehicle::Change,
     },
@@ -255,6 +259,7 @@ impl Command {
             Vehicle { change } => change.permission(),
             PopulateMogilev {} => "admin",
             Network { .. } => "catalog",
+            Dataset { change } => change.permission(),
             Ledger { change } => change.permission(),
             Office { change } => change.permission(),
             ServicePlan { .. }
@@ -307,7 +312,10 @@ fn positive(value: i64) -> laravel::Result<()> {
 }
 
 pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Command) -> laravel::Result<Value> {
-    let payload = serde_json::to_value(&command)?;
+    let mut payload = serde_json::to_value(&command)?;
+    if matches!(command, Command::Dataset { .. }) {
+        payload = datasets::audit(&payload).await?;
+    }
     let action = payload["type"].as_str().or_abort(422)?;
     db::transaction(async |_| {
         // All changes to one fleet serialize on its row, including those from other operating dates.
@@ -360,6 +368,7 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
             Vehicle { change } => vehicle::record(&ctx, change).await?,
             PopulateMogilev {} => mogilev::populate(&ctx).await?,
             Network { change } => network::record(&ctx, change).await?,
+            Dataset { change } => datasets::record(&ctx, change).await?,
             Ledger { change } => ledger::record(&ctx, change).await?,
             Office { change } => {
                 let result = office::record(&ctx, change).await?;
@@ -404,6 +413,7 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         };
         let changes_revision = match command {
             Calculate { .. } => false,
+            Dataset { change } => change.changes_planning(),
             TimetableGenerate { .. } => result["created"].as_u64() != Some(0),
             _ => true,
         };

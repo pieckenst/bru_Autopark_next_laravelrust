@@ -24,6 +24,8 @@ pub struct Input {
     pub requested: Option<RequestCrew>,
     pub prep: i64,
     pub yard: Option<i64>,
+    pub yard_exit: Option<i64>,
+    pub yard_entry: Option<i64>,
     #[serde(default)]
     pub verified_only: bool,
     pub crews: Vec<Crew>,
@@ -71,6 +73,12 @@ pub struct Transfer {
     pub minutes: i64,
     pub meters: i64,
     pub version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_basis: Option<String>,
     pub provenance: Option<Provenance>,
 }
 
@@ -152,7 +160,7 @@ impl Input {
         self.crews
             .iter()
             .map(|c| Position {
-                stop: self.yard.unwrap_or(c.location),
+                stop: self.yard_exit.or(self.yard).unwrap_or(c.location),
                 ready: c.available,
                 used: false,
                 latest_departure: latest.get(&c.id).copied(),
@@ -182,7 +190,9 @@ impl Input {
     }
 
     fn home(&self, c: &Crew, p: Position) -> Result<Option<&Transfer>, &'static str> {
-        let Some(yard) = self.yard else { return Ok(None) };
+        let Some(yard) = self.yard_entry.or(self.yard) else {
+            return Ok(None);
+        };
         let road = self.movement(p.stop, yard).map_err(|_| {
             if self.verified_only {
                 "нет проверенного возврата в депо"
@@ -614,7 +624,7 @@ impl Input {
             .filter_map(|t| t.departed)
             .max();
         let mut p = Position {
-            stop: self.yard.unwrap_or(c.location),
+            stop: self.yard_exit.or(self.yard).unwrap_or(c.location),
             ready: c.available,
             used: false,
             latest_departure,
@@ -749,6 +759,9 @@ mod tests {
                 minutes: 5,
                 meters: 700,
                 version: None,
+                dataset: None,
+                feature: None,
+                time_basis: None,
                 provenance: None,
             },
         );

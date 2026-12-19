@@ -29,6 +29,39 @@ pub async fn proposal(
 }
 
 #[laravel::query]
+pub struct Comparison {
+    against: Option<i64>,
+}
+
+pub async fn dataset(
+    Authenticated(user): Authenticated<User>,
+    Params((sid, id)): Params<(i64, i64)>,
+    Query(filter): Query<Comparison>,
+) -> laravel::Result<Response> {
+    let uid = user.id as i64;
+    let against = filter.against;
+    let data = db::query!(
+        "SELECT jsonb_build_object('manifest',g.manifest,'checksum',g.checksum,
+        'features',ARRAY(SELECT body FROM geo_features WHERE dataset=g.id ORDER BY key),
+        'against',old.id,'changes',ARRAY(
+            SELECT jsonb_build_object('id',coalesce(a.key,b.key),'before',a.body,'after',b.body)
+            FROM (SELECT * FROM geo_features WHERE dataset=old.id) a
+            FULL JOIN (SELECT * FROM geo_features WHERE dataset=g.id) b USING(key)
+            WHERE a.object_id IS DISTINCT FROM b.object_id ORDER BY coalesce(a.key,b.key)))
+        FROM shifts s JOIN live_access l ON l.depot_id=s.depot_id
+        JOIN geo_sets g ON g.depot_id=s.depot_id AND g.id={id}
+        LEFT JOIN geo_sets old ON old.depot_id=g.depot_id AND old.kind=g.kind
+            AND CASE WHEN {against}::bigint IS NULL THEN old.state='active' ELSE old.id={against} END
+        WHERE s.id={sid} AND l.user_id={uid} AND (l.role='admin' OR 'catalog'=ANY(l.permissions))
+            AND ({against}::bigint IS NULL OR old.id IS NOT NULL)"
+    )
+    .scalar::<Value>()
+    .await?
+    .or_abort(404)?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
+#[laravel::query]
 pub struct TimetableFilter {
     line: Option<i64>,
 }
@@ -79,6 +112,10 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let mut board = db::query!(
         "SELECT shift_board({id},{uid}) || jsonb_build_object(
             'depot_id',s.depot_id,'calculation',calc.proposal,'calculation_projection',calc.projection,
+            'datasets',CASE WHEN 'catalog'=ANY(a.permissions) OR a.role='admin' THEN geo_catalog(s.depot_id) ELSE '[]'::jsonb END,
+            'stops',geo_stops(s.depot_id,s.service_date),
+            'plan_sources',(SELECT jsonb_object_agg(p.version,g.sources) FROM plans p
+                JOIN geo_plan_sources g ON g.plan_id=p.id WHERE p.shift_id=s.id),
             'cancelled_by_calculation',CASE WHEN EXISTS(
                 SELECT FROM trip_events e WHERE e.shift_id=s.id AND e.kind='cancel'
             ) THEN (SELECT jsonb_object_agg(c.id,ARRAY(
@@ -110,7 +147,8 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             ) e))
             FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
             LEFT JOIN LATERAL (SELECT c.id,(to_jsonb(c)-'snapshot') || jsonb_build_object(
-                'legacy_matrix', NOT jsonb_exists(c.snapshot,'verified_only')) AS proposal,
+                'sources',c.snapshot->'sources','legacy_matrix', NOT jsonb_exists(c.snapshot,'sources')
+                    OR NOT jsonb_exists(c.snapshot,'verified_only')) AS proposal,
                 planning_projection(c.snapshot,a.permissions,a.employee_id) AS projection
                 FROM calculations c WHERE c.shift_id=s.id AND ({calculation}::bigint IS NULL OR c.id={calculation})
                 ORDER BY c.id DESC LIMIT 1) calc ON true

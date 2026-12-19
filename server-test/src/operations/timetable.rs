@@ -67,7 +67,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 db::query!(
                     "UPDATE timetable_templates t SET line_id=l.id,label={label},start_min={start},end_min={end},
                         demand={demand},fare={fare},first_date={first}::text::date,last_date={last}::text::date,weekdays={weekdays}
-                    FROM lines l WHERE t.id={id} AND t.depot_id={d} AND l.id={line} AND l.depot_id={d}
+                    FROM lines l WHERE t.id={id} AND t.depot_id={d} AND l.id={line} AND l.depot_id={d} AND t.geo_set IS NULL
                     RETURNING t.id"
                 ).scalar::<i64>().await?
             } else {
@@ -142,7 +142,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
         }
         Command::TimetableActive { template, active } => {
             db::query!(
-                "UPDATE timetable_templates SET active={active} WHERE id={template} AND depot_id={d} RETURNING id"
+                "UPDATE timetable_templates SET active={active} WHERE id={template} AND depot_id={d} AND geo_set IS NULL RETURNING id"
             )
             .scalar::<i64>()
             .await?
@@ -154,7 +154,7 @@ pub(super) async fn record(ctx: &Context, command: &Command) -> laravel::Result<
                 "Проверь вид исключения",
             )?;
             let allowed = db::query!(
-                "SELECT EXISTS(SELECT 1 FROM timetable_templates WHERE depot_id={d} AND id={template}
+                "SELECT EXISTS(SELECT 1 FROM timetable_templates WHERE depot_id={d} AND id={template} AND geo_set IS NULL
                     AND ({mode}::text='normal' OR ({date}::text::date>=first_date
                         AND (last_date IS NULL OR {date}::text::date<=last_date))))"
             )
