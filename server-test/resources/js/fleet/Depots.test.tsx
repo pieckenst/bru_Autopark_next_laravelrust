@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { MogilevData } from './Mogilev';
+import { allowanceBasis, courseProvider, credentialIssuer, hireBasis } from './office/shared';
 import type { Board } from './model';
 import { datesFor, depotsFor, DepotPicker } from './Depots';
 
@@ -8,6 +9,35 @@ const first = { id: 10, depot_id: 1, role: 'viewer', depot: 'Автопарк �
 const second = { id: 11, depot_id: 2, role: 'admin', depot: 'Могилёв', date: first.date };
 const shifts = [{ ...first, id: 8, date: '2026-12-16' }, second, first];
 describe('Выбор автопарка', () => {
+    it('сохраняет происхождение начальных записей и не меняет чужие реквизиты', () => {
+        const b = {
+            demo: true,
+            office: {
+                people: [
+                    { id: 1, personnel_no: 'У-201' },
+                    { id: 2, personnel_no: 'У-301' },
+                ],
+                credentials: [{ employee_id: 1, serial: 'МС-У-201', issuer: 'Учебный пример' }],
+                courses: [{ id: 5, title: 'Охрана труда', kind: 'safety', provider: 'Учебный центр' }],
+                enrollment: [{ course_id: 5, employee_id: 2 }],
+            },
+        } as unknown as Board;
+        const original = 'Учебный контракт';
+        const credential = b.office.credentials[0];
+        const course = b.office.courses[0];
+        expect(renderToStaticMarkup(<MogilevData b={b} open={vi.fn()} profile />)).toContain(
+            'Начальный набор записей смоделирован',
+        );
+        expect(hireBasis(b, 1, 'У-201-к', original)).toContain('Трудовой договор');
+        expect(credentialIssuer(b, credential)).toContain('Не указан');
+        expect(allowanceBasis(b, 1, 'Учебный пример')).toContain('Начальный остаток');
+        expect(courseProvider(b, course)).toContain('Центр профессиональной подготовки');
+        expect(hireBasis(b, 1, '123', original)).toBe(original);
+        expect(hireBasis({ ...b, demo: false }, 1, 'У-201-к', original)).toBe(original);
+        expect(credentialIssuer(b, { ...credential, serial: '123' })).toBe(credential.issuer);
+        expect(courseProvider(b, { ...course, id: 7 })).toBe(course.provider);
+        expect(credential.issuer).toBe('Учебный пример');
+    });
     it('разделяет одинаковые даты по идентификатору и выбирает последнюю смену каждого парка', () => {
         expect(depotsFor(shifts)).toEqual([first, second]);
         expect(datesFor(shifts, 2)).toEqual([second]);

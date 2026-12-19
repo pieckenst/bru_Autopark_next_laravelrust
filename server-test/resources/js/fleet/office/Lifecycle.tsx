@@ -1,6 +1,18 @@
 import { Plus } from 'lucide-react';
 import { type Tools, type Field, date, field, num, pick, roles } from '../model';
-import { Grid, Register, choices, day, kinds, office, optional, staff, person } from './shared';
+import {
+    Grid,
+    Register,
+    allowanceBasis,
+    choices,
+    courseProvider,
+    day,
+    kinds,
+    office,
+    optional,
+    staff,
+    person,
+} from './shared';
 import type { Account } from './types';
 type Detail = Tools & { employee: number; readonly: boolean };
 
@@ -119,7 +131,7 @@ export function Allowance({ b, employee, open, readonly }: Detail) {
                 num('year', 'Календарный год', year),
                 num('allotted', 'Предоставлено дней', x?.allotted),
                 num('carry', 'Перенесено дней', x?.carry ?? 0),
-                field('basis', 'Основание', x?.basis),
+                field('basis', 'Основание', x && allowanceBasis(b, employee, x.basis)),
             ],
             'Для указанного года будет установлен новый лимит. Согласованные календарные дни учитываются автоматически.',
         );
@@ -144,7 +156,7 @@ export function Allowance({ b, employee, open, readonly }: Detail) {
                     x.carry,
                     x.booked,
                     x.remaining,
-                    x.basis,
+                    allowanceBasis(b, employee, x.basis),
                     !readonly && <button onClick={() => budget(x.year)}>Изменить</button>,
                 ])}
             />
@@ -209,7 +221,8 @@ export function Courses({ b, open, employee }: Tools & { employee?: number }) {
                                     <small>{kinds[c.kind]}</small>
                                 </h2>
                                 <p>
-                                    {c.provider} · {date(c.starts)} — {date(c.ends)} · {c.filled} / {c.capacity} мест
+                                    {courseProvider(b, c)} · {date(c.starts)} — {date(c.ends)} · {c.filled} /{' '}
+                                    {c.capacity} мест
                                 </p>
                             </div>
                             {editable && (

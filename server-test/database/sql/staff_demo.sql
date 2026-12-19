@@ -7,7 +7,7 @@ BEGIN
     BEGIN
         SELECT id INTO STRICT d FROM depots WHERE demo FOR UPDATE;
     EXCEPTION
-        WHEN no_data_found THEN RAISE EXCEPTION 'Парк с начальным набором записей не найден. Выполни fleet:demo.';
+        WHEN no_data_found THEN RAISE EXCEPTION 'Парк с начальным набором записей не найден. Выполни fleet:initial.';
         WHEN too_many_rows THEN RAISE EXCEPTION 'Найдено несколько парков с начальным набором записей. Уточни конфигурацию.';
     END;
     IF EXISTS (SELECT 1 FROM security_events WHERE depot_id=d AND action='staff_demo') THEN RETURN; END IF;

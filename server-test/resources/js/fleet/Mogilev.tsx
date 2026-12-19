@@ -65,6 +65,13 @@ function SourceNotice({ storageKey, profile }: { storageKey: string; profile: bo
 }
 
 export function MogilevData({ b, open, profile = false }: Tools & { profile?: boolean }) {
+    if (b.demo && profile)
+        return (
+            <p className="panel">
+                Начальный набор записей смоделирован. Сведения о перевозках и персонале требуют сверки с документами
+                предприятия.
+            </p>
+        );
     if (b.mogilev_populated) {
         const userId = b.office.uid;
         const key = 'autopark.sourceNotice.' + userId + '.' + b.depot_id;
@@ -82,8 +89,8 @@ export function MogilevData({ b, open, profile = false }: Tools & { profile?: bo
             <div>
                 <h2>Подготовить автопарк к работе</h2>
                 <p>
-                    233 машины из открытого реестра, 976 вымышленных сотрудников, ремонты и три смены по расписанию
-                    Могилёва.
+                    233 машины из открытого реестра и расписание Могилёва. Данные 976 сотрудников, ремонты и работа трёх
+                    смен смоделированы.
                 </p>
             </div>
             <button

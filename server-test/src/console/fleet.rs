@@ -31,11 +31,11 @@ async fn credentials(console: &mut Console) -> laravel::Result<(String, String)>
 }
 
 /// Создать парк с начальным набором записей и его администратора
-#[command("fleet:demo")]
-pub async fn demo(console: &mut Console) -> laravel::Result<()> {
+#[command("fleet:initial", alias = "fleet:demo")]
+pub async fn initial(console: &mut Console) -> laravel::Result<()> {
     let (email, password) = credentials(console).await?;
     crate::seeders::demo(&email, &password).await?;
-    console.success("Автопарк создан. Начальный набор записей загружен.");
+    console.success("Автопарк создан. Начальный набор записей загружен. Исходные сведения смоделированы.");
     Ok(())
 }
 
@@ -114,7 +114,7 @@ pub async fn init(console: &mut Console) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Заполнить кадровый реестр парка, созданного командой fleet:demo
+/// Заполнить кадровый реестр парка, созданного командой fleet:initial
 #[command("fleet:people")]
 pub async fn people(console: &mut Console) -> laravel::Result<()> {
     crate::seeders::people().await?;

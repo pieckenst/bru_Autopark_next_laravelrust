@@ -61,7 +61,11 @@ const b = {
 describe('Route register and timetables', () => {
     it('separates sourced roads from estimates and unknown legacy transfers', () => {
         const road = { origin: 1, destination: 2, meters: 1300, minutes: 5 };
-        const provenance = { source: 'Учебный пример', retrieved: '2025-01-01', quality: 'verified' } as const;
+        const provenance = {
+            source: 'Контрольный сценарий расчёта',
+            retrieved: '2025-01-01',
+            quality: 'verified',
+        } as const;
         const transfers = [
             road,
             { ...road, origin: 2, destination: 1, provenance },
@@ -69,7 +73,7 @@ describe('Route register and timetables', () => {
         ];
         const html = renderToStaticMarkup(<Routes b={{ ...b, transfers }} open={vi.fn()} />);
         expect(html).toContain('Проверено 1 из 3');
-        expect(html).toContain('Оценка · Учебный пример');
+        expect(html).toContain('Оценка · Контрольный сценарий расчёта');
         expect(html).toContain('Источник не указан');
         expect(html).toContain('Нет координат');
     });

@@ -329,6 +329,30 @@ async fn absence_projection_definition_can_be_reapplied(app: Application) -> lar
 }
 
 #[laravel::test]
+async fn initial_records_keep_a_user_chosen_legacy_name(app: Application) -> laravel::Result<()> {
+    db::query!("INSERT INTO depots(name) VALUES('Учебный парк')")
+        .insert()
+        .await?;
+    app.command("fleet:initial")
+        .expects_question("Email", "initial@example.test")
+        .expects_password("Пароль", "example-2026")
+        .await
+        .assert_successful();
+    db::transaction(async |tx| {
+        tx.query(include_str!("../database/sql/depot_display_name.sql"))
+            .unprepared()
+            .await?;
+        Ok(())
+    })
+    .await?;
+    app.assert_database_has("depots", json!({"name":"Учебный парк","demo":false}))
+        .await;
+    app.assert_database_has("depots", json!({"name":"Автопарк №1","demo":true}))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
 async fn legacy_depot_name_preserves_membership_and_other_depots(app: Application) -> laravel::Result<()> {
     let (admin, sid) = setup().await?;
     db::query!("UPDATE depots SET name='Учебный парк' WHERE demo")
@@ -2356,7 +2380,7 @@ async fn road_versions_are_directed_dated_and_depot_scoped(app: Application) -> 
     let b = c.board().await;
     let yard = &b["stops"][0]["id"];
     let west = &b["stops"][1]["id"];
-    let source = json!({"source":"Учебный замер","retrieved":"2025-03-01","quality":"verified"});
+    let source = json!({"source":"Контрольный замер","retrieved":"2025-03-01","quality":"verified"});
     let mut road = json!({"type":"transfer","origin":yard,"destination":west,"minutes":7,"meters":2300,
         "provenance":source});
     for (field, invalid) in [
