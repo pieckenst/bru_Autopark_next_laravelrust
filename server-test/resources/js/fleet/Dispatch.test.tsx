@@ -261,6 +261,16 @@ describe('Assignment distance', () => {
         );
         expect(roads).toContain('Недостающие прямые переезды · 1');
         expect(roads).toContain('нет проверки');
+        expect(roads).toContain('Возможные связи');
+        const chain = [
+            { ...trip, crew_id: 7 },
+            { ...trip, id: 4, crew_id: 7, start_min: 343, origin: 3, destination: 2 },
+        ];
+        const renderChain = (trips: Trip[]) =>
+            renderToStaticMarkup(<Planning b={{ ...b, trips, transfers: [inbound] }} open={() => undefined} />);
+        expect(renderChain([...chain].reverse())).not.toContain('Недостающие прямые');
+        expect(renderChain([chain[0], { ...chain[1], cancelled: 310 }])).toContain('Обязательные связи');
+        expect(renderChain([chain[0], { ...chain[1], origin: 1 }])).toContain('Обязательные связи');
         expect(
             renderToStaticMarkup(<Planning b={{ ...b, trips: [{ ...trip, departed: 298 }] }} open={() => undefined} />),
         ).not.toContain('Настроить выход');

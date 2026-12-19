@@ -5,6 +5,8 @@ use laravel::{db, prelude::*};
 /// Создать парк с начальным набором синтетических записей и его администратора.
 pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
     db::transaction(async |tx| {
+        // The initial park is shared even when the two administrators have different emails.
+        db::query!("SELECT pg_advisory_xact_lock(17421, 1)").select().await?;
         crate::models::reserve_email(email).await?;
         let existing = db::query!("SELECT EXISTS(SELECT 1 FROM depots WHERE demo)")
             .scalar::<bool>()

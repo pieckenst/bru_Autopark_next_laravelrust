@@ -100,7 +100,12 @@ async fn check_numbered_sale(sid: i64, trip: i64) -> laravel::Result<()> {
     let index = input.trips.iter().position(|t| t.id == trip).or_abort(404)?;
     let t = &input.trips[index];
     ensure(
-        t.crew_id.is_some() && (t.departed.is_some() || input.conflicts()[index].is_none()),
+        t.crew_id.is_some()
+            && input
+                .trips
+                .iter()
+                .zip(input.conflicts())
+                .all(|(other, issue)| other.crew_id != t.crew_id || issue.is_none()),
         "Нельзя закрепить место. Проверь назначение экипажа",
     )
 }

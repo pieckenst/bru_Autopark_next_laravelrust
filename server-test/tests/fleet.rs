@@ -2526,6 +2526,19 @@ async fn historical_matrix_stays_readable_and_viewers_cannot_manage_roads(app: A
     let mut c = Client::new(&app).await?;
     let sid = c.sid;
     let uid = c.user.id as i64;
+    let fresh = c.ok(json!({"type":"calculate","reserve":false})).await["calculation"]
+        .as_i64()
+        .unwrap();
+    let stale = db::query!("INSERT INTO calculations(shift_id,actor,revision,snapshot,alternatives)
+        SELECT shift_id,actor,revision,snapshot-'verified_only'-'yard',alternatives FROM calculations WHERE id={fresh} RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    c.post(
+        json!({"type":"approve","method":"best","calculation":stale,"reason":"Проверка снимка"}),
+        409,
+    )
+    .await;
+    c.ok(json!({"type":"approve","method":"best","calculation":fresh,"reason":"Те же назначения"}))
+        .await;
     let legacy = json!({"active_trips":3,"allow_reserve":false,"limited":false,"visited":1,
         "best":{"rows":[],"score":{"missed":3,"meters":0,"changes":0,"reserves":0}}});
     let id = db::query!(
@@ -3180,7 +3193,8 @@ async fn mogilev_full_preset_links_public_departures_and_model_records(app: Appl
         CROSS JOIN LATERAL jsonb_array_elements_text(x.minutes) minutes
         WHERE i.depot_id={depot} AND p.batch=i.id GROUP BY p.line_id,minutes.value
     )
-    SELECT NOT EXISTS(SELECT FROM source s FULL JOIN (SELECT * FROM timetable_templates WHERE depot_id={depot}) t
+    SELECT (SELECT count(*) FROM source)=(SELECT count(*) FROM timetable_templates WHERE depot_id={depot})
+        AND NOT EXISTS(SELECT FROM source s FULL JOIN (SELECT * FROM timetable_templates WHERE depot_id={depot}) t
         ON t.line_id=s.line_id AND t.start_min=s.minute AND t.weekdays=s.mask WHERE s.line_id IS NULL OR t.id IS NULL)
         AND NOT EXISTS(SELECT FROM trips t JOIN shifts sh ON t.shift_id=sh.id
             LEFT JOIN source s ON s.line_id=t.line_id AND s.minute=t.start_min
@@ -3224,6 +3238,18 @@ async fn numbered_sale_checks_driver_breaks_and_blocked_previous_trips(app: Appl
         assert_eq!(board["trips"][i]["pinned"], false);
     }
     c.ok(json!({"type":"availability","crew":crew,"available":395,"absent":false}))
+        .await;
+    // The first service is feasible on its own, but the last one cannot reach the yard.
+    let yard = &b["stops"][0]["id"];
+    c.ok(json!({"type":"depot_run","yard":yard,"verified_only":false}))
+        .await;
+    let last = &b["trips"][2]["destination"];
+    assert_ne!(last, yard);
+    c.ok(json!({"type":"transfer","origin":last,"destination":yard,"minutes":40,"meters":10000}))
+        .await;
+    c.post(sale(0), 422).await;
+    assert_eq!(c.board().await["trips"][0]["pinned"], false);
+    c.ok(json!({"type":"transfer","origin":last,"destination":yard,"minutes":5,"meters":1000}))
         .await;
     c.ok(sale(0)).await;
     assert_eq!(c.board().await["trips"][0]["pinned"], true);
@@ -3280,5 +3306,48 @@ async fn document_correction_replaces_coverage_and_keeps_history(app: Applicatio
         .assert_json_path("events.0.details.reason", "Опечатка в годе");
     db::query!("UPDATE depot_access SET role='viewer'").update().await?;
     c.post(correct(bus, "2099-01-01"), 403).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn initial_commands_share_one_park(app: Application) -> laravel::Result<()> {
+    let password = format!("fixture-{}", 123456);
+    let initial = app
+        .command("fleet:initial")
+        .expects_question("Email", "initial@example.test")
+        .expects_password("Пароль", password.clone());
+    let alias = app
+        .command("fleet:demo")
+        .expects_question("Email", "alias@example.test")
+        .expects_password("Пароль", password);
+    let (a, b) = tokio::join!(
+        std::future::IntoFuture::into_future(initial),
+        std::future::IntoFuture::into_future(alias)
+    );
+    assert_ne!(a.exit_code(), b.exit_code());
+    assert_eq!(
+        db::query!("SELECT count(*) FROM depots WHERE demo")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+    assert_eq!(db::query!("SELECT count(*) FROM users").scalar::<i64>().await?, Some(1));
+    Ok(())
+}
+
+#[laravel::test]
+async fn legacy_initial_alias_creates_the_park(app: Application) -> laravel::Result<()> {
+    app.command("fleet:demo")
+        .expects_question("Email", "alias@example.test")
+        .expects_password("Пароль", "test-123456")
+        .await
+        .assert_successful();
+    assert_eq!(
+        db::query!("SELECT name FROM depots WHERE demo")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("Автопарк №1")
+    );
     Ok(())
 }

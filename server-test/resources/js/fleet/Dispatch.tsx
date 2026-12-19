@@ -36,32 +36,56 @@ function DepotRoads({ b }: Pick<PlanningTools, 'b'>) {
     const yard = b.yard;
     if (yard == null || !b.transfers) return null;
     const known = new Map(b.transfers.map((x) => [x.origin + '/' + x.destination, x]));
-    const missing = new Map<string, string>();
-    function inspect(a: number, z: number) {
+    const required = new Map<string, string>();
+    const possible = new Map<string, string>();
+    function inspect(group: Map<string, string>, a: number, z: number) {
         const key = a + '/' + z;
-        if (a === z || missing.has(key)) return;
+        if (a === z || required.has(key)) return;
         const x = known.get(key);
         if (x && (!b.verified_only || x.provenance?.quality === 'verified')) return;
-        missing.set(key, stop(b, a) + ' → ' + stop(b, z) + (x ? ' · нет проверки' : ' · нет пути'));
+        possible.delete(key);
+        group.set(key, stop(b, a) + ' → ' + stop(b, z) + (x ? ' · нет проверки' : ' · нет пути'));
     }
-    for (const t of b.trips) {
-        if (t.cancelled != null) continue;
-        if (t.departed == null) inspect(b.yard_exit ?? yard, t.origin);
-        inspect(t.destination, b.yard_entry ?? yard);
+    const last = new Map<number, number>();
+    const ordered = b.trips
+        .filter((t) => t.cancelled == null)
+        .sort(
+            (a, b) =>
+                (a.departed ?? a.start_min) - (b.departed ?? b.start_min) ||
+                Number(a.departed == null) - Number(b.departed == null) ||
+                a.id - b.id,
+        );
+    for (const t of ordered) {
+        if (t.crew_id == null) {
+            inspect(possible, b.yard_exit ?? yard, t.origin);
+            inspect(possible, t.destination, b.yard_entry ?? yard);
+            continue;
+        }
+        if (t.departed == null) inspect(required, last.get(t.crew_id) ?? b.yard_exit ?? yard, t.origin);
+        last.set(t.crew_id, t.destination);
     }
-    if (!missing.size) return null;
+    for (const destination of last.values()) inspect(required, destination, b.yard_entry ?? yard);
+    if (!required.size && !possible.size) return null;
+    const list = (items: Map<string, string>, title: string) =>
+        items.size > 0 && (
+            <>
+                <strong>{title}</strong>
+                <ul>
+                    {[...items].map(([key, message]) => (
+                        <li key={key}>{message}</li>
+                    ))}
+                </ul>
+            </>
+        );
     return (
         <details>
-            <summary>Недостающие прямые переезды · {missing.size}</summary>
+            <summary>Недостающие прямые переезды · {required.size + possible.size}</summary>
+            {list(required, 'Обязательные связи текущего плана')}
+            {list(possible, 'Возможные связи для неназначенных рейсов')}
             <small>
-                Депо нужно в начале и конце выхода. Между рейсами возможны другие переезды. Проверь направления в
-                «Маршрутах».
+                Прямая подача из депо и возврат нужны только на границах выхода. Между рейсами проверяется переход от
+                предыдущей конечной.
             </small>
-            <ul>
-                {[...missing].map(([key, message]) => (
-                    <li key={key}>{message}</li>
-                ))}
-            </ul>
         </details>
     );
 }

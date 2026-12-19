@@ -331,7 +331,7 @@ impl Input {
             if row.deadhead != r.deadhead || row.inbound != r.inbound {
                 return None;
             }
-            self.describe_row(t, &mut row, i, &pos, allow, false);
+            self.describe_row(t, &mut row, i, &pos, allow, (false, &rows[plan.rows.len() + 1..]));
             self.advance(t, &row, i, &mut pos, &mut plan.score);
             plan.rows.push(row);
         }
@@ -343,7 +343,17 @@ impl Input {
             .then_some(plan)
     }
     // Explanations use the subject's projection of the saved inputs, not stored free-form text.
-    fn describe_row(&self, t: &Trip, row: &mut Row, i: Option<usize>, pos: &[Position], allow: bool, projected: bool) {
+    fn describe_row(
+        &self,
+        t: &Trip,
+        row: &mut Row,
+        i: Option<usize>,
+        pos: &[Position],
+        allow: bool,
+        context: (bool, &[Row]),
+    ) {
+        let (projected, remaining) = context;
+        let future = &self.trips[self.trips.len() - remaining.len()..];
         row.reason = if t.cancelled.is_some() {
             "Рейс отменён".into()
         } else if i.is_none() {
@@ -357,7 +367,21 @@ impl Input {
                         c.number,
                         self.leg(c, *p, t, allow)
                             .err()
-                            .or_else(|| self.home(c, Self::after_trip(t, p.latest_departure)).err())
+                            .or_else(|| {
+                                let after = Self::after_trip(t, p.latest_departure);
+                                // After the next fixed service the position and ready time match the saved plan.
+                                match future
+                                    .iter()
+                                    .zip(remaining)
+                                    .find(|(next, r)| next.cancelled.is_none() && r.crew_id == Some(c.id))
+                                {
+                                    Some((next, _)) => self
+                                        .leg(c, after, next, allow)
+                                        .err()
+                                        .map(|_| "конфликт со следующим рейсом"),
+                                    None => self.home(c, after).err(),
+                                }
+                            })
                             .unwrap_or(if projected {
                                 "доступен по открытым данным, не назначен"
                             } else {
@@ -404,9 +428,12 @@ impl Input {
         }
         let mut pos = self.positions();
         let mut score = Score::default();
-        for (t, row) in self.trips.iter().zip(&mut plan.rows) {
+        let mut remaining = plan.rows.as_mut_slice();
+        for t in &self.trips {
+            let (row, tail) = remaining.split_first_mut().unwrap();
+            remaining = tail;
             let i = row.crew_id.and_then(|id| self.crews.iter().position(|c| c.id == id));
-            self.describe_row(t, row, i, &pos, allow, true);
+            self.describe_row(t, row, i, &pos, allow, (true, remaining));
             self.advance(t, row, i, &mut pos, &mut score);
         }
     }
@@ -774,6 +801,14 @@ mod tests {
         assert_eq!((plan.score.meters, plan.score.minutes), (2900, 16));
         assert!(plan.rows[0].homebound.is_none());
         assert_eq!(plan.rows[1].homebound.as_ref().unwrap().meters, 1200);
+        let mut alternative = plan.clone();
+        alternative.rows[0].crew_id = None;
+        input.project_reasons(&mut alternative, false);
+        assert!(alternative.rows[0].reason.contains("доступен"));
+        input.trips[1].start_min = 441;
+        input.project_reasons(&mut alternative, false);
+        assert!(alternative.rows[0].reason.contains("конфликт со следующим"));
+        input.trips[1].start_min = 460;
         assert!(input.can_depart(&input.trips[0], 430));
         assert!(!input.can_depart(&input.trips[0], 431));
         for (start, end, ok) in [(442, 450, true), (442, 451, false), (483, 494, true), (483, 495, false)] {
