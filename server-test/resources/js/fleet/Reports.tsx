@@ -1,6 +1,7 @@
 import { estimatedService, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
 import { useState } from 'react';
+import { sourceSummary } from './datasetFiles';
 import { Download, Printer } from 'lucide-react';
 import { type Tools, can, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
 type Cell = string | number;
@@ -285,7 +286,9 @@ export function Reports({ b }: Tools) {
         ' · версия ' +
         (b.plans[0]?.version ?? 0) +
         ' · ' +
-        (filter && !all ? bus(b, filter) : 'все автобусы');
+        (filter && !all ? bus(b, filter) : 'все автобусы') +
+        ' · ' +
+        sourceSummary(b.plans[0] ? b.plan_sources?.[b.plans[0].version] : b.sources);
     return (
         <>
             <div className="row between heading no-print">

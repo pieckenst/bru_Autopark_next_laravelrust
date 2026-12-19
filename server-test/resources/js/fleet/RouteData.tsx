@@ -22,6 +22,8 @@ import { day, Grid, optional, Search } from './office/shared';
 
 type Point = { stop: number; arrival: number; departure: number; meters: number };
 type Edition = {
+    geo_set?: number | null;
+    state?: string | null;
     id: number;
     line_id: number;
     starts: string;
@@ -485,7 +487,11 @@ export function Editions({ b, open, line }: { line: Line } & Props) {
                 rows={editions.map((e) => [
                     e.id,
                     date(e.starts) + ' — ' + date(e.ends),
-                    e.detour ? 'Объезд' : 'Обычный',
+                    e.geo_set
+                        ? 'Набор №' + e.geo_set + ' · ' + (e.state === 'active' ? 'Действует' : 'Архив')
+                        : e.detour
+                          ? 'Объезд'
+                          : 'Обычный',
                     [
                         stop(b, line.path[0]),
                         ...e.points.map((p) => stop(b, p.stop) + ' (+' + p.arrival + ' / +' + p.departure + ')'),

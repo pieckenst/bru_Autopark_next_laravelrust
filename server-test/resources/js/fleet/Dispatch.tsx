@@ -26,7 +26,7 @@ import {
 type PlanningTools = {
     b: PlanBoard &
         Pick<Board, 'id' | 'calculation' | 'plans' | 'revision' | 'role' | 'yard' | 'verified_only'> &
-        Partial<Pick<Board, 'transfers'>> & {
+        Partial<Pick<Board, 'transfers' | 'yard_exit' | 'yard_entry' | 'plan_sources'>> & {
             office: Pick<Board['office'], 'permissions'>;
         };
     open: Tools['open'];
@@ -46,8 +46,8 @@ function DepotRoads({ b }: Pick<PlanningTools, 'b'>) {
     }
     for (const t of b.trips) {
         if (t.cancelled != null) continue;
-        if (t.departed == null) inspect(yard, t.origin);
-        inspect(t.destination, yard);
+        if (t.departed == null) inspect(b.yard_exit ?? yard, t.origin);
+        inspect(t.destination, b.yard_entry ?? yard);
     }
     if (!missing.size) return null;
     return (
@@ -436,6 +436,11 @@ export function Planning({ b, open }: PlanningTools) {
                             ? 'Только проверенные переезды'
                             : 'Допускаются оценки и переезды без источника'}
                     </small>
+                    {b.yard_exit != null && b.yard_entry != null && (
+                        <small className="block">
+                            Выезд · {stop(b, b.yard_exit)} / Въезд · {stop(b, b.yard_entry)}
+                        </small>
+                    )}
                     <DepotRoads b={b} />
                 </div>
                 {can(b, 'dispatcher') &&
@@ -640,6 +645,7 @@ export function Planning({ b, open }: PlanningTools) {
                 </div>
                 {choice ? (
                     <PlanMileage
+                        sources={plan ? b.plan_sources?.[plan.version] : calc?.sources}
                         name={'shift-' + b.id + '-' + choice.key}
                         rows={
                             'plan' in choice

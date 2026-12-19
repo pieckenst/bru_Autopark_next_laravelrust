@@ -31,6 +31,9 @@ export type Crew = Omit<Bus, 'id' | 'state' | 'plate' | 'seated'> & {
 };
 export type Provenance = { source: string; retrieved: string; quality: 'estimate' | 'verified' };
 export type Transfer = {
+    dataset?: number;
+    feature?: string;
+    time_basis?: 'model' | 'gps';
     origin: number;
     destination: number;
     minutes: number;
@@ -83,6 +86,7 @@ type Alternatives = Pick<Board, 'yard' | 'verified_only'> & {
 };
 type Item = { id: number; name: string };
 export type TimetableTemplate = {
+    geo_set?: number | null;
     id: number;
     line_id: number;
     label: string;
@@ -101,6 +105,11 @@ export function weekdaysLabel(mask: number) {
     return weekdayNames.filter((_, i) => mask & (1 << i)).join(', ');
 }
 export type Board = Shift & {
+    datasets?: import('./Datasets').Dataset[];
+    sources?: import('./datasetFiles').Reference[];
+    plan_sources?: Record<number, import('./datasetFiles').Reference[]> | null;
+    yard_exit?: number | null;
+    yard_entry?: number | null;
     yard?: number | null;
     verified_only?: boolean;
     demo: boolean;
@@ -123,6 +132,13 @@ export type Board = Shift & {
         issue: string | null;
     })[];
     stops: (Item & {
+        platforms?: {
+            key: string;
+            direction: string;
+            coordinates: [number, number];
+            dataset: number;
+            quality: string;
+        }[];
         code: string | null;
         address: string | null;
         zone: string | null;
@@ -134,7 +150,13 @@ export type Board = Shift & {
     lines: { id: number; code: string; variant: number; meters: number; path: number[] }[];
     transfers: Transfer[];
     cancelled_by_calculation?: Record<number, number[]> | null;
-    calculation: { id: number; alternatives: Alternatives; revision: number; legacy_matrix?: boolean } | null;
+    calculation: {
+        id: number;
+        alternatives: Alternatives;
+        revision: number;
+        legacy_matrix?: boolean;
+        sources?: import('./datasetFiles').Reference[] | null;
+    } | null;
     plans: {
         version: number;
         calculation_id: number | null;

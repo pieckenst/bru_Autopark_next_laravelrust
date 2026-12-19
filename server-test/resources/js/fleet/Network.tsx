@@ -271,8 +271,19 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                                     </a>
                                                 )}
                                                 <small>
-                                                    {s.latitude == null ? 'Нет координат' : sourceLabel(s.provenance)}
+                                                    {s.latitude == null
+                                                        ? s.platforms?.length
+                                                            ? 'Координаты платформ'
+                                                            : 'Нет координат'
+                                                        : sourceLabel(s.provenance)}
                                                 </small>
+                                                {s.platforms?.map((p) => (
+                                                    <small key={p.key}>
+                                                        {p.key} · {p.direction} · {p.coordinates[1]}, {p.coordinates[0]}{' '}
+                                                        · набор №{p.dataset} ·{' '}
+                                                        {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
+                                                    </small>
+                                                ))}
                                                 {edit && <button onClick={() => stopForm(s, open)}>Реквизиты</button>}
                                             </td>
                                             <td data-label="Маршруты">
@@ -360,9 +371,16 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                             <td data-label="Источник и качество">
                                                 {sourceLabel(x.provenance)}
                                                 <small>
-                                                    {x.starts
-                                                        ? 'С ' + date(x.starts) + ' · версия ' + x.version
-                                                        : 'Исходные данные'}
+                                                    {x.dataset
+                                                        ? 'Набор №' +
+                                                          x.dataset +
+                                                          ' · ' +
+                                                          x.feature +
+                                                          ' · ' +
+                                                          (x.time_basis === 'gps' ? 'измерение GPS' : 'расчётное время')
+                                                        : x.starts
+                                                          ? 'С ' + date(x.starts) + ' · версия ' + x.version
+                                                          : 'Исходные данные'}
                                                     {!x.provenance && ' · не проверено'}
                                                 </small>
                                             </td>

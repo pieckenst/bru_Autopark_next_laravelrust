@@ -5,6 +5,7 @@ import { sourceLabel } from './Geography';
 import { Grid, Search } from './office/shared';
 import { usePage } from './usePage';
 import { download } from './Reports';
+import { sourceSummary, type Reference } from './datasetFiles';
 import { distanceLabel, sumMileage, type PlanRow } from './mileage';
 
 const byRoute = (a: string, b: string) => a.localeCompare(b, 'ru', { numeric: true });
@@ -17,7 +18,7 @@ function note(r: PlanRow) {
     return r.row.reason || '';
 }
 
-export function mileageRows(items: PlanRow[]) {
+export function mileageRows(items: PlanRow[], sources?: Reference[] | null) {
     return [
         [
             'Маршрут',
@@ -38,6 +39,7 @@ export function mileageRows(items: PlanRow[]) {
             'Депо возврата',
             'Источник возврата',
             'Примечание',
+            'Исходные наборы',
         ],
         ...items.map((r) => [
             r.trip?.code ?? '',
@@ -58,11 +60,12 @@ export function mileageRows(items: PlanRow[]) {
             r.distance ? (r.yard ?? '') : '',
             r.distance?.homebound ? sourceLabel(r.row.homebound?.provenance) : '',
             note(r),
+            sourceSummary(sources),
         ]),
     ];
 }
 
-export function PlanMileage({ rows, name }: { rows: PlanRow[]; name: string }) {
+export function PlanMileage({ rows, name, sources }: { rows: PlanRow[]; name: string; sources?: Reference[] | null }) {
     const [query, search] = useState('');
     const [route, chooseRoute] = useState('');
     const [scope, chooseScope] = useState('');
@@ -102,6 +105,7 @@ export function PlanMileage({ rows, name }: { rows: PlanRow[]; name: string }) {
     const filtered = Boolean(term || scope || code);
     return (
         <>
+            <small>{sourceSummary(sources)}</small>
             <div className="row between plan-filters">
                 <div className="row">
                     <Search label="Рейс, остановка, борт, водитель" value={query} set={search} />
@@ -134,7 +138,7 @@ export function PlanMileage({ rows, name }: { rows: PlanRow[]; name: string }) {
                         </button>
                     )}
                 </div>
-                <button disabled={!items.length} onClick={() => download(mileageRows(items), name)}>
+                <button disabled={!items.length} onClick={() => download(mileageRows(items, sources), name)}>
                     <Download />
                     CSV · {items.length}
                 </button>

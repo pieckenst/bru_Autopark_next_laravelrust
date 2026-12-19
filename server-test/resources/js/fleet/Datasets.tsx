@@ -1,0 +1,362 @@
+import { useState, useEffect } from 'react';
+import { Upload, Download } from 'lucide-react';
+import { api, date, request, type Tools } from './model';
+import { layers, decodeSet, exportSet, type Bundle, type Feature, type Layer, type Manifest } from './datasetFiles';
+import { RouteShape, type Shape } from './Geography';
+import { usePage } from './usePage';
+
+const states = {
+    loaded: 'Загружен',
+    checked: 'Проверен',
+    approved: 'Утверждён',
+    active: 'Действует',
+    archived: 'Архивный',
+    rejected: 'Отклонён',
+};
+type Status = keyof typeof states;
+export type Dataset = {
+    id: number;
+    manifest: Manifest;
+    state: Status;
+    count: number;
+    checksum: string;
+    validation?: { at: string; issues: { id: string; problem: string }[] } | null;
+    history: { state: Status; actor: number; at: string }[];
+};
+type Diff = { id: string; before: Feature | null; after: Feature | null };
+type Preview = Bundle & { against: number | null; changes: Diff[] };
+const kindOf = (row: Diff) => (!row.before ? 'Добавлены' : !row.after ? 'Удалены' : 'Изменены');
+
+function featureSummary(f: Feature | null) {
+    if (!f) return '—';
+    const { geometry, ...other } = f;
+    const shape = geometry as Shape | undefined;
+    return (
+        <>
+            <span>
+                {[
+                    other.direction,
+                    other.reason,
+                    other.label,
+                    typeof other.meters === 'number' ? other.meters + ' м' : '',
+                    typeof other.seconds === 'number' ? other.seconds + ' с' : '',
+                    typeof other.line === 'number' ? 'Направление №' + other.line : '',
+                ]
+                    .filter((x) => typeof x === 'string' && x.length > 0)
+                    .join(' · ') || f.id}
+            </span>
+            {shape?.type === 'LineString' &&
+                Array.isArray(shape.coordinates) &&
+                shape.coordinates.length >= 2 &&
+                shape.coordinates.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) && (
+                    <RouteShape shape={shape} />
+                )}
+            <details>
+                <summary>Реквизиты</summary>
+                <pre>{JSON.stringify(f, null, 2)}</pre>
+            </details>
+        </>
+    );
+}
+
+function Changes({ rows }: { rows: Diff[] }) {
+    const [scope, setScope] = useState('');
+    const [q, setQ] = useState('');
+    const page = usePage(
+        rows.filter((x) => (!scope || kindOf(x) === scope) && x.id.toLowerCase().includes(q.toLowerCase())),
+        scope + '|' + q,
+        10,
+    );
+    return (
+        <div className="geo-changes">
+            <div className="row">
+                <select aria-label="Вид изменений" value={scope} onChange={(e) => setScope(e.target.value)}>
+                    <option value="">Все изменения · {rows.length}</option>
+                    {['Добавлены', 'Изменены', 'Удалены'].map((k) => (
+                        <option key={k} value={k}>
+                            {k} · {rows.filter((x) => kindOf(x) === k).length}
+                        </option>
+                    ))}
+                </select>
+                <input
+                    aria-label="Код объекта"
+                    placeholder="Код объекта"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                />
+            </div>
+            {!!page.rows.length && (
+                <div className="scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Объект</th>
+                                <th>Было</th>
+                                <th>Стало</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {page.rows.map((x) => (
+                                <tr key={x.id}>
+                                    <td>
+                                        {x.id}
+                                        <small>{kindOf(x)}</small>
+                                    </td>
+                                    <td>{featureSummary(x.before)}</td>
+                                    <td>{featureSummary(x.after)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            {page.navigation}
+        </div>
+    );
+}
+
+function Inspection({ b, open, item }: Tools & { item: Dataset }) {
+    const [against, setAgainst] = useState('');
+    const [state, show] = useState<{ data?: Preview; error?: string }>({});
+    const m = item.manifest;
+    const peers = (b.datasets ?? []).filter((x) => x.manifest.kind === m.kind && x.id !== item.id);
+    const reference =
+        against ||
+        String(
+            peers.find((x) => x.state === 'active')?.id ??
+                peers.find((x) => x.state === 'archived')?.id ??
+                peers[0]?.id ??
+                '',
+        );
+    useEffect(() => {
+        let live = true;
+        show({});
+        request<Preview>(api + '/' + b.id + '/datasets/' + item.id + (reference ? '?against=' + reference : ''))
+            .then((data) => {
+                if (live) show({ data });
+            })
+            .catch((e) => {
+                if (live) show({ error: e.message });
+            });
+        return () => {
+            live = false;
+        };
+    }, [b.id, item.id, reference]);
+    const data = state.data;
+    const perform = (action: string, title: string) => (
+        <button
+            type="button"
+            className={action === 'activate' ? 'primary' : ''}
+            onClick={() =>
+                open(
+                    title,
+                    { type: 'dataset', change: { action, id: item.id } },
+                    [],
+                    layers[m.kind] +
+                        ' · ' +
+                        m.version +
+                        (action === 'activate' || action === 'restore'
+                            ? ' — заменит действующий набор этого слоя. Утверждённые планы сохранятся.'
+                            : ''),
+                )
+            }
+        >
+            {title}
+        </button>
+    );
+    const admin = b.role === 'admin';
+    const issues = item.validation?.issues ?? [];
+    return (
+        <section className="panel geo-inspection">
+            <div className="row between">
+                <h2>
+                    {m.version} · {states[item.state]}
+                </h2>
+                <span className="badge">{item.count} объектов</span>
+            </div>
+            <p>
+                {m.source} · получено {date(m.retrieved)} ·{' '}
+                {m.quality === 'verified' ? 'Проверено по источнику' : 'Оценка'}
+            </p>
+            <p>
+                {date(m.starts)} — {date(m.ends)} · {m.license}
+            </p>
+            <details>
+                <summary>Манифест и история</summary>
+                <p>SHA-256 · {item.checksum}</p>
+                <pre>{JSON.stringify(m, null, 2)}</pre>
+                {item.history.map((h, i) => (
+                    <p key={i}>
+                        {new Date(h.at).toLocaleString('ru')} · {states[h.state]} · сотрудник №{h.actor}
+                    </p>
+                ))}
+            </details>
+            {item.validation && (
+                <p role="status">
+                    {issues.length ? 'Замечаний при проверке — ' + issues.length : 'Проверка пройдена'} ·{' '}
+                    {new Date(item.validation.at).toLocaleString('ru')}
+                </p>
+            )}
+            {issues.slice(0, 20).map((i) => (
+                <p className="error" key={i.id}>
+                    {i.id} · {i.problem}
+                </p>
+            ))}
+            <div className="row">
+                {['loaded', 'checked'].includes(item.state) && perform('check', 'Проверить')}
+                {admin && item.state === 'checked' && !issues.length && perform('approve', 'Утвердить')}
+                {admin &&
+                    ['checked', 'approved'].includes(item.state) &&
+                    !issues.length &&
+                    perform('activate', item.state === 'checked' ? 'Утвердить и активировать' : 'Активировать')}
+                {admin && item.state === 'archived' && perform('restore', 'Восстановить версию')}
+                {admin && item.state === 'active' && perform('archive', 'Архивировать набор')}
+                {admin && ['loaded', 'checked', 'approved'].includes(item.state) && perform('reject', 'Отклонить')}
+            </div>
+            <div className="row between">
+                <h3>Сравнение версий</h3>
+                <select aria-label="Сравнить с версией" value={reference} onChange={(e) => setAgainst(e.target.value)}>
+                    {!peers.length && <option value="">Первая версия</option>}
+                    {peers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                            {p.manifest.version} · {states[p.state]}
+                        </option>
+                    ))}
+                </select>
+            </div>
+            {state.error && <p role="alert">{state.error}</p>}
+            {!data && !state.error && <p>Загрузка объектов…</p>}
+            {data && (
+                <>
+                    <Changes
+                        key={reference}
+                        rows={
+                            data.against === item.id
+                                ? data.features.map((after) => ({ id: after.id, before: null, after }))
+                                : data.changes
+                        }
+                    />
+                    <div className="row">
+                        <strong>Выгрузить версию</strong>
+                        {(['json', 'geojson', 'csv'] as const).map((f) => (
+                            <button key={f} onClick={() => exportSet(data, f)}>
+                                <Download />
+                                {f === 'geojson' ? 'GeoJSON' : f.toUpperCase()}
+                            </button>
+                        ))}
+                    </div>
+                </>
+            )}
+        </section>
+    );
+}
+
+export function Datasets({ b, open }: Tools) {
+    const [filter, choose] = useState<Layer | ''>('');
+    const [id, select] = useState<number>();
+    const [error, warn] = useState('');
+    const entries = (b.datasets ?? []).filter((x) => !filter || x.manifest.kind === filter);
+    const current = entries.find((x) => x.id === id) ?? entries[0];
+    async function read(file: File) {
+        warn('');
+        try {
+            if (file.size > 1500000) throw new Error('Размер файла превышает 1,5 МБ.');
+            const pack = decodeSet(await file.text());
+            const m = pack.manifest;
+            choose(m.kind);
+            select(undefined);
+            open(
+                'Загрузить версию',
+                { type: 'dataset', change: { action: 'import', ...pack } },
+                [],
+                layers[m.kind] +
+                    ' · ' +
+                    m.version +
+                    ' · ' +
+                    m.source +
+                    ' · объектов ' +
+                    pack.features.length +
+                    '. До активации данные не участвуют в расчёте.',
+            );
+        } catch (e) {
+            warn(e instanceof SyntaxError ? 'Проверь структуру файла.' : (e as Error).message);
+        }
+    }
+    return (
+        <>
+            <div className="row between heading">
+                <h1>Геоданные</h1>
+                <label className="row">
+                    <Upload />
+                    Загрузить версию
+                    <input
+                        aria-label="Файл набора"
+                        type="file"
+                        accept=".json,.geojson,.csv"
+                        onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (file) void read(file);
+                        }}
+                    />
+                </label>
+            </div>
+            <p>JSON, GeoJSON или CSV с манифестом · до 1,5 МБ. Утверждение и восстановление доступны администратору.</p>
+            {error && <p role="alert">{error}</p>}
+            <div className="geo-registry">
+                <section className="panel">
+                    <h2>Версии наборов</h2>
+                    <select
+                        aria-label="Тип набора"
+                        value={filter}
+                        onChange={(e) => {
+                            choose(e.target.value as Layer | '');
+                            select(undefined);
+                        }}
+                    >
+                        <option value="">Все слои</option>
+                        {Object.entries(layers).map(([k, v]) => (
+                            <option value={k} key={k}>
+                                {v}
+                            </option>
+                        ))}
+                    </select>
+                    {!entries.length && <p>Нет загруженных версий.</p>}
+                    {entries.map((x) => (
+                        <button
+                            className="geo-version"
+                            key={x.id}
+                            aria-pressed={x.id === current?.id}
+                            onClick={() => select(x.id)}
+                        >
+                            <strong>{x.manifest.version}</strong>
+                            <span>{layers[x.manifest.kind]}</span>
+                            <small>
+                                №{x.id} · {states[x.state]} · {date(x.manifest.starts)}
+                            </small>
+                        </button>
+                    ))}
+                </section>
+                {current ? (
+                    <Inspection key={current.id + current.state} b={b} open={open} item={current} />
+                ) : (
+                    <section className="panel">
+                        <h2>Порядок ввода в действие</h2>
+                        <p>
+                            Сначала загрузи платформы с кодами, направлениями и координатами. Проверь замечания и
+                            утверди версию.
+                        </p>
+                        <p>
+                            Переезды, ворота и трассы ссылаются на коды платформ. При активации программа повторно
+                            проверит связи и даты.
+                        </p>
+                        <p>
+                            Трасса рейса проходит через обязательные остановки. Для холостого хода используются
+                            отдельные направленные пути.
+                        </p>
+                    </section>
+                )}
+            </div>
+        </>
+    );
+}

@@ -251,34 +251,37 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
                                             '—'
                                         )}
                                     </td>
-                                    {edit && (
-                                        <td data-label="Операции">
-                                            <div className="row">
-                                                <button onClick={() => templateForm(b, open, options, t)}>
-                                                    Изменить
-                                                </button>
-                                                <button onClick={() => exceptionForm(open, t, b.date)}>
-                                                    Исключение
-                                                </button>
-                                                <button
-                                                    onClick={() =>
-                                                        open(
-                                                            t.active ? 'Архивировать шаблон' : 'Возобновить шаблон',
-                                                            {
-                                                                type: 'timetable_active',
-                                                                template: t.id,
-                                                                active: !t.active,
-                                                            },
-                                                            [],
-                                                            t.label + '. Сформированные рейсы сохранятся.',
-                                                        )
-                                                    }
-                                                >
-                                                    {t.active ? 'Архивировать' : 'Возобновить'}
-                                                </button>
-                                            </div>
-                                        </td>
-                                    )}
+                                    {edit &&
+                                        (t.geo_set ? (
+                                            <td data-label="Операции">Набор №{t.geo_set}</td>
+                                        ) : (
+                                            <td data-label="Операции">
+                                                <div className="row">
+                                                    <button onClick={() => templateForm(b, open, options, t)}>
+                                                        Изменить
+                                                    </button>
+                                                    <button onClick={() => exceptionForm(open, t, b.date)}>
+                                                        Исключение
+                                                    </button>
+                                                    <button
+                                                        onClick={() =>
+                                                            open(
+                                                                t.active ? 'Архивировать шаблон' : 'Возобновить шаблон',
+                                                                {
+                                                                    type: 'timetable_active',
+                                                                    template: t.id,
+                                                                    active: !t.active,
+                                                                },
+                                                                [],
+                                                                t.label + '. Сформированные рейсы сохранятся.',
+                                                            )
+                                                        }
+                                                    >
+                                                        {t.active ? 'Архивировать' : 'Возобновить'}
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        ))}
                                 </tr>
                             ))}
                         </tbody>

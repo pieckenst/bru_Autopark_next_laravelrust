@@ -33,6 +33,7 @@ import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
 import { Routes, Schedules } from '../fleet/Network';
+import { Datasets } from '../fleet/Datasets';
 import { Ledger } from '../fleet/Ledger';
 import { Reports, History } from '../fleet/Reports';
 
@@ -112,6 +113,7 @@ const pages = [
     ['Назначения', Route, Planning],
     ['Автопарк', BusFront, Catalog],
     ['Маршруты', MapPin, Routes],
+    ['Геоданные', MapPin, Datasets],
     ['Расписания', CalendarClock, Schedules],
     ['Ремонт', Wrench, Workshop],
     ['Склад', Boxes, Stock],
@@ -133,6 +135,7 @@ function visible(b: Board | undefined, index: number) {
         Назначения: [],
         Автопарк: [],
         Маршруты: [],
+        Геоданные: ['catalog'],
         Расписания: [],
         Расчёты: ['finance', 'stock'],
         Отчёты: [],
