@@ -36,8 +36,10 @@ describe('Выбор автопарка', () => {
             [credential, credential.issuer],
             [credential, original],
         ] as const) {
-            expect(renderToStaticMarkup(recordValue(record, value))).toContain(value);
-            expect(renderToStaticMarkup(recordValue({ ...record, record_origin: 'initial' }, value))).toContain(value);
+            expect(renderToStaticMarkup(recordValue(record, value))).toBe(value + ' · Происхождение не установлено');
+            expect(renderToStaticMarkup(recordValue({ ...record, record_origin: 'initial' }, value))).toBe(
+                value + ' · Начальный набор записей · смоделировано',
+            );
         }
         expect(credential.issuer).toBe('Учебный пример');
     });

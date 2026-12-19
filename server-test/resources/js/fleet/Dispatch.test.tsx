@@ -190,7 +190,8 @@ describe('Assignment distance', () => {
             uncertain: true,
             inboundUncertain: true,
             returnUncertain: false,
-            modeled: true,
+            modeled: false,
+            unspecifiedTime: true,
         });
         expect(distanceLabel(sum.total)).toBe('27,489 км');
     });
@@ -219,7 +220,8 @@ describe('Assignment distance', () => {
             uncertain: true,
             inboundUncertain: true,
             returnUncertain: false,
-            modeled: true,
+            modeled: false,
+            unspecifiedTime: true,
             total: 18555,
             estimated: false,
         });
@@ -263,6 +265,17 @@ describe('Assignment distance', () => {
         expect(table.rows[0].join(' ')).toContain('Модель');
         const [header, data] = mileageRows(measured);
         expect(data[header.indexOf('Всего, м')]).toBe(18091);
+        expect(data[header.indexOf('Источник времени подачи')]).toBe('Источник времени не указан');
+        expect(data[header.indexOf('Источник времени возврата')]).toBe('Источник времени не указан');
+        expect(sumMileage(measured)).toMatchObject({ modeled: false, unspecifiedTime: true });
+        expect(mileage(trip, { ...row, inbound: { ...inbound, time_basis: 'model' } }).distance).toMatchObject({
+            modeled: true,
+            unspecifiedTime: false,
+        });
+        expect(mileage(trip, { ...row, inbound: { ...inbound, time_basis: 'gps' } }).distance).toMatchObject({
+            modeled: false,
+            unspecifiedTime: false,
+        });
         expect(data[header.indexOf('Депо возврата')]).toBe('Депо');
         expect(data[header.indexOf('Источник подачи')]).toBe('Проверено · Замер · 02.01.2025');
         expect(data[header.indexOf('Источник возврата')]).toBe('Оценка · Модель · 03.01.2025');

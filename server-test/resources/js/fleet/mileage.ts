@@ -12,6 +12,7 @@ type Distance = {
     inboundUncertain: boolean;
     returnUncertain: boolean;
     modeled: boolean;
+    unspecifiedTime: boolean;
 };
 const add = (a: number | null, b: number | null) =>
     a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
@@ -20,7 +21,9 @@ export const mogilevBatch = 'mogilev-btrans-20261217';
 export const timeSource = (x?: import('./model').Transfer | null) =>
     x?.time_basis === 'model' ? 'Расчётное время' : x?.time_basis === 'gps' ? 'GPS' : 'Источник времени не указан';
 export const durationLabel = (d: Distance) =>
-    d.minutes == null ? 'Нет данных' : (d.modeled ? '≈ ' : '') + d.minutes + ' мин';
+    d.minutes == null
+        ? 'Нет данных'
+        : (d.modeled ? '≈ ' : '') + d.minutes + ' мин' + (d.unspecifiedTime ? ' · источник времени не указан' : '');
 export function estimatedLines(b: Partial<Pick<Board, 'network' | 'mogilev_populated'>>) {
     const batch = b.mogilev_populated && b.network?.batches.find((x) => x.version === mogilevBatch);
     return new Set(batch ? Object.values(batch.published) : []);
@@ -46,7 +49,8 @@ export function mileage(
     const inboundUncertain = deadhead !== 0 && row.inbound?.provenance?.quality !== 'verified';
     const returnUncertain = homebound > 0 && row.homebound?.provenance?.quality !== 'verified';
     const modeled =
-        (!!deadhead && row.inbound?.time_basis !== 'gps') || (homebound > 0 && row.homebound?.time_basis !== 'gps');
+        (!!deadhead && row.inbound?.time_basis === 'model') || (homebound > 0 && row.homebound?.time_basis === 'model');
+    const unspecifiedTime = (!!deadhead && !row.inbound?.time_basis) || (homebound > 0 && !row.homebound?.time_basis);
     const uncertain = inboundUncertain || returnUncertain;
     const distance: Distance | null =
         state === 'assigned'
@@ -61,6 +65,7 @@ export function mileage(
                   inboundUncertain,
                   returnUncertain,
                   modeled,
+                  unspecifiedTime,
               }
             : null;
     return { state, distance };
@@ -73,7 +78,8 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
         deadhead: number | null = 0;
     let inboundUncertain = false,
         returnUncertain = false,
-        modeled = false;
+        modeled = false,
+        unspecifiedTime = false;
     let assigned = 0,
         uncertain = false,
         estimated = false;
@@ -83,6 +89,7 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
         inboundUncertain ||= distance.inboundUncertain;
         returnUncertain ||= distance.returnUncertain;
         modeled ||= distance.modeled;
+        unspecifiedTime ||= distance.unspecifiedTime;
         estimated ||= distance.estimated;
         uncertain ||= distance.uncertain;
         homebound = add(homebound, distance.homebound);
@@ -95,6 +102,7 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
         inboundUncertain,
         returnUncertain,
         modeled,
+        unspecifiedTime,
         service,
         deadhead,
         homebound,

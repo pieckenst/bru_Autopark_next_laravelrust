@@ -367,6 +367,7 @@ impl Input {
                         c.number,
                         self.leg(c, *p, t, allow)
                             .err()
+                            .map(str::to_owned)
                             .or_else(|| {
                                 let after = Self::after_trip(t, p.latest_departure);
                                 // After the next fixed service the position and ready time match the saved plan.
@@ -378,14 +379,14 @@ impl Input {
                                     Some((next, _)) => self
                                         .leg(c, after, next, allow)
                                         .err()
-                                        .map(|_| "конфликт со следующим рейсом"),
-                                    None => self.home(c, after).err(),
+                                        .map(|reason| format!("конфликт со следующим рейсом — {reason}")),
+                                    None => self.home(c, after).err().map(str::to_owned),
                                 }
                             })
                             .unwrap_or(if projected {
-                                "доступен по открытым данным, не назначен"
+                                "доступен по открытым данным, не назначен".to_owned()
                             } else {
-                                "доступен, не назначен"
+                                "доступен, не назначен".to_owned()
                             })
                     )
                 })
@@ -807,7 +808,15 @@ mod tests {
         assert!(alternative.rows[0].reason.contains("доступен"));
         input.trips[1].start_min = 441;
         input.project_reasons(&mut alternative, false);
-        assert!(alternative.rows[0].reason.contains("конфликт со следующим"));
+        assert!(
+            alternative.rows[0]
+                .reason
+                .contains("конфликт со следующим рейсом — не успевает")
+        );
+        let link = input.transfers.remove(&(3, 4)).unwrap();
+        input.project_reasons(&mut alternative, false);
+        assert!(alternative.rows[0].reason.contains("нет пути подачи"));
+        input.transfers.insert((3, 4), link);
         input.trips[1].start_min = 460;
         assert!(input.can_depart(&input.trips[0], 430));
         assert!(!input.can_depart(&input.trips[0], 431));

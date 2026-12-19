@@ -3118,6 +3118,13 @@ async fn mogilev_populates_existing_depot_once(app: Application) -> laravel::Res
     let counts = c.ok(op.clone()).await;
     assert_eq!(counts["buses"], 233);
     assert_eq!(counts["staff"], 976);
+    let park = before["depot_id"].as_i64().unwrap();
+    assert_eq!(
+        db::query!("SELECT count(*) FROM employees WHERE depot_id={park} AND record_origin='mogilev_model'")
+            .scalar::<i64>()
+            .await?,
+        Some(976)
+    );
     assert_eq!(counts["templates"], 3150);
     assert_eq!(counts["trips"], 120);
     app.post(format!("/api/v1/shifts/{}/operations", c.sid))
