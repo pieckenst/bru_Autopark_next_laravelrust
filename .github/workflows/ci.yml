@@ -64,11 +64,12 @@ jobs:
         working-directory: previous/server-test
         run: |
           createdb upgrade_ci
-          DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked --target-dir ../../server-test/target -- migrate --force
+          DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked --target-dir "$RUNNER_TEMP/previous-target" -- migrate --force
           test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = 25
       - name: Upgrade and compare schema columns
         run: |
           DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked -- migrate --force
+          test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = "$(find database/migrations -name '*.rs' | wc -l)"
           for db in fresh_ci upgrade_ci; do
             psql -XAt -v ON_ERROR_STOP=1 -d "$db" -c "SELECT column_name,table_name,data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY 2,1" > "$RUNNER_TEMP/$db"
           done
@@ -92,6 +93,9 @@ jobs:
       - run: npm ci
       - run: npm run types:check
       - run: npm run test:frontend
+        # Vitest loads the Vite config in serve mode but does not start HMR.
+        env:
+          LARAVEL_BYPASS_ENV_CHECK: '1'
       - run: npm run check
       - run: npm run build
       - run: npm run build:ssr
