@@ -41,6 +41,7 @@ export function encodeSet({ manifest, checksum, features }: Bundle, type: FileKi
                 id,
                 properties,
                 geometry: geometry ?? null,
+                ...(geometry === null ? { geometryExplicit: true } : {}),
             })),
         });
     const rows = [
@@ -51,7 +52,7 @@ export function encodeSet({ manifest, checksum, features }: Bundle, type: FileKi
     return rows.map((row) => row.map((v) => '"' + v.replaceAll('"', '""') + '"').join(',')).join('\r\n');
 }
 
-function coordinate(p: unknown) {
+export function coordinate(p: unknown) {
     return (
         Array.isArray(p) &&
         p.length === 2 &&
@@ -104,13 +105,21 @@ export function decodeSet(source: string): Bundle {
         if (data.type === 'FeatureCollection') {
             if (!Array.isArray(data.features)) throw new Error('В GeoJSON нужен массив объектов features.');
             data.features = data.features.map(
-                (f: { type: string; id: string; geometry: unknown; properties: object }) => {
+                (f: {
+                    type: string;
+                    id: string;
+                    geometry: unknown;
+                    geometryExplicit?: boolean;
+                    properties: object;
+                }) => {
                     if (
                         !f ||
                         typeof f !== 'object' ||
                         Array.isArray(f) ||
                         f.type !== 'Feature' ||
                         !Object.hasOwn(f, 'geometry') ||
+                        (Object.hasOwn(f, 'geometryExplicit') &&
+                            (f.geometryExplicit !== true || f.geometry !== null)) ||
                         !f.properties ||
                         typeof f.properties !== 'object' ||
                         Array.isArray(f.properties) ||
@@ -118,9 +127,14 @@ export function decodeSet(source: string): Bundle {
                         'id' in f.properties
                     )
                         throw new Error('Проверь свойства GeoJSON.');
-                    return { ...f.properties, id: f.id, ...(f.geometry == null ? {} : { geometry: f.geometry }) };
+                    return {
+                        ...f.properties,
+                        id: f.id,
+                        ...(f.geometry == null && !f.geometryExplicit ? {} : { geometry: f.geometry }),
+                    };
                 },
             );
+            delete data.type;
         }
     } else {
         const [head, ...lines] = raw.split(/\r?\n/);
@@ -132,15 +146,19 @@ export function decodeSet(source: string): Bundle {
                 throw new Error('Проверь строку CSV ' + (i + 2));
             return JSON.parse(match[2].replaceAll('""', '"'));
         });
+        if (rows[0] && Object.hasOwn(rows[0], 'features')) throw new Error('В заголовке CSV не должно быть features.');
         data = { ...rows[0], features: rows.slice(1) };
     }
     const meta = data.manifest;
     if (
+        Object.keys(data).some((k) => !['manifest', 'checksum', 'features'].includes(k)) ||
         !meta ||
+        typeof meta.kind !== 'string' ||
         !Object.hasOwn(layers, meta.kind) ||
         meta.format !== 1 ||
         !Array.isArray(data.features) ||
         !data.features.length ||
+        data.features.length > 25000 ||
         typeof meta.version !== 'string' ||
         typeof meta.source !== 'string' ||
         !data.features.every((f: Feature) => typeof f?.id === 'string')
@@ -166,9 +184,18 @@ async function checksumOf(text: string) {
     return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 
+export async function readBundle(file: Pick<File, 'size' | 'text'>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (file.size > 24000000) throw new Error('Размер файла превышает 24 МБ.');
+    const text = await file.text();
+    signal.throwIfAborted();
+    return decodeSet(text);
+}
+
 export async function uploadParts(
     pack: Bundle,
     send: (part: { bundle: string; part: number; total: number; chunk: string; signature: string }) => Promise<void>,
+    signal?: AbortSignal,
 ) {
     if (!globalThis.crypto?.subtle)
         throw new Error('Для проверки контрольной суммы открой систему по HTTPS или на локальном компьютере.');
@@ -181,7 +208,10 @@ export async function uploadParts(
     const decoder = new TextDecoder('utf-8', { fatal: true });
     for (let i = 0; i < total; i++) {
         const chunk = decoder.decode(bytes.subarray(i * size, (i + 1) * size), { stream: i < total - 1 });
-        await send({ bundle, part: i + 1, total, chunk, signature: await checksumOf(chunk) });
+        const signature = await checksumOf(chunk);
+        signal?.throwIfAborted();
+        await send({ bundle, part: i + 1, total, chunk, signature });
+        signal?.throwIfAborted();
     }
     return bundle;
 }

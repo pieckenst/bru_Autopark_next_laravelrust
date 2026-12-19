@@ -161,13 +161,22 @@ function Console({ user }: { user: string }) {
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
     const generation = useRef(0);
+    const imports = useRef<AbortController | null>(null);
+    const [context, setContext] = useState<{ generation: number; signal: AbortSignal }>();
+    function logout() {
+        generation.current++;
+        imports.current?.abort();
+        edit(undefined);
+        router.post('/logout');
+    }
     async function load(id?: number, calculation?: number, mode: 'login' | 'pick' | 'enter' | 'refresh' = 'refresh') {
         const n = ++generation.current;
+        imports.current?.abort();
+        edit(undefined);
         setLoading(true);
         setError('');
         if (mode !== 'refresh') {
             setBoard(undefined);
-            edit(undefined);
             setNotice('');
         }
         try {
@@ -183,6 +192,8 @@ function Console({ user }: { user: string }) {
                   )
                 : undefined;
             if (generation.current === n) {
+                imports.current = new AbortController();
+                setContext({ generation: n, signal: imports.current.signal });
                 setBoard(next);
                 if (next && mode !== 'refresh') {
                     const openNetwork = !next.trips.length && !next.lines.length && next.network.batches.length > 0;
@@ -202,6 +213,7 @@ function Console({ user }: { user: string }) {
         void load(undefined, undefined, 'login');
         return () => {
             generation.current++;
+            imports.current?.abort();
         };
     }, []);
     useEffect(() => {
@@ -269,7 +281,7 @@ function Console({ user }: { user: string }) {
                 loading={loading}
                 select={(id) => void load(id, undefined, 'enter')}
                 refresh={() => void load(undefined, undefined, 'pick')}
-                logout={() => router.post('/logout')}
+                logout={logout}
             />
         );
     }
@@ -302,7 +314,7 @@ function Console({ user }: { user: string }) {
                         <strong>{user}</strong>
                         <small>{roles[b.role]}</small>
                     </div>
-                    <button className="icon" aria-label="Выйти" onClick={() => router.post('/logout')}>
+                    <button className="icon" aria-label="Выйти" onClick={logout}>
                         <LogOut />
                     </button>
                 </div>
@@ -372,13 +384,19 @@ function Console({ user }: { user: string }) {
                         >
                             <RefreshCw />
                         </button>
-                        <button className="icon mobile" aria-label="Выход" onClick={() => router.post('/logout')}>
+                        <button className="icon mobile" aria-label="Выход" onClick={logout}>
                             <LogOut />
                         </button>
                     </div>
                 </header>
                 <MogilevData b={b} open={open} profile={Panel === Profile} />
-                <Panel key={b.id} b={b} open={open} depots={depots} />
+                <Panel
+                    key={Panel === Datasets ? context?.generation : b.id}
+                    importSignal={context?.signal}
+                    b={b}
+                    open={open}
+                    depots={depots}
+                />
             </main>
             {editor && <Dialog editor={editor} close={() => edit(undefined)} save={save} />}
             {notice && (

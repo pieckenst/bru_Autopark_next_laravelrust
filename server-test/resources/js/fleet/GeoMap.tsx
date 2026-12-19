@@ -2,12 +2,51 @@ import { useEffect, useRef, useState } from 'react';
 import type { LatLngTuple } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { type Board, type Tools, date } from './model';
-import { type Feature, type Bundle } from './datasetFiles';
+import { coordinate, type Feature, type Bundle } from './datasetFiles';
 import { distanceLabel } from './mileage';
 
 type XY = [number, number];
 type Geometry = { type: 'Point'; coordinates: XY } | { type: 'LineString'; coordinates: XY[] };
 type Backdrop = { timestamp: string; roads: [string, string, XY[]][] };
+export function parseBackdrop(value: unknown): Backdrop {
+    const layer = value as Backdrop & { source: string };
+    if (
+        !layer ||
+        typeof layer.timestamp !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(layer.timestamp) ||
+        !Number.isFinite(Date.parse(layer.timestamp)) ||
+        new Date(layer.timestamp).toISOString().replace('.000Z', 'Z') !== layer.timestamp ||
+        typeof layer.source !== 'string' ||
+        !layer.source.trim() ||
+        !Array.isArray(layer.roads) ||
+        !layer.roads.length ||
+        !layer.roads.every(
+            (r) =>
+                Array.isArray(r) &&
+                r.length === 3 &&
+                typeof r[0] === 'string' &&
+                r[0].trim() &&
+                typeof r[1] === 'string' &&
+                Array.isArray(r[2]) &&
+                r[2].length >= 2 &&
+                r[2].every(coordinate),
+        )
+    )
+        throw new Error('Повреждена локальная подложка.');
+    return layer;
+}
+
+export function arrowSegment(coords: LatLngTuple[]) {
+    const middle = (coords.length - 2) / 2;
+    let best = -1;
+    for (let i = 0; i < coords.length - 1; i++) {
+        const [a, z] = [coords[i], coords[i + 1]];
+        if (a[0] === z[0] && a[1] === z[1]) continue;
+        if (best < 0 || Math.abs(i - middle) < Math.abs(best - middle)) best = i;
+    }
+    return best;
+}
+
 type Preview = Bundle & {
     positions?: Feature[];
     changes: { id: string; before: Feature | null; after: Feature | null }[];
@@ -259,7 +298,8 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                         if (!past && !showAll) {
                             dot(g.coordinates[0], 'Начало', color, true);
                             dot(g.coordinates[g.coordinates.length - 1], 'Конец', '#932c60', true);
-                            const i = Math.floor((coords.length - 1) / 2);
+                            const i = arrowSegment(coords);
+                            if (i < 0) return;
                             const [a, z] = [coords[i], coords[i + 1]];
                             const angle =
                                 (Math.atan2(-(z[0] - a[0]), (z[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)) * 180) /
@@ -325,7 +365,7 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                     try {
                         const response = await fetch('/local-map/mogilev.json', { signal: controller.signal });
                         if (!response.ok) throw new Error();
-                        const layer: Backdrop = await response.json();
+                        const layer = parseBackdrop(await response.json());
                         if (!live) return;
                         const renderer = L.canvas({ pane: 'streets' });
                         for (const [type, name, points] of layer.roads) {

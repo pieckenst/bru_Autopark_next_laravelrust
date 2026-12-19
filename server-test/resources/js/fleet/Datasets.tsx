@@ -1,11 +1,11 @@
 import { GeoMap } from './GeoMap';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { Upload, Download } from 'lucide-react';
 import { api, date, request, type Tools } from './model';
 import {
     uploadParts,
     layers,
-    decodeSet,
+    readBundle,
     exportSet,
     type Bundle,
     type Feature,
@@ -276,46 +276,76 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
     );
 }
 
-export function Datasets({ b, open }: Tools) {
+export function Datasets({ b, open, importSignal }: Tools) {
+    const active = useRef<AbortController | null>(null);
+    const [uploads, setUploads] = useState(b.uploads ?? []);
+    useLayoutEffect(() => () => active.current?.abort(), [importSignal]);
+    function begin() {
+        active.current?.abort();
+        active.current = new AbortController();
+        return importSignal ? AbortSignal.any([active.current.signal, importSignal]) : active.current.signal;
+    }
+    function assemble(bundle: string, label: string) {
+        if (importSignal?.aborted) return;
+        open(
+            'Собрать версию',
+            { type: 'dataset', change: { action: 'complete', bundle } },
+            [],
+            label + ' · При сборке проверяются все части и общая контрольная сумма. Публикация выполняется отдельно.',
+        );
+    }
     const [filter, choose] = useState<Layer | ''>('');
     const [id, select] = useState<number>();
     const [error, warn] = useState('');
     const [pending, prepare] = useState<Bundle>();
     const [progress, track] = useState('');
     async function upload(pack: Bundle) {
+        const signal = begin();
+        if (signal.aborted) return;
         warn('');
         track('Проверка контрольной суммы…');
         try {
-            const bundle = await uploadParts(pack, async (part) => {
-                track('Загрузка части ' + part.part + ' из ' + part.total);
-                await request(api + '/' + b.id + '/operations', {
-                    key: crypto.randomUUID(),
-                    revision: b.revision,
-                    command: { type: 'dataset', change: { action: 'upload', ...part } },
-                });
-            });
-            prepare(undefined);
-            open(
-                'Собрать версию',
-                { type: 'dataset', change: { action: 'complete', bundle } },
-                [],
-                pack.manifest.version +
-                    ' · При сборке проверяются все части и общая контрольная сумма. Публикация выполняется отдельно.',
+            const bundle = await uploadParts(
+                pack,
+                async (part) => {
+                    track('Загрузка части ' + part.part + ' из ' + part.total);
+                    await request(
+                        api + '/' + b.id + '/operations',
+                        {
+                            key: crypto.randomUUID(),
+                            revision: b.revision,
+                            command: { type: 'dataset', change: { action: 'upload', ...part } },
+                        },
+                        signal,
+                    );
+                    signal.throwIfAborted();
+                    if (part.part === part.total)
+                        setUploads((rows) => [
+                            ...rows.filter((x) => x.bundle !== part.bundle),
+                            { bundle: part.bundle, received: part.total, total: part.total },
+                        ]);
+                },
+                signal,
             );
+            if (signal.aborted) return;
+            prepare(undefined);
+            assemble(bundle, pack.manifest.version);
         } catch (e) {
-            warn((e as Error).message);
+            if (!signal.aborted) warn((e as Error).message);
         } finally {
-            track('');
+            if (!signal.aborted) track('');
         }
     }
     const entries = (b.datasets ?? []).filter((x) => !filter || x.manifest.kind === filter);
     const current = entries.find((x) => x.id === id) ?? entries[0];
     async function read(file: File) {
+        const signal = begin();
+        if (signal.aborted) return;
         warn('');
         try {
             prepare(undefined);
-            if (file.size > 24000000) throw new Error('Размер файла превышает 24 МБ.');
-            const pack = decodeSet(await file.text());
+            const pack = await readBundle(file, signal);
+            if (signal.aborted) return;
             const m = pack.manifest;
             choose(m.kind);
             select(undefined);
@@ -337,7 +367,7 @@ export function Datasets({ b, open }: Tools) {
                     '. До активации данные не участвуют в расчёте.',
             );
         } catch (e) {
-            warn(e instanceof SyntaxError ? 'Проверь структуру файла.' : (e as Error).message);
+            if (!signal.aborted) warn(e instanceof SyntaxError ? 'Проверь структуру файла.' : (e as Error).message);
         }
     }
     return (
@@ -364,6 +394,34 @@ export function Datasets({ b, open }: Tools) {
                 JSON, GeoJSON или CSV с манифестом · до 24 МБ с передачей частями. Утверждение и восстановление доступны
                 администратору.
             </p>
+            {uploads.map(({ bundle, total, received }) => (
+                <section className="panel" key={bundle}>
+                    <h2>
+                        Пакет {bundle.slice(0, 12)} · принято {received} из {total}
+                    </h2>
+                    {received < total && <p>Выбери исходный файл повторно для передачи недостающих частей.</p>}
+                    <div className="row">
+                        {received === total && (
+                            <button disabled={!!progress} onClick={() => assemble(bundle, bundle.slice(0, 12))}>
+                                Собрать версию
+                            </button>
+                        )}
+                        <button
+                            disabled={!!progress}
+                            onClick={() =>
+                                open(
+                                    'Отказаться от пакета',
+                                    { type: 'dataset', change: { action: 'discard', bundle } },
+                                    [],
+                                    'Удалить несобранные части пакета ' + bundle.slice(0, 12) + '?',
+                                )
+                            }
+                        >
+                            Отказаться от пакета
+                        </button>
+                    </div>
+                </section>
+            ))}
             {pending && (
                 <div className="panel">
                     <h2>

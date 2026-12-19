@@ -106,6 +106,7 @@ export function weekdaysLabel(mask: number) {
     return weekdayNames.filter((_, i) => mask & (1 << i)).join(', ');
 }
 export type Board = Shift & {
+    uploads?: { bundle: string; total: number; received: number }[] | null;
     datasets?: import('./Datasets').Dataset[];
     sources?: import('./datasetFiles').Reference[];
     plan_sources?: Record<number, import('./datasetFiles').Reference[]> | null;
@@ -249,7 +250,7 @@ export type Field = {
     optional?: boolean;
 };
 export type Open = (title: string, command: Command, fields?: Field[], description?: string) => void;
-export type Tools = { b: Board; open: Open };
+export type Tools = { b: Board; open: Open; importSignal?: AbortSignal };
 export const field = (name: string, label: string, value?: string): Field => ({ name, label, value });
 export const num = (name: string, label: string, value?: number): Field => ({ name, label, kind: 'number', value });
 export const check = (name: string, label: string, value = false): Field => ({ name, label, kind: 'check', value });
@@ -327,7 +328,7 @@ export class UncertainSave extends Error {
     }
 }
 class RequestError extends Error {}
-export async function request<T>(url: string, body?: object): Promise<T> {
+export async function request<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {
     const token =
         document.cookie
             .split('; ')
@@ -337,7 +338,7 @@ export async function request<T>(url: string, body?: object): Promise<T> {
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
         const res = await fetch(url, {
-            signal: controller.signal,
+            signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
             headers: {
                 Accept: 'application/json',
                 'Content-Type': 'application/json',

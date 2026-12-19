@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { correctedVersion } from './GeoMap';
+import { correctedVersion, parseBackdrop, arrowSegment } from './GeoMap';
 import { Datasets, type Dataset } from './Datasets';
-import { uploadParts, decodeSet, encodeSet, type Bundle } from './datasetFiles';
+import { uploadParts, readBundle, decodeSet, encodeSet, type Bundle } from './datasetFiles';
 import type { Board } from './model';
 const pack: Bundle = {
     manifest: {
@@ -82,20 +82,117 @@ describe('Геоданные', () => {
         expect(JSON.parse(parts.join(''))).toEqual(big);
     });
     it('создаёт отдельную оценочную версию при уточнении одной платформы', () => {
-        const draft = correctedVersion(
-            { ...pack, manifest: { ...pack.manifest, quality: 'verified' } },
-            'точка-1',
-            [30, 54],
-            'v2',
-            'Сверка',
-            '2026-03-16',
-        );
+        const original: Bundle = { ...pack, manifest: { ...pack.manifest, quality: 'verified' } };
+        const before = structuredClone(original);
+        const draft = correctedVersion(original, 'точка-1', [30, 54], 'v2', 'Сверка', '2026-03-16');
+        expect(original).toStrictEqual(before);
+        expect(draft.features).toStrictEqual([
+            { ...before.features[0], geometry: { type: 'Point', coordinates: [30, 54] } },
+            before.features[1],
+        ]);
+        expect(draft.manifest.parent).toEqual({ version: 'v1', checksum: before.checksum });
         expect(draft.checksum).toBeUndefined();
         expect(draft.manifest.quality).toBe('estimate');
         expect(draft.manifest.parent?.checksum).toBe(pack.checksum);
         expect(draft.features[1]).toEqual(pack.features[1]);
         expect(pack.features[0].geometry).toEqual({ type: 'Point', coordinates: [10, 20] });
         expect(() => correctedVersion(pack, 'точка-1', [50, 91], 'v3', 'Сверка', '2026-03-16')).toThrow();
+    });
+    it('сохраняет отсутствие геометрии, явный null, расширения и сумму', () => {
+        const data = {
+            ...pack,
+            manifest: { ...pack.manifest, kind: 'depots' as const, other: 7 },
+            features: [
+                { id: 'a', extra: 'a' },
+                { id: 'b', geometry: null },
+            ],
+        };
+        for (const format of ['geojson', 'json', 'csv'] as const)
+            expect(decodeSet(encodeSet(data, format))).toStrictEqual(data);
+        for (const kind of [['stops'], {}, 42, null])
+            expect(() => decodeSet(JSON.stringify({ ...pack, manifest: { ...pack.manifest, kind } }))).toThrow();
+        expect(() => decodeSet(JSON.stringify({ ...pack, extra: true }))).toThrow();
+    });
+    it('останавливает ожидающее чтение и отправку после смены контекста', async () => {
+        const context = new AbortController();
+        let finish!: (s: string) => void;
+        const reading = readBundle(
+            {
+                size: 1,
+                text: () =>
+                    new Promise<string>((resolve) => {
+                        finish = resolve;
+                    }),
+            },
+            context.signal,
+        );
+        context.abort();
+        finish(JSON.stringify(pack));
+        await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+        for (const size of [1, 600000]) {
+            const scope = new AbortController();
+            const send = vi.fn(async () => scope.abort());
+            await expect(
+                uploadParts({ ...pack, features: [{ id: 'a'.repeat(size) }] }, send, scope.signal),
+            ).rejects.toMatchObject({ name: 'AbortError' });
+            expect(send).toHaveBeenCalledTimes(1);
+        }
+    });
+    it('предлагает сборку только полного пакета', () => {
+        const view = (received: number) =>
+            renderToStaticMarkup(
+                <Datasets b={{ uploads: [{ bundle: 'abc', received, total: 2 }] } as Board} open={vi.fn()} />,
+            );
+        expect(view(1)).toContain('Отказаться от пакета');
+        expect(view(1)).not.toContain('Собрать версию');
+        expect(view(2)).toContain('Собрать версию');
+    });
+    it('проверяет все дороги до отрисовки и пропускает повторы на линии', () => {
+        const road = [
+            'primary',
+            '',
+            [
+                [1, 1],
+                [2, 2],
+            ],
+        ];
+        const layer = { timestamp: '2026-03-16T00:00:00Z', source: 'OSM', roads: [road] };
+        expect(parseBackdrop(layer)).toEqual(layer);
+        for (const bad of [
+            null,
+            ['a', 1, []],
+            [
+                'a',
+                'b',
+                [
+                    [0, 0],
+                    [1, 91],
+                ],
+            ],
+        ])
+            expect(() => parseBackdrop({ ...layer, roads: [road, bad] })).toThrow();
+        expect(
+            arrowSegment([
+                [0, 1],
+                [0, 1],
+                [0, 1],
+                [0, 0],
+            ]),
+        ).toBe(2);
+        expect(
+            arrowSegment([
+                [0, 0],
+                [0, 1],
+                [0, 1],
+                [0, 1],
+            ]),
+        ).toBe(0);
+        expect(
+            arrowSegment([
+                [1, 1],
+                [1, 1],
+            ]),
+        ).toBe(-1);
     });
     it('отклоняет файл без манифеста', () => {
         expect(() => decodeSet('{"type":"FeatureCollection","features":[]}')).toThrow();
