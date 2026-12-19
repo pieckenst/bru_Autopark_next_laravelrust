@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from road_matrix import LocalGraph, build
 
@@ -109,6 +110,16 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 graph.route({"nodes": [1, 5]})
 
+    def test_oneway_specificity(self):
+        for key in ("oneway:motor_vehicle", "oneway:vehicle"):
+            with self.assertRaises(ValueError):
+                self.graph({"oneway": "no", key: "yes"}).route({"nodes": [3, 1]})
+            self.graph({"oneway": "yes", key: "no"}).route({"nodes": [3, 1]})
+            self.graph({key: "yes", "oneway:psv": "no"}).route({"nodes": [3, 1]})
+        self.graph({"oneway:vehicle": "yes", "oneway:motor_vehicle": "no"}).route({"nodes": [3, 1]})
+        with self.assertRaises(ValueError):
+            self.graph({"oneway:bus": "-1", "oneway:psv": "no"}).route({"nodes": [1, 3]})
+
     def test_size_limits_roundabouts_and_platform_side(self):
         for key in ("maxweight", "maxheight", "maxlength", "maxwidth", "maxaxleload"):
             with self.assertRaises(ValueError):
@@ -130,7 +141,9 @@ class RoutingTests(unittest.TestCase):
                             "addr:housenumber": "4"}, 5: {"barrier": "gate"}})
         address = {"street": "Road", "number": "4", "object": "node/1", "road_node": 1, "verification": "survey"}
         pair = {"nodes": [1, 5], "from_address": address}
-        self.assertIn("caution", graph.route(pair))
+        with patch("road_matrix.read", side_effect=AssertionError("unexpected address reload")):
+            self.assertIn("caution", graph.route(pair))
+            self.assertIn("caution", graph.route(pair))
         with self.assertRaises(ValueError):
             graph.route({"nodes": [5, 1]})
         address["number"] = "6"

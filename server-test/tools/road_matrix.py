@@ -70,20 +70,20 @@ def node_access(tags, parameters):
     return permits(tags) and fits(tags, parameters) and not any(k.endswith(":conditional") for k in tags)
 
 
-def address_matches(path, street, number):
+def address_index(data):
     """Match exact address tags locally. A building is evidence, never a road endpoint."""
-    data = read(path)
-    if data.get("remark") or not street.strip() or not number.strip():
+    if data.get("remark"):
         raise ValueError("Incomplete address source")
-    nodes = {e["id"]: [e["lon"], e["lat"]] for e in data["elements"] if e["type"] == "node"}
-    matches = []
+    nodes = {e["id"]: [e.get("lon"), e.get("lat")] for e in data["elements"] if e["type"] == "node"}
+    matches = defaultdict(list)
     for e in data["elements"]:
         tags = e.get("tags", {})
-        if (tags.get("addr:street"), tags.get("addr:housenumber")) != (street, number):
+        key = (tags.get("addr:street"), tags.get("addr:housenumber"))
+        if not all(isinstance(part, str) and part.strip() for part in key):
             continue
         ids = [e["id"]] if e["type"] == "node" else e.get("nodes", [])
         if ids and all(n in nodes and valid_point(nodes[n]) for n in ids):
-            matches.append({"object": f"{e['type']}/{e['id']}", "points": [nodes[n] for n in ids]})
+            matches[key].append({"object": f"{e['type']}/{e['id']}", "points": [nodes[n] for n in ids]})
     return matches
 
 
@@ -91,8 +91,8 @@ class LocalGraph:
     """Directed OSM segments, no implicit U-turns or gap filling."""
 
     def __init__(self, path, parameters, address_source=None):
-        self.address_source = address_source or path
         data = read(path)
+        self.addresses = address_index(read(address_source) if address_source and address_source != path else data)
         if data.get("remark") or not 0 < parameters["speed_kmh"] <= 120:
             raise ValueError("Incomplete graph or invalid model speed")
         self.edges = defaultdict(list)
@@ -135,8 +135,9 @@ class LocalGraph:
                 speed = min(speed, int(tags["maxspeed"]))
             if not speed:
                 continue
-            one = tags.get("oneway:bus", tags.get("oneway:psv", tags.get("oneway", "yes" if tags.get("junction") == "roundabout"
-                                                  or tags["highway"] == "motorway" else "no")))
+            implied = tags.get("junction") == "roundabout" or tags["highway"] == "motorway"
+            keys = ("oneway:bus", "oneway:psv", "oneway:motor_vehicle", "oneway:vehicle", "oneway")
+            one = next((tags[k] for k in keys if k in tags), "yes" if implied else "no")
             if len(e.get("nodes", [])) < 2 or any(n not in nodes for n in e["nodes"]):
                 self.warnings.append({"way": e["id"], "reason": "missing nodes"})
                 continue
@@ -207,7 +208,7 @@ class LocalGraph:
         address = pair.get(prefix + "_address")
         if address is None:
             return
-        candidates = address_matches(self.address_source, address["street"], address["number"])
+        candidates = self.addresses.get((address["street"], address["number"]), ())
         chosen = [x for x in candidates if x["object"] == address["object"]]
         if len(chosen) != 1 or not address.get("verification") or address.get("road_node") != node:
             raise ValueError("Unconfirmed address or access node")
