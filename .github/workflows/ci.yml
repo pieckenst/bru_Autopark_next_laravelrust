@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/autopark-operations]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
@@ -15,7 +15,6 @@ defaults:
     shell: bash
 jobs:
   server:
-    if: github.event_name == 'push' || github.head_ref != 'feature/autopark-operations' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -79,7 +78,6 @@ jobs:
       - name: Duty comparison
         run: cargo test --locked --example compare_duties
   frontend:
-    if: github.event_name == 'push' || github.head_ref != 'feature/autopark-operations' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -101,7 +99,6 @@ jobs:
       - name: SSR build (client already built)
         run: npm exec -- vp build --ssr
   routing:
-    if: github.event_name == 'push' || github.head_ref != 'feature/autopark-operations' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
