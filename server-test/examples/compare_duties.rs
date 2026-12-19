@@ -1,11 +1,13 @@
 //! Compare plans from a local planning_input snapshot without emitting crew identities.
+#[path = "compare_duties/oracle.rs"]
+mod oracle;
 use app::planning::{Input, Plan, Row};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 // Independent enumeration for small control tasks. Build the legs for each assignment
-// vector, then let the production validator reject missing roads and infeasible timings.
+// vector and check both acceptance and rejection against the reference model for future duties.
 fn exhaustive(input: &Input, reserve: bool) -> (usize, Option<Plan>) {
     let n = input.crews.len() + 1;
     let count = n
@@ -49,7 +51,15 @@ fn exhaustive(input: &Input, reserve: bool) -> (usize, Option<Plan>) {
                 rows[i].homebound = input.transfers.get(&(from, end)).cloned();
             }
         }
-        if let Some(plan) = input.validate(&rows, reserve)
+        let checked = input.validate(&rows, reserve);
+        if input.trips.iter().all(|t| t.departed.is_none()) {
+            assert_eq!(
+                oracle::evaluate(input, &rows, reserve),
+                checked.as_ref().map(|p| p.score),
+                "Assignment disagrees with reference model"
+            );
+        }
+        if let Some(plan) = checked
             && best.as_ref().is_none_or(|b| plan.score < b.score)
         {
             best = Some(plan)
@@ -61,6 +71,10 @@ fn exhaustive(input: &Input, reserve: bool) -> (usize, Option<Plan>) {
 fn metrics(input: &Input, raw: &Value, plan: Option<&Plan>, reserve: bool) -> Value {
     let Some(p) = plan else { return Value::Null };
     assert_eq!(input.validate(&p.rows, reserve).as_ref(), Some(p));
+    let prospective = input.trips.iter().all(|t| t.departed.is_none());
+    if prospective {
+        assert_eq!(oracle::evaluate(input, &p.rows, reserve), Some(p.score));
+    }
     let mut used = HashSet::new();
     let (mut passenger, mut unknown, mut dispatch, mut transfer, mut home, mut missing_time) = (0i64, 0, 0, 0, 0, 0);
     for (i, (r, t)) in p.rows.iter().zip(&input.trips).enumerate() {
@@ -84,7 +98,7 @@ fn metrics(input: &Input, raw: &Value, plan: Option<&Plan>, reserve: bool) -> Va
         }
     }
     assert_eq!(dispatch + transfer + home, p.score.meters);
-    json!({"valid":true,"score":p.score,"covered":input.trips.iter().filter(|t|t.cancelled.is_none()).count()-p.score.missed,
+    json!({"valid":true,"independent_check":prospective,"score":p.score,"covered":input.trips.iter().filter(|t|t.cancelled.is_none()).count()-p.score.missed,
     "service_m_known":passenger,"unknown_service_count":unknown,"first_leg_m":dispatch,"between_m":transfer,"return_m":input.yard.map(|_|home),
     "missing_movement_times":missing_time,"crews_used":used.len()})
 }
@@ -159,4 +173,57 @@ fn enumeration_cross_checks_capacity_final_return_and_service_gaps() {
     assert_eq!(best.score.missed, 1);
     assert_eq!(best.score.meters, 1300);
     assert_eq!(best.score, input.solve(false, 1000).best.unwrap().score);
+}
+
+#[test]
+fn overnight_duty_has_a_hand_calculated_score_and_binding_limits() {
+    use app::planning::Score;
+    let input:Input=serde_json::from_value(json!({
+        "yard":1,"yard_exit":2,"yard_entry":3,"prep":5,
+        "crews":[{"id":7,"number":"R","location":1,"capacity":40,"available":1400,"until_min":1497,
+            "break_start":1440,"break_end":1450,"reserve":true,"licensed":true,"absent":false}],
+        "trips":[
+            {"id":1,"origin":4,"destination":5,"start_min":1410,"end_min":1439,"required":40,"crew_id":7,"pinned":true,"deadhead":0},
+            {"id":2,"origin":6,"destination":7,"start_min":1461,"end_min":1490,"required":40,"pinned":false,"deadhead":0},
+            {"id":3,"origin":6,"destination":7,"start_min":1462,"end_min":1490,"required":41,"pinned":false,"deadhead":0}],
+        "transfers":[{"origin":2,"destination":4,"meters":510,"minutes":5},
+                     {"origin":5,"destination":6,"meters":620,"minutes":6},
+                     {"origin":7,"destination":3,"meters":730,"minutes":7}]
+    })).unwrap();
+    // Dispatch 1400–1405, prepare to 1410. Wait until 1450 for transfer,
+    // prepare 1456–1461, return 1490–1497. No return link after the first trip.
+    let expected = Score {
+        missed: 1,
+        meters: 1860,
+        minutes: 18,
+        changes: 1,
+        reserves: 1,
+    };
+    let best = input.solve(true, 1000).best.unwrap();
+    assert_eq!(best.score, expected);
+    assert_eq!(exhaustive(&input, true).1.unwrap().score, expected);
+    assert_eq!(oracle::evaluate(&input, &best.rows, true), Some(expected));
+    let mut tampered = best.rows.clone();
+    tampered[0].crew_id = None;
+    assert!(oracle::evaluate(&input, &tampered, true).is_none());
+    for i in 0..7 {
+        let mut bad = input.clone();
+        match i {
+            0 => bad.crews[0].available += 1,
+            1 => bad.crews[0].until_min -= 1,
+            2 => bad.crews[0].break_end = Some(1451),
+            3 => bad.trips[1].required += 1,
+            4 => bad.prep += 1,
+            5 => {
+                bad.transfers.remove(&(5, 6));
+            }
+            _ => {
+                bad.transfers.remove(&(7, 3));
+            }
+        }
+        assert!(oracle::evaluate(&bad, &best.rows, true).is_none());
+        assert!(exhaustive(&bad, true).1.is_none());
+        assert!(bad.solve(true, 1000).best.is_none());
+    }
+    assert!(exhaustive(&input, false).1.is_none());
 }
