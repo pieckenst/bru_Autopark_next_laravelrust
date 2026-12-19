@@ -33,7 +33,17 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
         .scalar::<String>()
         .await?
         .or_abort(500)?;
+        let prior = db::query!("SELECT coalesce(current_setting('autopark.origin',true),'')")
+            .scalar::<String>()
+            .await?
+            .or_abort(500)?;
+        db::query!("SELECT set_config('autopark.origin','initial',true)")
+            .select()
+            .await?;
         tx.query(include_str!("../sql/demo.sql")).unprepared().await?;
+        db::query!("SELECT set_config('autopark.origin',{prior},true)")
+            .select()
+            .await?;
         Ok(())
     })
     .await
@@ -41,7 +51,17 @@ pub async fn demo(email: &str, password: &str) -> laravel::Result<()> {
 
 pub async fn people() -> laravel::Result<()> {
     db::transaction(async |tx| {
+        let prior = db::query!("SELECT coalesce(current_setting('autopark.origin',true),'')")
+            .scalar::<String>()
+            .await?
+            .or_abort(500)?;
+        db::query!("SELECT set_config('autopark.origin','initial',true)")
+            .select()
+            .await?;
         tx.query(include_str!("../sql/staff_demo.sql")).unprepared().await?;
+        db::query!("SELECT set_config('autopark.origin',{prior},true)")
+            .select()
+            .await?;
         Ok(())
     })
     .await

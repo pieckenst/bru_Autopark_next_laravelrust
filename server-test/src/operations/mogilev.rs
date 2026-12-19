@@ -43,8 +43,19 @@ pub(super) async fn populate(ctx: &Context) -> laravel::Result<Value> {
             "Для заполнения нужен исходный парк Могилёва без рабочих записей. Существующие данные сохранены. Можно создать отдельный парк."
         )
     };
-    db::query!("SELECT mogilev_populate({d},{uid},{sid},{batch},{fleet})")
+    let prior = db::query!("SELECT coalesce(current_setting('autopark.origin',true),'')")
+        .scalar::<String>()
+        .await?
+        .or_abort(500)?;
+    db::query!("SELECT set_config('autopark.origin','mogilev_model',true)")
+        .select()
+        .await?;
+    let result = db::query!("SELECT mogilev_populate({d},{uid},{sid},{batch},{fleet})")
         .scalar::<Value>()
         .await?
-        .or_abort(500)
+        .or_abort(500)?;
+    db::query!("SELECT set_config('autopark.origin',{prior},true)")
+        .select()
+        .await?;
+    Ok(result)
 }

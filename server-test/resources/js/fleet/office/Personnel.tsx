@@ -11,13 +11,13 @@ import {
     Status,
     Tabs,
     choices,
-    credentialIssuer,
+    recordValue,
+    originLabel,
     day,
     decisions,
     dept,
     email,
     hours,
-    hireBasis,
     kinds,
     office,
     optional,
@@ -191,7 +191,7 @@ export function Personnel({ b, open }: Tools) {
                         c.title,
                         c.serial,
                         c.expires ? date(c.expires) : '—',
-                        credentialIssuer(b, c),
+                        recordValue(c, c.issuer),
                     ])}
                     note="Состояние на выбранную дату. Для контроля продления отфильтруй список по «До 30 дней» или «Истёк»."
                 />
@@ -209,7 +209,7 @@ export function Personnel({ b, open }: Tools) {
                         person(b, x.employee_id),
                         x.kind === 'hire' ? 'Приём' : x.kind === 'transfer' ? 'Перевод' : 'Увольнение',
                         x.job_title ?? '—',
-                        hireBasis(b, x.employee_id, x.order_no, x.basis),
+                        recordValue(x, x.basis),
                         x.author,
                     ])}
                 />
@@ -246,6 +246,7 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
             <div className="row between heading">
                 <div>
                     <p className="overline">Личное дело · {e.personnel_no}</p>
+                    <small>{originLabel(e)}</small>
                     <h1>{e.name}</h1>
                     <p>
                         {e.position ?? 'Вне штата'} · {dept(b, e.department_id)} · {date(b.date)}
@@ -397,7 +398,7 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                                 </>,
                                 money(c.rate),
                                 c.order_no,
-                                hireBasis(b, c.employee_id, c.order_no, c.basis),
+                                recordValue(c, c.basis),
                             ];
                         })}
                     />
@@ -442,7 +443,7 @@ export function RecordCard({ b, open, e, readonly = false }: Tools & { e: Person
                                         {c.mandatory ? ' · продление обязательно' : ''}
                                     </small>
                                 </>,
-                                credentialIssuer(b, c),
+                                recordValue(c, c.issuer),
                                 date(c.issued),
                                 c.expires ? date(c.expires) : '—',
                                 <>

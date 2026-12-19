@@ -1251,6 +1251,36 @@ async fn optional_hr_examples_are_repeatable(app: Application) -> laravel::Resul
     assert_eq!(b["office"]["users"].as_array().unwrap().len(), 1);
     assert_eq!(b["office"]["staffing_orders"].as_array().unwrap().len(), 10);
     assert_eq!(b["office"]["courses"][0]["filled"], 2);
+    for list in ["courses", "people", "contracts", "entitlements", "credentials"] {
+        let items = b["office"][list].as_array().unwrap();
+        assert!(
+            !items.is_empty() && items.iter().all(|x| x["record_origin"] == "initial"),
+            "{list}"
+        );
+    }
+    db::query!("UPDATE employees SET personnel_no='NEW-201' WHERE personnel_no='У-201'")
+        .update()
+        .await?;
+    assert_eq!(
+        db::query!("SELECT record_origin FROM employees WHERE personnel_no='NEW-201'")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("initial")
+    );
+    db::query!(
+        "INSERT INTO training_sessions(depot_id,title,kind,provider,starts,ends,capacity)
+        SELECT depot_id,title,kind,provider,starts+2,ends+2,capacity FROM training_sessions LIMIT 1"
+    )
+    .insert()
+    .await?;
+    assert_eq!(
+        db::query!("SELECT record_origin FROM training_sessions ORDER BY id DESC LIMIT 1")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("entered")
+    );
     assert_eq!(b["office"]["duties"].as_array().unwrap().len(), 10);
     assert_eq!(
         b["drivers"]

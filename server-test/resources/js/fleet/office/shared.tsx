@@ -130,54 +130,27 @@ export function Events({ b, employee, security = false }: { b: Board; employee?:
                             : person(b, x.employee_id)}{' '}
                         · {x.author} · {stamp('created_at' in x ? x.created_at : x.recorded_at)}
                     </summary>
-                    <Audit
-                        b={b}
-                        data={
-                            'employee_id' in x && x.action === 'hire' && typeof x.details.basis === 'string'
-                                ? { ...x.details, basis: hireBasis(b, x.employee_id, x.details.order, x.details.basis) }
-                                : x.details
-                        }
-                    />
+                    <Audit b={b} data={x.details} />
                 </details>
             ))}
         </section>
     );
 }
-// Match only the original personnel records. Keep historical values intact in the audit log.
-export function initialNumber(b: Board, employee: number | null) {
-    if (!b.demo) return;
-    const number = b.office.people.find((p) => p.id === employee)?.personnel_no;
-    return number && /^У-(20[1-3]|30[1-3]|401|50[12]|601)$/.test(number) ? number : undefined;
+// Creation provenance never replaces the contents of an editable or historical field.
+export function originLabel(record: import('./types').Origin) {
+    switch (record.record_origin) {
+        case 'initial':
+            return 'Начальный набор записей · смоделировано';
+        case 'mogilev_model':
+            return 'Модель парка Могилёва · смоделировано';
+        case 'entered':
+            return 'Введено в системе';
+        default:
+            return 'Происхождение не установлено';
+    }
 }
-
-export function hireBasis(b: Board, employee: number | null, order: unknown, basis: string) {
-    const number = initialNumber(b, employee);
-    return number && order === number + '-к' && basis === 'Учебный контракт'
-        ? 'Трудовой договор (начальный набор записей)'
-        : basis;
-}
-
-export function credentialIssuer(b: Board, c: Board['office']['credentials'][number]) {
-    const number = initialNumber(b, c.employee_id);
-    return number && [`ВУ-${number}`, `МС-${number}`].includes(c.serial) && c.issuer === 'Учебный пример'
-        ? 'Не указан (начальный набор записей)'
-        : c.issuer;
-}
-
-export function allowanceBasis(b: Board, employee: number, basis: string) {
-    return initialNumber(b, employee) && basis === 'Учебный пример' ? 'Начальный остаток (смоделирован)' : basis;
-}
-
-export function courseProvider(b: Board, course: Board['office']['courses'][number]) {
-    return b.demo &&
-        course.kind === 'safety' &&
-        course.title === 'Охрана труда' &&
-        course.provider === 'Учебный центр' &&
-        b.office.enrollment.some(
-            (x) => x.course_id === course.id && initialNumber(b, x.employee_id)?.startsWith('У-30'),
-        )
-        ? 'Центр профессиональной подготовки (начальный набор записей)'
-        : course.provider;
+export function recordValue(record: import('./types').Origin, value: string) {
+    return value + ' · ' + originLabel(record);
 }
 
 export function Tabs({ items, selected, change }: { items: string[]; selected: string; change: (n: string) => void }) {

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { MogilevData } from './Mogilev';
-import { allowanceBasis, courseProvider, credentialIssuer, hireBasis } from './office/shared';
+import { originLabel, recordValue } from './office/shared';
 import type { Board } from './model';
 import { datesFor, depotsFor, DepotPicker } from './Depots';
 
@@ -28,14 +28,17 @@ describe('Выбор автопарка', () => {
         expect(renderToStaticMarkup(<MogilevData b={b} open={vi.fn()} profile />)).toContain(
             'Начальный набор записей смоделирован',
         );
-        expect(hireBasis(b, 1, 'У-201-к', original)).toContain('Трудовой договор');
-        expect(credentialIssuer(b, credential)).toContain('Не указан');
-        expect(allowanceBasis(b, 1, 'Учебный пример')).toContain('Начальный остаток');
-        expect(courseProvider(b, course)).toContain('Центр профессиональной подготовки');
-        expect(hireBasis(b, 1, '123', original)).toBe(original);
-        expect(hireBasis({ ...b, demo: false }, 1, 'У-201-к', original)).toBe(original);
-        expect(credentialIssuer(b, { ...credential, serial: '123' })).toBe(credential.issuer);
-        expect(courseProvider(b, { ...course, id: 7 })).toBe(course.provider);
+        expect(originLabel({ record_origin: 'initial' })).toContain('смоделировано');
+        expect(originLabel(course)).toContain('не установлено');
+        expect(originLabel({ record_origin: 'entered' })).toContain('Введено');
+        for (const [record, value] of [
+            [course, course.provider],
+            [credential, credential.issuer],
+            [credential, original],
+        ] as const) {
+            expect(renderToStaticMarkup(recordValue(record, value))).toContain(value);
+            expect(renderToStaticMarkup(recordValue({ ...record, record_origin: 'initial' }, value))).toContain(value);
+        }
         expect(credential.issuer).toBe('Учебный пример');
     });
     it('разделяет одинаковые даты по идентификатору и выбирает последнюю смену каждого парка', () => {

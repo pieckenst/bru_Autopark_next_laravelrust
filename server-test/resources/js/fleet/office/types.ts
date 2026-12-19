@@ -1,4 +1,5 @@
-type Row = { id: number };
+export type Origin = { record_origin?: 'initial' | 'mogilev_model' | 'entered' | null };
+type Row = Origin & { id: number };
 type Link = Row & { employee_id: number };
 export type Department = Row & { name: string; code: string; parent_id: number | null; active: boolean };
 export type Position = Row & {
