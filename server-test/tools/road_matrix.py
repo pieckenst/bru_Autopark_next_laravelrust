@@ -107,6 +107,10 @@ def address_index(data):
     return matches
 
 
+class NoDirectedPath(ValueError):
+    """Exhausted the directed search without reaching a permitted arrival."""
+
+
 class LocalGraph:
     """Directed OSM segments, no implicit U-turns or gap filling."""
 
@@ -235,6 +239,44 @@ class LocalGraph:
         if min(distance(p, self.xy[node]) for p in chosen[0]["points"]) > 300:
             raise ValueError("Address and road access need manual verification")
 
+    def obstruction(self, pair):
+        """Explain a failed search using reachability only. Never return an alternative route."""
+        start, end = pair["nodes"]
+        if start not in self.xy or end not in self.xy or start == end:
+            return "invalid_endpoints"
+        if {start, end} & (self.blocked - self.gates):
+            return "blocked_endpoint"
+        forward, reverse = defaultdict(set), defaultdict(set)
+        for u, edges in self.edges.items():
+            for v, *_ in edges:
+                forward[u].add(v)
+                reverse[v].add(u)
+        if (("depart_to" in pair and pair["depart_to"] not in forward[start]) or
+                ("arrive_from" in pair and pair["arrive_from"] not in reverse[end])):
+            return "missing_approach_edge"
+
+        def reachable(undirected=False, barriers=True):
+            reached, stack = {start}, [start]
+            while stack:
+                node = stack.pop()
+                if barriers and node != start and node in self.blocked:
+                    continue
+                neighbours = forward[node] | reverse[node] if undirected else forward[node]
+                for neighbour in neighbours - reached:
+                    if neighbour == end:
+                        return True
+                    reached.add(neighbour)
+                    stack.append(neighbour)
+            return False
+
+        if reachable():
+            return "check_turns_and_approaches"
+        if reachable(barriers=False):
+            return "barrier_cut"
+        if reachable(undirected=True, barriers=False):
+            return "directed_cut"
+        return "disconnected_filtered_graph"
+
     def route(self, pair):
         start, end = pair["nodes"]
         if start == end or start not in self.xy or end not in self.xy:
@@ -279,7 +321,7 @@ class LocalGraph:
                 if total < best.get(nxt, math.inf):
                     best[nxt], parent[nxt] = total, state
                     heapq.heappush(queue, (total, seconds + duration, nxt))
-        raise ValueError(f"No directed path {start} -> {end}")
+        raise NoDirectedPath(f"No directed path {start} -> {end}")
 
 
 class ResponseFiles:
@@ -332,13 +374,38 @@ def build(config, source, address_source=None):
     return {"manifest": meta | {"quality": "estimate"}, "features": features}
 
 
+def diagnose(config, source, address_source=None):
+    """For local bus pairs only. Results are diagnostics, never importable measurements."""
+    params = config["manifest"]["routing"]
+    if params["provider"] != "osm-local" or params["profile"] != "bus" or config["manifest"]["kind"] != "matrix":
+        raise ValueError("Expected a local bus deadhead matrix")
+    graph = LocalGraph(source, params, address_source)
+    rows = []
+    for pair in config["pairs"]:
+        if pair.get("purpose", "transfer") not in ("transfer", "dispatch", "return"):
+            raise ValueError("Passenger traces require the established itinerary")
+        try:
+            graph.route(pair)
+        except ValueError as exc:
+            code = graph.obstruction(pair) if isinstance(exc, NoDirectedPath) else "invalid_input_or_result"
+            rows.append({"id": pair["id"], "status": code, "reason": str(exc)})
+        else:
+            rows.append({"id": pair["id"], "status": "found"})
+    return {"pairs": rows, "excluded": graph.warnings}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--addresses", type=Path)
+    parser.add_argument("--diagnose", action="store_true", help="Only report local reachability and failures")
     args = parser.parse_args()
+    if args.diagnose:
+        report = diagnose(read(args.config), args.source, args.addresses)
+        write_json_atomic(args.output, report, indent=2)
+        raise SystemExit(0)
     bundle = build(read(args.config), args.source, args.addresses)
     write_json_atomic(args.output, bundle, indent=2)
     for feature in bundle["features"]:

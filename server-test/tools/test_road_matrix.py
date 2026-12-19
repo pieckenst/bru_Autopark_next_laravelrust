@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from road_matrix import LocalGraph, build, write_json_atomic
+from road_matrix import LocalGraph, build, diagnose, write_json_atomic
 
 
 class RoutingTests(unittest.TestCase):
@@ -51,6 +51,20 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(len(graph.route({"nodes": [0, 1999]})["nodes"]), 2000)
         with self.assertRaisesRegex(ValueError, "2000"):
             graph.route({"nodes": [0, 2000]})
+
+    def test_diagnostics_cannot_substitute_a_relaxed_route(self):
+        graph = self.graph({"oneway": "yes"}, node_tags={3: {"barrier": "gate"}})
+        self.assertEqual(graph.obstruction({"nodes": [1, 5]}), "barrier_cut")
+        self.assertEqual(graph.obstruction({"nodes": [5, 1]}), "directed_cut")
+        config = {"manifest": {"kind": "matrix", "routing": {
+            "provider": "osm-local", "profile": "bus", "speed_kmh": 20}},
+            "pairs": [{"id": "a", "nodes": [1, 5]}, {"id": "b", "nodes": [1, 2]}]}
+        result = diagnose(config, self.file)
+        self.assertNotIn("features", result)
+        self.assertEqual([r["status"] for r in result["pairs"]], ["barrier_cut", "found"])
+        with self.assertRaisesRegex(ValueError, "No directed path"):
+            build(config, self.file)
+        self.assertEqual(self.graph({"bus": "no"}).obstruction({"nodes": [1, 5]}), "disconnected_filtered_graph")
 
     def test_graph_uses_road_shape_and_rejects_forbidden_turns(self):
         nodes = [{"type": "node", "id": i, "lon": x, "lat": y}
