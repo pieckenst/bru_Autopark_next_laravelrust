@@ -312,11 +312,6 @@ fn positive(value: i64) -> laravel::Result<()> {
 }
 
 pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Command) -> laravel::Result<Value> {
-    let mut payload = serde_json::to_value(&command)?;
-    if matches!(command, Command::Dataset { .. }) {
-        payload = datasets::audit(&payload).await?;
-    }
-    let action = payload["type"].as_str().or_abort(422)?;
     db::transaction(async |_| {
         // All changes to one fleet serialize on its row, including those from other operating dates.
         let depot = db::query!(
@@ -338,6 +333,17 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         if !allowed {
             laravel::abort!(403, "Нет прав на операцию")
         }
+        let mut payload = serde_json::to_value(&command)?;
+        if matches!(command, Command::Dataset { .. }) {
+            payload = datasets::audit(&payload).await?;
+        }
+        let action = payload["type"].as_str().or_abort(422)?;
+        let ctx = Context {
+            uid,
+            sid,
+            depot,
+            revision,
+        };
         if let Some(old) = db::query!(
             "SELECT jsonb_build_array(payload,result) FROM operations WHERE actor={uid}
             AND shift_id={sid} AND operation_key={key}"
@@ -348,6 +354,13 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
             if old[0] != payload {
                 laravel::abort!(409, "Ключ уже использован для другой команды")
             }
+            // The durable acknowledgement may outlive temporary staging.
+            if let Command::Dataset {
+                change: change @ datasets::Change::Upload { .. },
+            } = &command
+            {
+                return datasets::record(&ctx, change).await;
+            }
             return Ok(old[1].clone());
         }
         let current = db::query!("SELECT revision FROM depots WHERE id={depot}")
@@ -357,12 +370,6 @@ pub async fn apply(uid: i64, sid: i64, revision: i64, key: &str, command: Comman
         if revision != current {
             laravel::abort!(409, "Данные изменились. Обнови смену и повтори операцию")
         }
-        let ctx = Context {
-            uid,
-            sid,
-            depot,
-            revision,
-        };
         use Command::*;
         let result = match &command {
             Vehicle { change } => vehicle::record(&ctx, change).await?,

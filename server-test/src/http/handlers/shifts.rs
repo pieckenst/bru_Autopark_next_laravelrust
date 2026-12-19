@@ -79,6 +79,11 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let mut board = db::query!(
         "SELECT shift_board({id},{uid}) || jsonb_build_object(
             'depot_id',s.depot_id,'calculation',calc.proposal,'calculation_projection',calc.projection,
+            'uploads',CASE WHEN 'catalog'=ANY(a.permissions) OR a.role='admin' THEN ARRAY(
+                 SELECT jsonb_build_object('bundle',u.bundle,'total',u.total,'received',count(p.part))
+                 FROM geo_uploads u LEFT JOIN geo_parts p USING(depot_id,actor,bundle)
+                 WHERE u.depot_id=s.depot_id AND u.actor={uid} AND u.dataset IS NULL AND u.touched>=now()-interval '24 hours'
+                 GROUP BY u.depot_id,u.actor,u.bundle ORDER BY u.touched DESC) END,
             'datasets',CASE WHEN 'catalog'=ANY(a.permissions) OR a.role='admin' THEN geo_catalog(s.depot_id) ELSE '[]'::jsonb END,
             'stops',geo_stops(s.depot_id,s.service_date),
             'plan_sources',(SELECT jsonb_object_agg(p.version,g.sources) FROM plans p
@@ -92,7 +97,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
                 c.id=calc.id OR EXISTS(SELECT FROM plans p WHERE p.shift_id=s.id AND p.calculation_id=c.id)
             )) END,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
-                THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id AND t.required<>t.demand) END,
+                THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id ) END,
             'mogilev_populated',EXISTS(SELECT FROM security_events WHERE depot_id=s.depot_id AND action='populate_mogilev'),
             'timetable',timetable_register(s.depot_id),
             'cards',ARRAY(SELECT details FROM vehicle_cards WHERE depot_id=s.depot_id
@@ -146,11 +151,6 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     let mut input = Input::deserialize(&board)?;
     // Dispatch must still flag assignments that cannot operate, without disclosing sales thresholds.
     let conflicts = if let Some(requirements) = dispatch_requirements.as_ref().and_then(Value::as_object) {
-        let public: Vec<_> = input
-            .conflicts()
-            .into_iter()
-            .map(|issue| issue.map(str::to_owned))
-            .collect();
         for trip in &mut input.trips {
             if let Some(required) = requirements.get(&trip.id.to_string()).and_then(Value::as_i64) {
                 trip.required = required;
@@ -159,13 +159,12 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
         input
             .conflicts()
             .into_iter()
-            .zip(public)
-            .map(|(actual, public)| {
+            .map(|actual| {
                 actual.map(|issue| {
-                    if public.as_deref() == Some(issue) {
-                        issue
-                    } else {
+                    if issue == "мало мест" {
                         "нужна проверка назначения"
+                    } else {
+                        issue
                     }
                 })
             })

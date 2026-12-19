@@ -3541,6 +3541,9 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
     let b = c.board().await;
     let mut cmd = geo_import("stops", "large", platforms(&b));
     cmd["change"]["features"][0]["comment"] = json!("я".repeat(780000));
+    db::query!("UPDATE depot_access SET role='viewer'").update().await?;
+    c.post(cmd.clone(), 403).await;
+    db::query!("UPDATE depot_access SET role='admin'").update().await?;
     c.post(cmd.clone(), 422).await;
     let mut data = cmd["change"].take();
     data.as_object_mut().unwrap().remove("action");
@@ -3580,6 +3583,20 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
     }
     let id = c.ok(complete.clone()).await["dataset"].as_i64().unwrap();
     assert_eq!(c.ok(complete).await["dataset"], id);
+    let mut again = json!({"type":"dataset","change":{"action":"upload","bundle":bundle,"total":parts.len(),"part":1,"chunk":parts[0],"signature":digest(parts[0]).await}});
+    c.ok(again.clone()).await;
+    again["change"]["total"] = json!(parts.len() + 1);
+    c.post(again.clone(), 422).await;
+    again["change"]["total"] = json!(parts.len());
+    again["change"]["chunk"] = json!("changed");
+    c.post(again.clone(), 422).await;
+    again["change"]["signature"] = json!(digest("changed").await);
+    c.post(again, 422).await;
+    c.post(
+        json!({"type":"dataset","change":{"action":"discard","bundle":bundle}}),
+        422,
+    )
+    .await;
     assert_eq!(
         db::query!("SELECT count(*) FROM geo_parts").scalar::<i64>().await?,
         Some(0)
@@ -3593,5 +3610,43 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
     c.post(geo_step(id, "activate"), 422).await;
     c.ok(geo_step(id, "check")).await;
     c.ok(geo_step(id, "activate")).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn expired_parts_are_revalidated_even_for_an_old_key(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let payload = geo_import("stops", "renew", platforms(&c.board().await));
+    let mut data = payload["change"].clone();
+    data.as_object_mut().unwrap().remove("action");
+    let chunk = data.to_string();
+    let bundle = db::query!("SELECT encode(sha256(convert_to({chunk},'UTF8')),'hex')")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    let part = json!({"type":"dataset","change":{"action":"upload","bundle":bundle,"part":1,"total":1,"chunk":chunk,"signature":bundle}});
+    let done = json!({"type":"dataset","change":{"action":"complete","bundle":bundle}});
+    c.ok(part.clone()).await;
+    let key = c.seq;
+    assert_eq!(c.board().await["uploads"][0]["received"], 1);
+    db::query!("UPDATE geo_uploads SET touched=now()-interval '25 hours'")
+        .update()
+        .await?;
+    assert_eq!(c.board().await["uploads"], json!([]));
+    c.post(done.clone(), 422).await;
+    let retry = json!({"key":key.to_string(),"revision":c.rev,"command":part});
+    let path = format!("/api/v1/shifts/{}/operations", c.sid);
+    app.post(path.as_str())
+        .acting_as(&c.user)
+        .json(retry.clone())
+        .await
+        .assert_ok();
+    assert_eq!(c.board().await["uploads"][0]["bundle"], bundle);
+    c.ok(json!({"type":"dataset","change":{"action":"discard","bundle":bundle}}))
+        .await;
+    assert_eq!(c.board().await["uploads"], json!([]));
+    app.post(path.as_str()).acting_as(&c.user).json(retry).await.assert_ok();
+    c.ok(done).await;
+    assert_eq!(c.board().await["uploads"], json!([]));
     Ok(())
 }

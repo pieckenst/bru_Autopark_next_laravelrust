@@ -1,5 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
     "title": "Автопарк. Транспортный набор формата 1",
     "type": "object",
     "required": ["manifest", "features"],

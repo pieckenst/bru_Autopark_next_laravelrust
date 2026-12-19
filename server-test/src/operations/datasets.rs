@@ -11,6 +11,9 @@ pub enum Change {
         chunk: String,
         signature: String,
     },
+    Discard {
+        bundle: String,
+    },
     Complete {
         bundle: String,
     },
@@ -42,7 +45,11 @@ pub enum Change {
 impl Change {
     pub fn permission(&self) -> &'static str {
         match self {
-            Self::Upload { .. } | Self::Complete { .. } | Self::Import { .. } | Self::Check { .. } => "catalog",
+            Self::Discard { .. }
+            | Self::Upload { .. }
+            | Self::Complete { .. }
+            | Self::Import { .. }
+            | Self::Check { .. } => "catalog",
             _ => "admin",
         }
     }
@@ -251,7 +258,9 @@ async fn complete(ctx: &Context, bundle: &str) -> laravel::Result<Value> {
     };
     let result = load(ctx, &data.manifest, &data.features, &data.checksum).await?;
     let id = result["dataset"].as_i64().or_abort(500)?;
-    db::query!("UPDATE geo_uploads SET dataset={id} WHERE depot_id={d} AND actor={uid} AND bundle={bundle}")
+    db::query!("UPDATE geo_uploads SET dataset={id},receipts=ARRAY(
+      SELECT encode(sha256(convert_to(payload,'UTF8')),'hex') FROM geo_parts
+      WHERE depot_id={d} AND actor={uid} AND bundle={bundle} ORDER BY part) WHERE depot_id={d} AND actor={uid} AND bundle={bundle}")
         .update()
         .await?;
     db::query!("DELETE FROM geo_parts WHERE depot_id={d} AND actor={uid} AND bundle={bundle}")
@@ -281,6 +290,10 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             )?;
             return Ok(json!({"received":part,"total":total}));
         }
+        Discard { bundle } => {
+            ensure(db::query!("DELETE FROM geo_uploads WHERE depot_id={d} AND actor={uid} AND bundle={bundle} AND dataset IS NULL RETURNING true").scalar::<bool>().await?==Some(true),"Пакет уже собран или недоступен")?;
+            return Ok(json!({"discarded":true}));
+        }
         Complete { bundle } => return complete(ctx, bundle).await,
         Import {
             manifest,
@@ -309,7 +322,7 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
             "Сначала архивируй зависимые слои на этот период",
         )?;
         return Ok(json!({"dataset":id,"state":next,"issues":issues}));
-    } else if next != "rejected" {
+    } else if next != "rejected" && next != "active" {
         issues = db::query!("SELECT geo_issues({id})")
             .scalar::<Value>()
             .await?
