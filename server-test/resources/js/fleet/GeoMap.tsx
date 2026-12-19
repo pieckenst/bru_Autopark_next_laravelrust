@@ -394,10 +394,22 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                 <p>
                     <strong>{objectName(selected)}</strong> · {data.manifest.source} · {date(data.manifest.starts)} —{' '}
                     {date(data.manifest.ends)}
+                    {data.manifest.quality === 'verified' ? ' · Проверено' : ' · Оценка'}
+                    {kind === 'routes' &&
+                        ' · До конечной по расчёту · ' +
+                            (typeof selected.duration_min === 'number' ? selected.duration_min + ' мин' : 'Нет данных')}
                     {typeof selected.meters === 'number' &&
                         ' · ' + distanceLabel(selected.meters, data.manifest.quality !== 'verified')}
                     {typeof selected.seconds === 'number' &&
-                        ' · ' + (selected.time_basis === 'gps' ? 'GPS' : 'расчёт') + ' ' + selected.seconds + ' с'}
+                        ' · ' +
+                            (selected.time_basis === 'gps'
+                                ? 'GPS'
+                                : selected.time_basis === 'model'
+                                  ? 'расчёт'
+                                  : 'источник времени не указан') +
+                            ' ' +
+                            selected.seconds +
+                            ' с'}
                     {center && ' · WGS84 ' + center.join(', ')}
                 </p>
             )}

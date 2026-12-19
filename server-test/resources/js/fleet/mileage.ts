@@ -45,7 +45,10 @@ export function mileage(
     const service = trip && Number.isSafeInteger(trip.meters) && trip.meters > 0 ? trip.meters : null;
     const deadhead = Number.isSafeInteger(row.deadhead) && row.deadhead >= 0 ? row.deadhead : null;
     const homebound = row.homebound?.meters ?? 0;
-    const minutes = add(row.inbound?.minutes ?? (deadhead === 0 ? 0 : null), row.homebound?.minutes ?? 0);
+    const minutes = add(
+        row.inbound?.minutes ?? (deadhead === 0 ? 0 : null),
+        row.homebound?.minutes ?? (homebound === 0 ? 0 : null),
+    );
     const inboundUncertain = deadhead !== 0 && row.inbound?.provenance?.quality !== 'verified';
     const returnUncertain = homebound > 0 && row.homebound?.provenance?.quality !== 'verified';
     const modeled =
@@ -111,6 +114,24 @@ export function sumMileage(rows: { distance: Distance | null }[]): Distance & { 
         estimated,
         uncertain,
     };
+}
+
+export function coverageNote(rows: { distance: Distance | null }[]) {
+    let count = 0,
+        measured = 0,
+        timed = 0;
+    for (const { distance } of rows) {
+        if (!distance) continue;
+        count++;
+        if (distance.total !== null) measured++;
+        if (distance.minutes !== null) timed++;
+    }
+    return [
+        measured < count ? 'Пробег известен для ' + measured + ' из ' + count + ' назначенных рейсов.' : '',
+        timed < count ? 'Время без пассажиров известно для ' + timed + ' из ' + count + ' назначенных рейсов.' : '',
+    ]
+        .filter(Boolean)
+        .join(' ');
 }
 
 export const distanceLabel = (meters: number | null, estimated = false) =>

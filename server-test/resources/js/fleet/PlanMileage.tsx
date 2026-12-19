@@ -6,7 +6,7 @@ import { Grid, Search } from './office/shared';
 import { usePage } from './usePage';
 import { download } from './Reports';
 import { sourceSummary, type Reference } from './datasetFiles';
-import { timeSource, durationLabel, distanceLabel, sumMileage, type PlanRow } from './mileage';
+import { coverageNote, timeSource, durationLabel, distanceLabel, sumMileage, type PlanRow } from './mileage';
 
 const byRoute = (a: string, b: string) => a.localeCompare(b, 'ru', { numeric: true });
 const normalize = (s: string) => s.trim().toLowerCase().replaceAll('ё', 'е');
@@ -105,6 +105,7 @@ export function PlanMileage({ rows, name, sources }: { rows: PlanRow[]; name: st
         );
     const page = usePage(items, JSON.stringify([name, code, scope, term]), 12);
     const sum = sumMileage(items);
+    const coverage = coverageNote(items);
     const active = items.filter((r) => r.state !== 'cancelled').length;
     const filtered = Boolean(term || scope || code);
     return (
@@ -175,6 +176,7 @@ export function PlanMileage({ rows, name, sources }: { rows: PlanRow[]; name: st
                             {sum.assigned > 0 && <small>Без пассажиров · {durationLabel(sum)}</small>}
                         </div>
                     </div>
+                    {coverage && <p>{coverage}</p>}
                     <div className="row between plan-info">
                         <small>
                             {filtered && 'Найдено ' + items.length + ' из ' + rows.length + '. '}

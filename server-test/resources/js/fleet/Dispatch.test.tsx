@@ -4,7 +4,7 @@ import { Planning } from './Dispatch';
 import { report } from './Reports';
 import { PlanMileage, mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';
-import { distanceLabel, mileage, planIndex, sumMileage } from './mileage';
+import { coverageNote, distanceLabel, mileage, planIndex, sumMileage } from './mileage';
 
 const proposal = { rows: [], score: { missed: 0, meters: 0, changes: 0, reserves: 0 } };
 const calculation = {
@@ -116,7 +116,9 @@ describe('Planning calculation status', () => {
     it('keeps pre-migration results readable but requires a fresh calculation for approval', () => {
         const html = render(8, [], { ...calculation, legacy_matrix: true });
         expect(html).toContain('до обновления матрицы');
-        expect(approvalButtons(html).every((attributes) => attributes.includes('disabled'))).toBe(true);
+        const buttons = approvalButtons(html);
+        expect(buttons).toHaveLength(2);
+        expect(buttons.every((attributes) => attributes.includes('disabled'))).toBe(true);
         expect(render(8, [plan], { ...calculation, legacy_matrix: true })).toContain('Расчёт утверждён · версия 3');
     });
 });
@@ -200,6 +202,8 @@ describe('Assignment distance', () => {
         expect(atStart.distance?.total).toBe(12567);
         for (const t of [undefined, { ...trip, meters: 0 }, { ...trip, meters: NaN }]) {
             const sum = sumMileage([atStart, mileage(t, row)]);
+            expect(coverageNote([atStart, mileage(t, row)])).toContain('Пробег известен для 1 из 2');
+            expect(coverageNote([atStart, mileage(t, row)])).toContain('Время без пассажиров известно для 1 из 2');
             expect(sum.total).toBeNull();
             expect(sum.deadhead).toBe(2354);
             expect(distanceLabel(sum.service)).toBe('Нет данных');
@@ -244,6 +248,13 @@ describe('Assignment distance', () => {
             minutes: 9,
             provenance: { quality: 'estimate', source: 'Модель', retrieved: '2025-01-03' },
         } as const;
+        const missingReturnTime = mileage(trip, {
+            ...row,
+            inbound,
+            homebound: { ...homebound, minutes: undefined } as unknown as typeof homebound,
+        });
+        expect(missingReturnTime.distance?.minutes).toBeNull();
+        expect(missingReturnTime.distance?.homebound).toBe(3170);
         const rows = [{ ...row, inbound, homebound }];
         const b = {
             ...board,

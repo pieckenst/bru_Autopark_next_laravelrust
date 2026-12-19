@@ -1,5 +1,5 @@
 import { sourceLabel } from './Geography';
-import { timeSource, estimatedService, mileage, sumMileage } from './mileage';
+import { coverageNote, timeSource, estimatedService, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
 import { useState } from 'react';
 import { sourceSummary } from './datasetFiles';
@@ -267,7 +267,9 @@ export function report(b: Tools['b'], mode: string, filter: number): Report {
         note:
             'Пробег по плану включает маршрут, подачу и предусмотренный планом возврат для назначенных рейсов без отмен.' +
             (totals.estimated ? ' Включены оценочные длины направлений.' : '') +
-            (totals.uncertain ? ' Есть непроверенные переезды.' : ''),
+            (totals.uncertain ? ' Есть непроверенные переезды.' : '') +
+            (totals.unspecifiedTime ? ' Для части переездов не указан источник времени.' : '') +
+            (' ' + coverageNote(distances)).trimEnd(),
     };
 }
 export function Reports({ b }: Tools) {
