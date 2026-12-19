@@ -1292,3 +1292,48 @@ dialog {
         overflow: auto;
     }
 }
+
+.geo-map {
+    margin-block: 16px;
+    min-width: 0;
+}
+.geo-map .map-canvas {
+    isolation: isolate;
+    height: clamp(340px, 49vh, 580px);
+    margin-block: 12px;
+    border-radius: 12px;
+    background: #edf2ed;
+    color: #152721;
+}
+.geo-map .row,
+.map-form {
+    margin-block: 10px;
+}
+.geo-map select {
+    flex: 1 1 245px;
+}
+.geo-map .leaflet-control a {
+    color: #184639;
+}
+.geo-map .leaflet-bar a {
+    color: #182114;
+}
+.geo-map .leaflet-tooltip {
+    white-space: normal;
+    width: max-content;
+    max-width: 210px;
+    overflow-wrap: anywhere;
+}
+.geo-map .map-arrow span {
+    display: block;
+    text-align: center;
+    font-size: 18px;
+    color: #122e55;
+    line-height: 24px;
+    border-radius: 100%;
+    background: #fff;
+}
+.map-form label {
+    display: grid;
+    flex: 1 1 160px;
+}

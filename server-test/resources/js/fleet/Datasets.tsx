@@ -1,3 +1,4 @@
+import { GeoMap } from './GeoMap';
 import { useState, useEffect } from 'react';
 import { Upload, Download } from 'lucide-react';
 import { api, date, request, type Tools } from './model';
@@ -125,7 +126,7 @@ function Changes({ rows }: { rows: Diff[] }) {
     );
 }
 
-function Inspection({ b, open, item }: Tools & { item: Dataset }) {
+function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (pack: Bundle) => void }) {
     const [against, setAgainst] = useState('');
     const [state, show] = useState<{ data?: Preview; error?: string }>({});
     const m = item.manifest;
@@ -249,6 +250,9 @@ function Inspection({ b, open, item }: Tools & { item: Dataset }) {
             {!data && !state.error && <p>Загрузка объектов…</p>}
             {data && (
                 <>
+                    {m.kind !== 'schedules' && (
+                        <GeoMap key={item.id + '-' + reference} b={b} data={data} submit={draft} />
+                    )}
                     <Changes
                         key={reference}
                         rows={
@@ -411,9 +415,27 @@ export function Datasets({ b, open }: Tools) {
                     ))}
                 </section>
                 {current ? (
-                    <Inspection key={current.id + current.state} b={b} open={open} item={current} />
+                    <Inspection
+                        key={current.id + current.state}
+                        b={b}
+                        open={open}
+                        item={current}
+                        draft={(pack) => {
+                            if (new TextEncoder().encode(JSON.stringify(pack)).length > 1400000) {
+                                prepare(pack);
+                                return;
+                            }
+                            open(
+                                'Загрузить уточнённую версию',
+                                { type: 'dataset', change: { action: 'import', ...pack } },
+                                [],
+                                pack.manifest.version + ' · Сохранится отдельная версия без активации.',
+                            );
+                        }}
+                    />
                 ) : (
                     <section className="panel">
+                        <GeoMap b={b} />
                         <h2>Порядок ввода в действие</h2>
                         <p>
                             Сначала загрузи платформы с кодами, направлениями и координатами. Проверь замечания и

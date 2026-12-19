@@ -23,6 +23,7 @@ export type Manifest = {
     quality: 'verified' | 'estimate';
     license: string;
     routing: Record<string, unknown>;
+    parent?: { version: string; checksum?: string };
 };
 export type Feature = { id: string; geometry?: unknown; [k: string]: unknown };
 export type Bundle = { manifest: Manifest; checksum?: string; features: Feature[] };

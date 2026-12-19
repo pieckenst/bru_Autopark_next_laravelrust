@@ -43,6 +43,10 @@ pub async fn dataset(
     let data = db::query!(
         "SELECT jsonb_build_object('manifest',g.manifest,'checksum',g.checksum,
         'features',ARRAY(SELECT body FROM geo_features WHERE dataset=g.id ORDER BY key),
+        'positions',ARRAY(SELECT body FROM geo_features WHERE dataset=coalesce(
+            (SELECT platforms FROM geo_bindings WHERE dataset=g.id),
+            (SELECT id FROM geo_sets p WHERE p.depot_id=g.depot_id AND p.kind='stops' AND p.coverage @> g.starts))
+            AND g.kind IN ('routes','matrix','depots','restrictions') ORDER BY key),
         'against',old.id,'changes',ARRAY(
             SELECT jsonb_build_object('id',coalesce(a.key,b.key),'before',a.body,'after',b.body)
             FROM (SELECT * FROM geo_features WHERE dataset=old.id) a

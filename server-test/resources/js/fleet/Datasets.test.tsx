@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { correctedVersion } from './GeoMap';
 import { Datasets, type Dataset } from './Datasets';
 import { uploadParts, decodeSet, encodeSet, type Bundle } from './datasetFiles';
 import type { Board } from './model';
@@ -54,6 +55,22 @@ describe('Геоданные', () => {
         expect(parts.length).toBeGreaterThan(3);
         expect(digest).toHaveLength(64);
         expect(JSON.parse(parts.join(''))).toEqual(big);
+    });
+    it('создаёт отдельную оценочную версию при уточнении одной платформы', () => {
+        const draft = correctedVersion(
+            { ...pack, manifest: { ...pack.manifest, quality: 'verified' } },
+            'точка-1',
+            [30, 54],
+            'v2',
+            'Сверка',
+            '2026-03-16',
+        );
+        expect(draft.checksum).toBeUndefined();
+        expect(draft.manifest.quality).toBe('estimate');
+        expect(draft.manifest.parent?.checksum).toBe(pack.checksum);
+        expect(draft.features[1]).toEqual(pack.features[1]);
+        expect(pack.features[0].geometry).toEqual({ type: 'Point', coordinates: [10, 20] });
+        expect(() => correctedVersion(pack, 'точка-1', [50, 91], 'v3', 'Сверка', '2026-03-16')).toThrow();
     });
     it('отклоняет файл без манифеста', () => {
         expect(() => decodeSet('{"type":"FeatureCollection","features":[]}')).toThrow();
