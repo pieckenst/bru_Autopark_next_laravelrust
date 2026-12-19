@@ -1660,6 +1660,16 @@ async fn saved_and_active_planning_diagnostics_respect_sales_permissions(app: Ap
     let dispatcher = c.board().await;
     assert_eq!(dispatcher["trips"][0]["conflict"], "нужна проверка назначения");
     assert_eq!(dispatcher["trips"][0]["required"], 1);
+    for key in ["sold", "refunds", "revenue"] {
+        assert_eq!(dispatcher["trips"][0][key], 0);
+    }
+    assert_eq!(dispatcher["tickets"], json!([]));
+    db::query!("UPDATE trips SET demand=2 WHERE id={trip}").update().await?;
+    assert_eq!(
+        c.board().await["trips"][0]["conflict"],
+        dispatcher["trips"][0]["conflict"]
+    );
+    db::query!("UPDATE trips SET demand=1 WHERE id={trip}").update().await?;
     db::query!("UPDATE depot_access SET role='cashier'").update().await?;
     let cashier = c.board().await;
     assert_eq!(cashier["trips"][0]["required"], 2);
@@ -3648,5 +3658,83 @@ async fn expired_parts_are_revalidated_even_for_an_old_key(app: Application) -> 
     app.post(path.as_str()).acting_as(&c.user).json(retry).await.assert_ok();
     c.ok(done).await;
     assert_eq!(c.board().await["uploads"], json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn publication_respects_detour_boundaries_and_partial_schedule_replacement(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    publish_geo(&mut c, geo_import("stops", "p", platforms(&b))).await;
+    let line=db::query!("WITH added AS (INSERT INTO lines(depot_id,code,meters) SELECT id,'DIRECT',1000 FROM depots WHERE demo RETURNING id,depot_id),
+      paths AS (INSERT INTO line_stops SELECT a.depot_id,a.id,row_number() OVER(ORDER BY s.id),s.id FROM added a JOIN stops s ON s.depot_id=a.depot_id WHERE s.name IN ('Западная','Восточная'))
+      SELECT id FROM added").scalar::<i64>().await?.unwrap();
+    let route = geo_import(
+        "routes",
+        "direct",
+        json!([{"id":"d","line":line,"meters":1000,"path":["west","east"],"points":[],"duration_min":40,"geometry":{"type":"LineString","coordinates":[[11,20],[12,20]]}}]),
+    );
+
+    let d = b["depot_id"].as_i64().unwrap();
+    let uid = c.user.id as i64;
+    publish_geo(&mut c, route.clone()).await;
+    db::query!("INSERT INTO route_editions(depot_id,line_id,actor,starts,ends,detour,reason,meters,points,last_offset,duration_min)
+        VALUES({d},{line},{uid},'2027-01-04','2027-01-04',true,'Объезд',900,'[]',0,20)").insert().await?;
+    let schedule = |version: &str, first: &str, last: &str, mask: i32, label: &str, duration: i32| {
+        let mut pack = geo_import(
+            "schedules",
+            version,
+            json!([{"id":"s","label":label,"line":line,"start":500,"end":500+duration,"weekdays":mask,"demand":2,"fare":10}]),
+        );
+        pack["change"]["manifest"]["starts"] = json!(first);
+        pack["change"]["manifest"]["ends"] = json!(last);
+        pack
+    };
+    let monday = publish_geo(&mut c, schedule("mon", "2027-01-04", "2027-01-05", 1, "A 08:20", 30)).await;
+    assert_eq!(
+        db::query!(
+            "SELECT route_fits({line},'2027-01-04',30) AND NOT route_fits({line},'2027-01-05',30)
+        AND timetable_preview({d},'2027-01-04','2027-01-05',{line})->>'new'='1'"
+        )
+        .scalar::<bool>()
+        .await?,
+        Some(true)
+    );
+    let wrong = c
+        .ok(schedule("both", "2027-01-04", "2027-01-05", 3, "A 08:20", 30))
+        .await["dataset"]
+        .as_i64()
+        .unwrap();
+    c.ok(geo_step(wrong, "check")).await;
+    c.post(geo_step(wrong, "activate"), 422).await;
+    assert_eq!(
+        db::query!("SELECT state='active' FROM geo_sets WHERE id={monday}")
+            .scalar::<bool>()
+            .await?,
+        Some(true)
+    );
+    let full = publish_geo(&mut c, schedule("full", "2027-01-01", "2027-01-31", 127, "A 08:20", 40)).await;
+    let mid = publish_geo(&mut c, schedule("mid", "2027-01-10", "2027-01-20", 127, "B", 40)).await;
+    let series = |day: &str| json!({"type":"timetable_series","line":line,"label":"A","start":500,"last_start":500,"duration":40,"headway":20,"demand":2,"fare":10,"first":day,"last":day,"weekdays":127});
+    c.post(series("2027-01-09"), 422).await;
+    c.post(series("2027-01-21"), 422).await;
+    c.ok(series("2027-01-15")).await;
+    c.ok(geo_step(mid, "archive")).await;
+    c.post(series("2027-01-15"), 422).await;
+    c.ok(geo_step(mid, "restore")).await;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM geo_sets g,unnest(g.coverage) w WHERE id={full}")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
+    );
+    let mut duplicate = schedule("dup", "2027-01-01", "2027-01-31", 127, "repeat", 40);
+    let mut second = duplicate["change"]["features"][0].clone();
+    second["id"] = json!("second");
+    duplicate["change"]["features"].as_array_mut().unwrap().push(second);
+    let id = c.ok(duplicate).await["dataset"].as_i64().unwrap();
+    assert_eq!(c.ok(geo_step(id, "check")).await["issues"].as_array().unwrap().len(), 1);
     Ok(())
 }
