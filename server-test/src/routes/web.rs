@@ -1,4 +1,4 @@
-use crate::http::handlers::{accounts, depots, passenger, shifts, welcome};
+use crate::http::handlers::{accounts, datasets, depots, network_imports, passenger, shifts, welcome};
 use laravel::{auth::Authenticate, prelude::*};
 
 pub fn routes(route: &mut Router) {
@@ -8,14 +8,14 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", welcome::destroy);
         route.post("/api/v1/depots", depots::store);
         route.post("/api/v1/depots/{id}/members", depots::grant);
-        route.get("/api/v1/depots/{id}/network-imports/{batch}", passenger::source);
+        route.get("/api/v1/depots/{id}/network-imports/{batch}", network_imports::show);
         route.get("/api/v1/depots/{id}/passenger-preview/{batch}", passenger::show);
         route.post("/api/v1/shifts/{id}/users", accounts::store);
         route.post("/api/v1/shifts/{id}/users/{user}/password", accounts::update);
         route.post("/api/v1/password", accounts::password);
         route.get("/api/v1/shifts", shifts::index);
         route.get("/api/v1/shifts/{id}", shifts::show);
-        route.get("/api/v1/shifts/{id}/datasets/{dataset}", shifts::dataset);
+        route.get("/api/v1/shifts/{id}/datasets/{dataset}", datasets::show);
         route.get("/api/v1/shifts/{id}/calculations/{calculation}", shifts::proposal);
         route.get("/api/v1/shifts/{id}/timetable/{first}/{last}", shifts::timetable);
         route.get("/api/v1/shifts/{id}/vehicles/{bus}", shifts::vehicle);

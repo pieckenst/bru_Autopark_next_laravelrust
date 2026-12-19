@@ -204,6 +204,16 @@ async fn dataset_import_compare_activate_restore_and_replay(app: Application) ->
         .acting_as(&c.user)
         .await;
     diff.assert_ok().assert_json_count_at("changes", 3);
+    let mut expected = points.clone();
+    expected
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(|item| item["id"].as_str().unwrap().to_owned());
+    assert_eq!(diff.json()["positions"], expected);
+    app.get(format!("/api/v1/shifts/{}/datasets/{v2}?against={first}", c.sid))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
     assert_eq!(diff.json()["changes"][0]["before"]["meters"], 2100);
     assert_eq!(diff.json()["changes"][0]["after"]["meters"], 5200);
     assert!(diff.json()["changes"][1]["after"].is_null());
