@@ -61,7 +61,7 @@ function coordinate(p: unknown) {
         Math.abs(p[1]) <= 90
     );
 }
-function validateFeature(kind: Layer, f: Feature) {
+function validateFeature(kind: Layer, f: Feature, checksum?: string) {
     const g = f.geometry as { type?: string; coordinates?: unknown } | null;
     const points = g?.coordinates;
     if (kind === 'stops') {
@@ -84,11 +84,12 @@ function validateFeature(kind: Layer, f: Feature) {
                 !f.path.every((p) => typeof p === 'string' && p.trim()) ||
                 !Array.isArray(f.points) ||
                 f.points.length !== f.path.length - 2 ||
-                typeof f.duration_min !== 'number' ||
-                !Number.isInteger(f.duration_min) ||
-                f.duration_min < 1 ||
-                f.duration_min > 2880 ||
-                f.duration_min <= (f.points.at(-1)?.departure ?? 0))
+                (!(f.duration_min === undefined && typeof checksum === 'string' && /^[a-f0-9]{64}$/.test(checksum)) &&
+                    (typeof f.duration_min !== 'number' ||
+                        !Number.isInteger(f.duration_min) ||
+                        f.duration_min < 1 ||
+                        f.duration_min > 2880 ||
+                        f.duration_min <= (f.points.at(-1)?.departure ?? 0))))
         )
             throw new Error('Проверь платформы и время прибытия на конечную.');
     } else if (g != null) throw new Error('В этом слое геометрия должна отсутствовать.');
@@ -145,7 +146,7 @@ export function decodeSet(source: string): Bundle {
         !data.features.every((f: Feature) => typeof f?.id === 'string')
     )
         throw new Error('Проверь манифест формата 1 и список объектов.');
-    for (const f of data.features) validateFeature(meta.kind, f);
+    for (const f of data.features) validateFeature(meta.kind, f, data.checksum);
     return { manifest: meta, checksum: data.checksum, features: data.features };
 }
 

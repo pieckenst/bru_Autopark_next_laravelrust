@@ -87,7 +87,7 @@ fn coordinate(pair: &Value) -> bool {
     })
 }
 
-fn structure(kind: &str, f: &Value) -> laravel::Result<()> {
+fn structure(kind: &str, f: &Value, replay: bool) -> laravel::Result<()> {
     let g = &f["geometry"];
     let coordinates = &g["coordinates"];
     if kind == "stops" {
@@ -110,7 +110,8 @@ fn structure(kind: &str, f: &Value) -> laravel::Result<()> {
     }
     if kind == "routes" {
         ensure(
-            f["duration_min"].as_i64().is_some_and(|m| (1..=2880).contains(&m)),
+            (replay && f.get("duration_min").is_none())
+                || f["duration_min"].as_i64().is_some_and(|m| (1..=2880).contains(&m)),
             "Укажи полную продолжительность до конечной, от 1 до 2880 минут",
         )?;
         ensure(
@@ -129,7 +130,7 @@ fn structure(kind: &str, f: &Value) -> laravel::Result<()> {
     }
     let numeric: &[&str] = match kind {
         "stops" => &["stop"],
-        "routes" => &["line", "meters", "duration_min"],
+        "routes" => &["line", "meters"],
         "schedules" => &["line", "start", "end", "demand", "fare", "weekdays"],
         "matrix" => &["seconds", "meters"],
         "depots" => &["yard"],
@@ -189,10 +190,18 @@ async fn load(
         !features.is_empty() && features.len() <= 25000,
         "В наборе должно быть от 1 до 25000 объектов",
     )?;
+    // A pre-duration export may only identify the original immutable set.
+    // geo_load recomputes the digest over the full manifest and all sorted objects.
+    let replay = if kind == "routes" && features.iter().any(|f| f.get("duration_min").is_none()) {
+        db::query!("SELECT EXISTS(SELECT FROM geo_sets WHERE depot_id={d} AND kind='routes' AND manifest={manifest} AND checksum={checksum}::text)")
+            .scalar::<bool>().await? == Some(true)
+    } else {
+        false
+    };
     let mut ids = HashSet::new();
     for f in features {
         ensure(ids.insert(field(f, "id")?), "Повтор идентификатора объекта")?;
-        structure(kind, f)?;
+        structure(kind, f, replay)?;
     }
     let entries = json!(features);
     let id = db::query!("SELECT geo_load({d},{uid},{manifest},{entries},{checksum}::text)")
@@ -232,6 +241,10 @@ async fn complete(ctx: &Context, bundle: &str) -> laravel::Result<Value> {
     ensure(
         !body.is_empty(),
         "Не все части получены или контрольная сумма пакета не совпадает",
+    )?;
+    ensure(
+        body.len() <= 24_000_000,
+        "Пакет превышает 24 МБ после преобразования в JSON",
     )?;
     let Ok(data) = serde_json::from_str::<Bundle>(&body) else {
         laravel::abort!(422, "Проверь структуру пакета")

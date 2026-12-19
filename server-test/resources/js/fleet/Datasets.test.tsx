@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { correctedVersion } from './GeoMap';
@@ -45,15 +46,39 @@ describe('Геоданные', () => {
             expect(() => decodeSet(JSON.stringify({ ...pack, features: [{ id: 'p', geometry }] }))).toThrow(/WGS84/);
         }
     });
+    it('различает старую выгрузку с суммой и новую трассу без прибытия', () => {
+        const previous = {
+            ...pack,
+            manifest: { ...pack.manifest, kind: 'routes' },
+            features: [
+                {
+                    id: 'a',
+                    line: 3,
+                    path: ['a', 'b'],
+                    points: [],
+                    meters: 350,
+                    geometry: {
+                        type: 'LineString',
+                        coordinates: [
+                            [10, 20],
+                            [11, 20],
+                        ],
+                    },
+                },
+            ],
+        };
+        expect(decodeSet(JSON.stringify(previous))).toEqual(previous);
+        expect(() => decodeSet(JSON.stringify({ ...previous, checksum: undefined }))).toThrow(/конечную/);
+    });
     it('передаёт UTF-8 по частям без разрыва символов', async () => {
         const big = { ...pack, features: [{ ...pack.features[0], note: 'Могилёв🚍'.repeat(120000) }] };
         const parts: string[] = [];
         const digest = await uploadParts(big, async (p) => {
-            expect(p.signature).toHaveLength(64);
+            expect(p.signature).toBe(createHash('sha256').update(p.chunk, 'utf8').digest('hex'));
             expect(p.part).toBe(parts.push(p.chunk));
         });
         expect(parts.length).toBeGreaterThan(3);
-        expect(digest).toHaveLength(64);
+        expect(digest).toBe(createHash('sha256').update(JSON.stringify(big), 'utf8').digest('hex'));
         expect(JSON.parse(parts.join(''))).toEqual(big);
     });
     it('создаёт отдельную оценочную версию при уточнении одной платформы', () => {

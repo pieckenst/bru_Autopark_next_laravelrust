@@ -3467,6 +3467,29 @@ async fn direct_routes_need_a_terminal_arrival_and_valid_geometry(app: Applicati
         json!([{"id":"d","line":line,"meters":1000,"path":["west","east"],"points":[],"duration_min":14,"geometry":{"type":"LineString","coordinates":[[11,20],[12,20]]}}]),
     );
     let mut bad = route.clone();
+    let mut legacy = route.clone();
+    legacy["change"]["features"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration_min");
+    legacy["change"]["manifest"]["version"] = json!("previous");
+    c.post(legacy.clone(), 422).await;
+    let d = b["depot_id"].as_i64().unwrap();
+    let uid = c.user.id as i64;
+    let meta = &legacy["change"]["manifest"];
+    let rows = &legacy["change"]["features"];
+    let prior = db::query!("SELECT geo_load({d},{uid},{meta},{rows},NULL)")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let sha = db::query!("SELECT checksum FROM geo_sets WHERE id={prior}")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    legacy["change"]["checksum"] = json!(sha);
+    assert_eq!(c.ok(legacy.clone()).await["dataset"], prior);
+    legacy["change"]["features"][0]["meters"] = json!(888);
+    c.post(legacy, 422).await;
     bad["change"]["features"][0]["duration_min"] = Value::Null;
     c.post(bad, 422).await;
     publish_geo(&mut c, route).await;

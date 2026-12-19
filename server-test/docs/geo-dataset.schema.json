@@ -174,10 +174,13 @@
                 }
             },
             "then": {
+                "description": "Без duration_min допускается только точный повтор уже сохранённой выгрузки с исходной суммой. Совпадение проверяет сервер.",
+                "if": { "not": { "required": ["checksum"] } },
+                "then": { "properties": { "features": { "items": { "required": ["duration_min"] } } } },
                 "properties": {
                     "features": {
                         "items": {
-                            "required": ["line", "path", "points", "meters", "geometry", "duration_min"],
+                            "required": ["line", "path", "points", "meters", "geometry"],
                             "properties": {
                                 "line": {
                                     "$ref": "#/$defs/positive"
