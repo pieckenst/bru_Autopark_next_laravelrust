@@ -66,12 +66,12 @@ jobs:
           createdb upgrade_ci
           DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked --target-dir "$RUNNER_TEMP/previous-target" -- migrate --force
           test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = 25
-      - name: Upgrade and compare schema columns
+      - name: Upgrade and compare columns, constraints and indexes
         run: |
           DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked -- migrate --force
           test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = "$(find database/migrations -name '*.rs' | wc -l)"
           for db in fresh_ci upgrade_ci; do
-            psql -XAt -v ON_ERROR_STOP=1 -d "$db" -c "SELECT column_name,table_name,data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY 2,1" > "$RUNNER_TEMP/$db"
+            psql -XAt -v ON_ERROR_STOP=1 -d "$db" -f tools/compare_schema.sql > "$RUNNER_TEMP/$db"
           done
           diff -u "$RUNNER_TEMP/fresh_ci" "$RUNNER_TEMP/upgrade_ci"
       - name: Server and HTTP tests
@@ -98,7 +98,8 @@ jobs:
           LARAVEL_BYPASS_ENV_CHECK: '1'
       - run: npm run check
       - run: npm run build
-      - run: npm run build:ssr
+      - name: SSR build (client already built)
+        run: npm exec -- vp build --ssr
   routing:
     if: github.event_name == 'push' || github.head_ref != 'feature/autopark-operations' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
