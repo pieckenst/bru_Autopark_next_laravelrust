@@ -65,6 +65,18 @@ class RoutingTests(unittest.TestCase):
             "pairs": [{"id": "a", "nodes": [1, 5]}, {"id": "b", "nodes": [1, 2]}]}
         result = diagnose(config, self.file)
         self.assertNotIn("features", result)
+        self.assertEqual(result["pairs"][0]["survey_barriers"],
+                         [{"node": 3, "type": "gate", "wgs84": graph.xy[3]}])
+        self.assertNotIn("meters", result["pairs"][0])
+        multiple = self.graph(node_tags={2: {"barrier": "gate"}, 4: {"barrier": "block"}})
+        details = multiple.diagnosis({"nodes": [1, 5]})
+        self.assertEqual(details["minimum_barriers"], 2)
+        self.assertEqual([x["node"] for x in details["survey_barriers"]], [2, 4])
+        self.assertEqual(multiple.diagnosis({"nodes": [2, 5]})["minimum_barriers"], 1)
+        broken = self.graph(relation=self.rule({"restriction": "no_right_turn"}))
+        self.assertEqual(broken.incomplete, [{"relation": 77, "missing_roles": ["via"], "missing_ways": []}])
+        self.assertEqual(broken.diagnosis({"nodes": [1, 5]})["origin_component"]["boundary_ways"], [1])
+        self.graph({"oneway": "yes"}, node_tags={3: {"barrier": "gate"}})
         self.assertEqual([r["status"] for r in result["pairs"]], ["barrier_cut", "found"])
         with self.assertRaisesRegex(ValueError, "No directed path"):
             build(config, self.file)

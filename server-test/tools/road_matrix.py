@@ -5,7 +5,7 @@ import json
 import math
 import os
 import tempfile
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 
@@ -122,6 +122,8 @@ class LocalGraph:
         self.sequences = defaultdict(list)
         self.warnings = []
         self.excluded_ways = set()
+        self.incomplete = []
+        self.timestamp = data.get("osm3s", {}).get("timestamp_osm_base")
         nodes = {e["id"]: e for e in data["elements"] if e["type"] == "node"}
         self.xy = {n: [x.get("lon"), x.get("lat")] for n, x in nodes.items()}
         if not nodes or not all(map(valid_point, self.xy.values())):
@@ -129,6 +131,7 @@ class LocalGraph:
         self.closed = {n for n, x in nodes.items() if not node_access(x.get("tags", {}), parameters)}
         self.blocked = {n for n, x in nodes.items() if x.get("tags", {}).get("barrier")
                         not in (None, "toll_booth", "border_control")}
+        self.barriers = {n: nodes[n]["tags"]["barrier"] for n in self.blocked}
         self.gates = {n for n in self.blocked if nodes[n]["tags"]["barrier"] == "gate"}
         ways = {e["id"]: e.get("nodes", []) for e in data["elements"] if e["type"] == "way"}
         for e in data["elements"]:
@@ -138,6 +141,7 @@ class LocalGraph:
             rule = restriction_for_bus(tags)
             if rule is not None:
                 self.restriction(e, rule, ways)
+        self.quarantined = {w: set(ways[w]) for w in self.excluded_ways if w in ways}
         for e in data["elements"]:
             tags = e.get("tags", {})
             if e["type"] != "way" or e["id"] in self.excluded_ways or not permits(tags):
@@ -188,6 +192,10 @@ class LocalGraph:
             self.excluded_ways.update(refs)
             self.warnings.append({"relation": relation.get("id"), "reason": reason, "ways": sorted(refs)})
         if not via or not incoming or not outgoing or not all(ways.get(w) for w in refs):
+            roles = {"from": incoming, "via": via, "to": outgoing}
+            self.incomplete.append({"relation": relation.get("id"),
+                                    "missing_roles": sorted(k for k, members in roles.items() if not members),
+                                    "missing_ways": sorted(w for w in refs if not ways.get(w))})
             return exclude("incomplete")
         if rule not in {"no_left_turn", "no_right_turn", "no_u_turn", "no_straight_on", "no_entry",
                         "no_exit", "only_left_turn", "only_right_turn", "only_straight_on"}:
@@ -242,13 +250,32 @@ class LocalGraph:
         if min(distance(p, self.xy[node]) for p in chosen[0]["points"]) > 300:
             raise ValueError("Address and road access need manual verification")
 
+    def barrier_cost(self, origin, edges):
+        # 0–1 BFS counts only intermediate barriers. No predecessor or track is stored.
+        costs, queue = {origin: 0}, deque([origin])
+        while queue:
+            node = queue.popleft()
+            cost = int(node != origin and node in self.blocked)
+            total = costs[node] + cost
+            for other in edges[node]:
+                if total < costs.get(other, math.inf):
+                    costs[other] = total
+                    if cost:
+                        queue.append(other)
+                    else:
+                        queue.appendleft(other)
+        return costs
+
     def obstruction(self, pair):
-        """Explain a failed search using reachability only. Never return an alternative route."""
+        return self.diagnosis(pair)["status"]
+
+    def diagnosis(self, pair):
+        """Identify field checks, without constructing a route through forbidden edges."""
         start, end = pair["nodes"]
         if start not in self.xy or end not in self.xy or start == end:
-            return "invalid_endpoints"
+            return {"status": "invalid_endpoints"}
         if {start, end} & (self.blocked - self.gates):
-            return "blocked_endpoint"
+            return {"status": "blocked_endpoint"}
         forward, reverse = defaultdict(set), defaultdict(set)
         for u, edges in self.edges.items():
             for v, *_ in edges:
@@ -256,29 +283,38 @@ class LocalGraph:
                 reverse[v].add(u)
         if (("depart_to" in pair and pair["depart_to"] not in forward[start]) or
                 ("arrive_from" in pair and pair["arrive_from"] not in reverse[end])):
-            return "missing_approach_edge"
+            return {"status": "missing_approach_edge"}
 
-        def reachable(undirected=False, barriers=True):
-            reached, stack = {start}, [start]
+        def weak_component(origin):
+            reached, stack = {origin}, [origin]
             while stack:
                 node = stack.pop()
-                if barriers and node != start and node in self.blocked:
-                    continue
-                neighbours = forward[node] | reverse[node] if undirected else forward[node]
+                neighbours = forward[node] | reverse[node]
                 for neighbour in neighbours - reached:
-                    if neighbour == end:
-                        return True
                     reached.add(neighbour)
                     stack.append(neighbour)
-            return False
+            return reached
 
-        if reachable():
-            return "check_turns_and_approaches"
-        if reachable(barriers=False):
-            return "barrier_cut"
-        if reachable(undirected=True, barriers=False):
-            return "directed_cut"
-        return "disconnected_filtered_graph"
+        left = self.barrier_cost(start, forward)
+        if left.get(end) == 0:
+            return {"status": "check_turns_and_approaches"}
+        if end in left:
+            # Ignore turns only for this lower bound, never for a matrix entry.
+            right = self.barrier_cost(end, reverse)
+            candidates = sorted(n for n in (left.keys() & right.keys() & self.blocked) - {start, end}
+                                if left[n] + 1 + right[n] == left[end])
+            return {"status": "barrier_cut", "minimum_barriers": left[end],
+                    "survey_barriers": [{"node": n, "type": self.barriers[n], "wgs84": self.xy[n]}
+                                        for n in candidates]}
+        component = weak_component(start)
+        if end in component:
+            return {"status": "directed_cut"}
+        other = weak_component(end)
+        def boundary(nodes):
+            return sorted(w for w, ids in self.quarantined.items() if ids & nodes and ids - nodes)
+        return {"status": "disconnected_filtered_graph",
+                "origin_component": {"size": len(component), "boundary_ways": boundary(component)},
+                "target_component": {"size": len(other), "boundary_ways": boundary(other)}}
 
     def route(self, pair):
         start, end = pair["nodes"]
@@ -390,11 +426,13 @@ def diagnose(config, source, address_source=None):
         try:
             graph.route(pair)
         except ValueError as exc:
-            code = graph.obstruction(pair) if isinstance(exc, NoDirectedPath) else "invalid_input_or_result"
-            rows.append({"id": pair["id"], "status": code, "reason": str(exc)})
+            details = graph.diagnosis(pair) if isinstance(exc, NoDirectedPath) else {"status": "invalid_input_or_result"}
+            rows.append({"id": pair["id"], "reason": str(exc), **details})
         else:
             rows.append({"id": pair["id"], "status": "found"})
-    return {"pairs": rows, "excluded": graph.warnings}
+    return {"pairs": rows, "excluded": graph.warnings, "incomplete": graph.incomplete,
+            "graph_timestamp": graph.timestamp, "routing": params,
+            "source": config["manifest"].get("source"), "license": config["manifest"].get("license")}
 
 
 if __name__ == "__main__":
