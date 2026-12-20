@@ -1,3 +1,4 @@
+import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTrace';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { localBackdrop } from './GeoMap';
@@ -175,18 +176,20 @@ it('показывает путь действующего объезда и н�
     expect(localBackdrop({ ...b, mogilev_populated: true })).toBe('/local-map/mogilev.json');
 });
 it('ограничивает импорт и не навязывает источники города', () => {
-    const view = renderToStaticMarkup(<Routes b={b} open={vi.fn()} manageLayer={vi.fn()} />);
+    const view = renderToStaticMarkup(<Routes b={b} open={vi.fn()} datasets={vi.fn()} />);
     expect(view).toContain('Карта');
     expect(view).not.toContain('Могил');
     expect(view).not.toContain('Импорт геоданных');
-    const catalog = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} manageLayer={vi.fn()} />);
+    expect(view).not.toContain('Геоданные</button>');
+    const catalog = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} datasets={vi.fn()} />);
     expect(catalog).toContain('Импорт геоданных');
+    expect(catalog).toContain('Геоданные</button>');
     expect(catalog).toContain('Источники и импорт');
     expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Отправления из источников');
 });
 
 it('держит поиск и команды в панелях, а кнопки строки за пределами номера варианта', () => {
-    const html = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} manageLayer={vi.fn()} />);
+    const html = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} datasets={vi.fn()} />);
     expect(html.match(/class="registry-bar no-print"/g)).toHaveLength(3);
     expect(html).toContain('<td data-label="Вариант">1</td>');
     expect(html).toContain('data-label="Операции" class="no-print"><div class="button-group"><button');
@@ -230,4 +233,42 @@ it('различает число маршрутов и направлений �
     expect(html).toContain('7 направлений');
     expect(html).toContain('Направления через остановку');
     expect(html).toContain('№1, №2, №3, №4, №5, №6');
+});
+
+it('сохраняет дорожные изгибы, разрывы и историю поворота при прохождении остановки', () => {
+    const graph: BusGraph = {
+        dates: ['2026-01-01T00:00:00Z'],
+        excluded: 0,
+        edges: [
+            [[0, 0], 0, [1]],
+            [[0, 0.001], 1, [2]],
+            [[0.001, 0.001], 3, []],
+            [[0.001, 0.001], 3, [4]],
+            [[0.002, 0.001], 4, []],
+        ],
+        matches: { а: [[0, [0, 0], 'a']], б: [[3, [0.001, 0.001], 'b']], в: [[4, [0.002, 0.001], 'c']] },
+    };
+    expect(validGraph(graph)).toBe(true);
+    const legs = trace(graph, ['А', 'Б', 'В']);
+    expect(legs).toHaveLength(1);
+    expect(legs[0].meters).toBe(222);
+    expect(legs[0].points).toEqual([
+        [0, 0],
+        [0, 0.001],
+        [0.001, 0.001],
+    ]);
+    expect(trace(graph, ['А', 'Пропуск', 'Б', 'В']).map((l) => l.index)).toEqual([2]);
+    expect(trace(graph, ['Б', 'А'])).toEqual([]);
+    expect(trace(graph, ['А', 'Б'], 200)).toEqual([]);
+    graph.matches.д = [[4, [0.0012, 0.001], 'd']];
+    graph.matches.е = [[4, [0.0016, 0.001], 'e']];
+    expect(trace(graph, ['Д', 'Е'])[0].meters).toBe(44);
+    expect(trace(graph, ['Е', 'Д'])).toEqual([]);
+    graph.edges[1][2] = [55];
+    expect(validGraph(graph)).toBe(false);
+});
+it('сопоставляет форматы названий, но оставляет разные номера и цвета маршрутов', () => {
+    expect(nameKey('ул. Королёва')).toBe(nameKey('Королева улица'));
+    expect(nameKey('Средняя Школа №13')).toBe(nameKey('СШ 13'));
+    expect(new Set(Array.from({ length: 44 }, (_, n) => lineColor(String(n + 1)))).size).toBe(44);
 });

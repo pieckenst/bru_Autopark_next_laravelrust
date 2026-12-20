@@ -318,7 +318,14 @@ export function UploadPanel({
     );
 }
 
-export function Datasets({ b, open, importSignal, initialLayer }: Tools & { initialLayer?: Layer }) {
+export function Datasets({
+    b,
+    open,
+    importSignal,
+    initialLayer,
+    networkMap,
+}: Tools & { initialLayer?: Layer; networkMap?: import('react').ReactNode }) {
+    const [showNetwork, setNetwork] = useState(false);
     const active = useRef<AbortController | null>(null);
     const [uploads, setUploads] = useState(b.uploads ?? []);
     useLayoutEffect(() => () => active.current?.abort(), [importSignal]);
@@ -417,7 +424,7 @@ export function Datasets({ b, open, importSignal, initialLayer }: Tools & { init
     return (
         <>
             <div className="row between heading">
-                <h1>Геоданные</h1>
+                <h2>Версии геоданных</h2>
                 <label className="row">
                     <Upload />
                     Загрузить версию
@@ -456,10 +463,16 @@ export function Datasets({ b, open, importSignal, initialLayer }: Tools & { init
             <div className="geo-registry">
                 <section className="panel">
                     <h2>Версии наборов</h2>
+                    {networkMap && (
+                        <button aria-pressed={showNetwork || !current} onClick={() => setNetwork(true)}>
+                            Карта сети на дату смены
+                        </button>
+                    )}
                     <select
                         aria-label="Тип набора"
                         value={filter}
                         onChange={(e) => {
+                            setNetwork(false);
                             choose(e.target.value as Layer | '');
                             select(undefined);
                         }}
@@ -476,8 +489,11 @@ export function Datasets({ b, open, importSignal, initialLayer }: Tools & { init
                         <button
                             className="geo-version"
                             key={x.id}
-                            aria-pressed={x.id === current?.id}
-                            onClick={() => select(x.id)}
+                            aria-pressed={!showNetwork && x.id === current?.id}
+                            onClick={() => {
+                                setNetwork(false);
+                                select(x.id);
+                            }}
                         >
                             <strong>{x.manifest.version}</strong>
                             <span>{layers[x.manifest.kind]}</span>
@@ -491,7 +507,12 @@ export function Datasets({ b, open, importSignal, initialLayer }: Tools & { init
                         </button>
                     ))}
                 </section>
-                {current ? (
+                {networkMap && (showNetwork || !current) ? (
+                    <div>
+                        {networkMap}
+                        {!current && <p>Для этого фильтра нет версий. Загрузи файл для проверки и публикации.</p>}
+                    </div>
+                ) : current ? (
                     <Inspection
                         key={current.id + current.state}
                         b={b}
@@ -512,7 +533,6 @@ export function Datasets({ b, open, importSignal, initialLayer }: Tools & { init
                     />
                 ) : (
                     <section className="panel">
-                        <GeoMap b={b} />
                         <h2>Порядок ввода в действие</h2>
                         <p>
                             Сначала загрузи платформы с кодами, направлениями и координатами. Проверь замечания и

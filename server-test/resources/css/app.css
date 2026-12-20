@@ -1309,7 +1309,7 @@ dialog {
 .map-form {
     margin-block: 10px;
 }
-.geo-map select {
+.geo-map .row > select {
     flex: 1 1 245px;
 }
 .geo-map .leaflet-control a {
@@ -2069,4 +2069,142 @@ dialog form[aria-busy='true'] button.primary {
     .network-panel td .sequence .row {
         justify-content: space-between;
     }
+}
+
+.map-wait {
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+.route-strip {
+    display: flex;
+    gap: 10px;
+    list-style: decimal inside;
+    overflow-x: auto;
+    padding: 10px 0;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+}
+.route-strip li {
+    flex: none;
+    max-width: 225px;
+    padding: 9px 14px;
+    background: var(--bg);
+    border-radius: 12px;
+    scroll-snap-align: start;
+}
+.route-strip li:is(:first-child, :last-child),
+.map-lookup button[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--green);
+}
+.map-lookup {
+    min-width: 0;
+    margin-block: 10px;
+}
+.map-hits > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-block: 6px;
+}
+.map-hits button:first-child {
+    flex: 1;
+    min-width: 0;
+    display: block;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.map-hits small {
+    display: block;
+}
+.map-lookup label {
+    flex: 1 1 190px;
+    min-width: 0;
+}
+.map-lookup select,
+.route-view select {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    text-overflow: ellipsis;
+}
+.map-lookup .registry-search {
+    flex: 1 1 230px;
+    min-width: 0;
+}
+@media (max-width: 760px) {
+    .map-lookup .row {
+        gap: 8px;
+    }
+    .map-lookup button {
+        flex-grow: 1;
+    }
+}
+
+.geo-map .candidate-check {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.55;
+}
+.geo-map .candidate-check input {
+    flex: 0 0 auto;
+}
+.map-hits {
+    max-height: 250px;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.map-hits > div {
+    flex-wrap: wrap;
+}
+.map-hits button:first-child {
+    flex-basis: 190px;
+}
+@media (max-width: 760px) {
+    .geo-map > .row.between {
+        justify-content: center;
+    }
+    .map-lookup .row > label {
+        flex-basis: 100%;
+    }
+    .geo-map .button-group {
+        flex-wrap: wrap;
+    }
+}
+
+.map-lookup > small {
+    display: block;
+    margin-top: 6px;
+}
+
+.trace-summary span {
+    display: inline-block;
+    vertical-align: middle;
+    border-radius: 4px;
+    width: 28px;
+    height: 6px;
+    margin-right: 8px;
+}
+.trace-legs {
+    max-height: 210px;
+    overflow: auto;
+    list-style: decimal inside;
+    padding-block: 8px;
+}
+.trace-legs li {
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
+}
+.geo-registry > div {
+    min-width: 0;
+}
+
+.trace-legs button {
+    min-height: 38px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

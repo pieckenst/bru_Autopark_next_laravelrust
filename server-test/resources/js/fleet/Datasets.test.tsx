@@ -1,3 +1,4 @@
+import { lookup, stopCandidates, directed, type Backdrop } from './MapLookup';
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -280,4 +281,90 @@ describe('Геоданные', () => {
         expect(render('catalog')).not.toContain('Утвердить и активировать');
         expect(render('catalog')).toContain('Проверить');
     });
+});
+
+it('сохраняет обе стороны улицы, не назначает платформу по дому и не смешивает номера зданий', () => {
+    const date = '2026-01-01T00:00:00Z';
+    const layer: Backdrop = {
+        timestamp: date,
+        roads: [
+            [
+                'primary',
+                'улица Северная',
+                [
+                    [1, 1],
+                    [2, 2],
+                ],
+            ],
+        ],
+        places: [
+            { id: 'node/1', kind: 'stop', name: 'Улица Северная', date, points: [[1, 1]] },
+            { id: 'node/2', kind: 'stop', name: 'Северная улица', date, points: [[2, 2]] },
+            {
+                id: 'way/3',
+                kind: 'building',
+                name: 'Северная 3',
+                date,
+                points: [
+                    [2, 3],
+                    [3, 4],
+                ],
+            },
+            {
+                id: 'way/4',
+                kind: 'building',
+                name: 'Северная 33',
+                date,
+                points: [
+                    [2, 3],
+                    [3, 4],
+                ],
+            },
+        ],
+    };
+    expect(lookup(layer, 'ул. Северная 3').map((x) => x.id)).toEqual(['way/3']);
+    expect(stopCandidates(layer, ['Северная', 'Северная 3', 'ул.']).map((x) => x.length)).toEqual([2, 0, 0]);
+    expect(lookup(layer, 'северная').filter((x) => x.kind === 'street')).toHaveLength(1);
+});
+
+it('не достраивает обратное направление и отклоняет несовместимую геометрию графа', () => {
+    const stamp = '2026-01-01T00:00:00Z';
+    const layer: Backdrop = {
+        timestamp: stamp,
+        roads: [
+            [
+                'primary',
+                '',
+                [
+                    [1, 1],
+                    [2, 2],
+                ],
+            ],
+        ],
+        routing: {
+            nodes: { 1: [1, 1], 2: [2, 2] },
+            labels: {},
+            objects: {},
+            graph: stamp,
+            profile: { speed_kmh: 20 },
+            links: [
+                {
+                    start: 1,
+                    end: 2,
+                    purpose: 'transfer',
+                    points: [
+                        [1, 1],
+                        [2, 2],
+                    ],
+                    meters: 100,
+                    seconds: 20,
+                },
+            ],
+        },
+    };
+    const r = parseBackdrop({ ...layer, source: 'OSM' }).routing!;
+    expect(directed(r, '1', '2')?.meters).toBe(100);
+    expect(directed(r, '2', '1')).toBeUndefined();
+    r.links[0].points?.reverse();
+    expect(() => parseBackdrop({ ...layer, source: 'OSM' })).toThrow();
 });

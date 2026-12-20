@@ -3,7 +3,7 @@ import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { GeoMap, type RouteLayer } from './GeoMap';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { type ReactNode, useState, useMemo, useEffect, useRef } from 'react';
 import { X, Plus, MapPin, Printer, Upload } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
@@ -63,13 +63,33 @@ export function mappedRoute(b: NetworkBoard, line: Variant) {
     const path = edition
         ? [line.path[0], ...edition.points.map((p) => p.stop), line.path[line.path.length - 1]]
         : line.path;
-    const route: RouteLayer = { line: line.id, path, platforms: active?.platforms, geometry: edition?.geometry };
+    const route: RouteLayer = {
+        line: line.id,
+        edition: edition?.id,
+        path,
+        platforms: active?.platforms,
+        geometry: edition?.geometry,
+    };
     return { edition, route, version: active?.version };
 }
 
-function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant; change: (id: number) => void }) {
+function RouteMap({
+    b,
+    selected,
+    change,
+    importRoute,
+}: {
+    b: NetworkBoard;
+    selected?: Variant;
+    change: (id: number) => void;
+    importRoute?: () => void;
+}) {
     const mapped = useMemo(() => selected && mappedRoute(b, selected), [b, selected]);
     const edition = mapped?.edition;
+    const overview = useMemo(
+        () => (!selected ? b.lines.map((x) => mappedRoute(b, x).route) : undefined),
+        [b, selected],
+    );
     const stopIndex = new Map(b.stops.map((x) => [x.id, x]));
     const located = mapped?.route.path.filter((id, i) => {
         const s = stopIndex.get(id);
@@ -83,7 +103,7 @@ function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant
             <label>
                 Направление на дату смены
                 <select value={selected?.id ?? 0} onChange={(e) => change(Number(e.target.value))}>
-                    <option value={0}>Все остановки и платформы</option>
+                    <option value={0}>Вся сеть · трассы, остановки и платформы</option>
                     {orderedVariants(b.lines).map((l) => (
                         <option key={l.id} value={l.id}>
                             {variantLabel(b, l)}
@@ -116,12 +136,18 @@ function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant
                         {edition?.duration_min != null ? edition.duration_min + ' мин' : 'Время движения не указано'}
                     </p>
                     <p role="status">
-                        Остановки с координатами · {located} из {mapped.route.path.length}
-                        {!mapped.route.geometry && ' · Геометрия трассы отсутствует. Остановки не соединяются прямыми.'}
+                        Координаты в реестре парка · {located} из {mapped.route.path.length}
+                        {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
                     </p>
-                    <details>
+                    {!mapped.route.geometry && importRoute && (
+                        <button onClick={importRoute}>
+                            <Upload />
+                            Импорт трассы
+                        </button>
+                    )}
+                    <details key={selected.id} open={!mapped.route.geometry}>
                         <summary>Порядок остановок</summary>
-                        <ol>
+                        <ol className="route-strip" tabIndex={0}>
                             {mapped.route.path.map((id, i) => (
                                 <li key={i}>{stop(b, id)}</li>
                             ))}
@@ -132,7 +158,7 @@ function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant
             {!selected && !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
                 <p role="status">В парке пока нет координат остановок.</p>
             )}
-            <GeoMap b={b} route={mapped?.route} />
+            <GeoMap b={b} route={mapped?.route} overview={overview} />
         </section>
     );
 }
@@ -236,16 +262,22 @@ function activeRegistry(b: NetworkBoard) {
 export function Routes({
     b,
     open,
-    manageLayer,
+    datasets,
 }: {
     b: NetworkBoard;
     open: Open;
-    manageLayer?: (layer: 'stops' | 'routes' | 'matrix') => void;
+    datasets?: (map: ReactNode, layer?: 'stops' | 'routes' | 'matrix') => ReactNode;
 }) {
     const [query, setQuery] = useState('');
-    const [view, setView] = useState<'registry' | 'map' | 'source'>(
+    const [view, setView] = useState<'registry' | 'map' | 'source' | 'datasets'>(
         !b.lines.length && b.network?.batches.length ? 'source' : 'registry',
     );
+    const [hint, hintLayer] = useState<{ board: NetworkBoard; layer?: 'stops' | 'routes' | 'matrix' }>();
+    function manageLayer(layer?: 'stops' | 'routes' | 'matrix') {
+        hintLayer({ board: b, layer });
+        setView('datasets');
+        window.scrollTo({ top: 0 });
+    }
     const [mapId, locate] = useState(0);
     const focusTarget = useRef<HTMLDivElement>(null);
     const [current, select] = useState<number>();
@@ -288,13 +320,27 @@ export function Routes({
                         {edit ? 'Источники и импорт' : 'Источники'}
                     </button>
                 )}
-                {edit && manageLayer && <button onClick={() => manageLayer('routes')}>Версии геоданных</button>}
+                {edit && datasets && (
+                    <button aria-pressed={view === 'datasets'} onClick={() => manageLayer()}>
+                        Геоданные
+                    </button>
+                )}
             </div>
-            {view === 'source' ? (
-                <Imports b={b} open={open} />
+            {view === 'datasets' && edit && datasets ? (
+                datasets(
+                    <RouteMap b={b} selected={b.lines.find((x) => x.id === mapId)} change={locate} />,
+                    hint?.board === b ? hint.layer : undefined,
+                )
+            ) : view === 'source' ? (
+                <Imports key={b.date} b={b} open={open} />
             ) : view === 'map' ? (
                 <div ref={focusTarget} tabIndex={-1}>
-                    <RouteMap b={b} selected={lines.find((x) => x.id === mapId)} change={locate} />
+                    <RouteMap
+                        b={b}
+                        importRoute={edit && datasets ? () => manageLayer('routes') : undefined}
+                        selected={b.lines.find((x) => x.id === mapId)}
+                        change={locate}
+                    />
                 </div>
             ) : (
                 <>
@@ -430,7 +476,7 @@ export function Routes({
                             search={setStopQuery}
                             pager={stationPage.navigation}
                         >
-                            {edit && manageLayer && (
+                            {edit && datasets && (
                                 <button onClick={() => manageLayer('stops')}>
                                     <Upload /> Импорт геоданных
                                 </button>
@@ -545,7 +591,7 @@ export function Routes({
                             search={findRoad}
                             pager={transfers.navigation}
                         >
-                            {edit && manageLayer && (
+                            {edit && datasets && (
                                 <button onClick={() => manageLayer('matrix')}>
                                     <Upload /> Импорт геоданных
                                 </button>

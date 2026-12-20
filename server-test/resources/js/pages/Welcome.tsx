@@ -116,7 +116,6 @@ const pages = [
     ['Назначения', Route, Planning],
     ['Автопарк', BusFront, Catalog],
     ['Маршруты', MapPin, Routes],
-    ['Геоданные', MapPin, Datasets],
     ['Расписания', CalendarClock, Schedules],
     ['Ремонт', Wrench, Workshop],
     ['Склад', Boxes, Stock],
@@ -138,7 +137,6 @@ function visible(b: Board | undefined, index: number) {
         Назначения: [],
         Автопарк: [],
         Маршруты: [],
-        Геоданные: ['catalog'],
         Расписания: [],
         Расчёты: ['finance', 'stock'],
         Отчёты: [],
@@ -155,7 +153,7 @@ function visible(b: Board | undefined, index: number) {
     return !allowed[name].length || allowed[name].some((permission) => can(b, permission));
 }
 const sectionGroups = [
-    ['Работа на линии', ['Смена', 'Назначения', 'Маршруты', 'Расписания', 'Геоданные']],
+    ['Работа на линии', ['Смена', 'Назначения', 'Маршруты', 'Расписания']],
     ['Обеспечение', ['Автопарк', 'Ремонт', 'Склад', 'Билеты', 'Расчёты']],
     ['Персонал', ['Сотрудники', 'Структура', 'Рабочее время']],
     ['Управление', ['Отчёты', 'Журнал', 'Пользователи', 'Мой профиль']],
@@ -306,12 +304,10 @@ function Console({ user }: { user: string }) {
         [loading, setLoading] = useState(true),
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
-    const [layer, selectLayer] = useState<'stops' | 'routes' | 'matrix'>();
     const generation = useRef(0);
     const shiftsByPark = useRef(new Map<number, number>());
     const reads = useRef<AbortController | null>(null);
     function navigate(index: number) {
-        selectLayer(undefined);
         setPage(index);
         window.scrollTo({ top: 0 });
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.shell main')?.focus({ preventScroll: true }));
@@ -326,7 +322,6 @@ function Console({ user }: { user: string }) {
         router.post('/logout');
     }
     async function load(id?: number, calculation?: number, mode: 'login' | 'pick' | 'enter' | 'refresh' = 'refresh') {
-        selectLayer(undefined);
         const n = ++generation.current;
         reads.current?.abort();
         const controller = new AbortController();
@@ -573,15 +568,21 @@ function Console({ user }: { user: string }) {
                     Panel === Schedules ||
                     Panel === Catalog) && <MogilevData b={b} open={open} profile={Panel === Profile} />}
                 <Panel
-                    key={Panel === Datasets ? context?.generation : b.id}
-                    initialLayer={layer}
-                    manageLayer={(value: 'stops' | 'routes' | 'matrix') => {
-                        if (can(b, 'catalog')) {
-                            window.scrollTo({ top: 0 });
-                            selectLayer(value);
-                            setPage(pages.findIndex(([title]) => title === 'Геоданные'));
-                        }
-                    }}
+                    key={Panel === Routes ? b.depot_id : b.id}
+                    datasets={
+                        can(b, 'catalog')
+                            ? (map: import('react').ReactNode, layer?: 'stops' | 'routes' | 'matrix') => (
+                                  <Datasets
+                                      key={context?.generation}
+                                      b={b}
+                                      open={open}
+                                      networkMap={map}
+                                      initialLayer={layer}
+                                      importSignal={context?.signal}
+                                  />
+                              )
+                            : undefined
+                    }
                     importSignal={context?.signal}
                     b={b}
                     open={open}
