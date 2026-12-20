@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { correctedVersion, parseBackdrop, arrowSegment } from './GeoMap';
-import { Datasets, type Dataset } from './Datasets';
+import { Datasets, UploadPanel, type Dataset } from './Datasets';
 import { uploadParts, readBundle, decodeSet, encodeSet, type Bundle } from './datasetFiles';
 import type { Board } from './model';
 const pack: Bundle = {
@@ -189,6 +189,21 @@ describe('Геоданные', () => {
             ).rejects.toMatchObject({ name: 'AbortError' });
             expect(send).toHaveBeenCalledTimes(1);
         }
+    });
+    it('скрывает подсказку о повторном выборе файла во время передачи', () => {
+        const panel = (busy: boolean, received = 1) =>
+            renderToStaticMarkup(
+                <UploadPanel
+                    upload={{ bundle: 'abc', received, total: 2 }}
+                    busy={busy}
+                    open={vi.fn()}
+                    assemble={vi.fn()}
+                />,
+            );
+        expect(panel(true)).toContain('принято 1 из 2');
+        expect(panel(true)).not.toContain('Выбери исходный файл');
+        expect(panel(false)).toContain('Выбери исходный файл');
+        expect(panel(false, 2)).not.toContain('Выбери исходный файл');
     });
     it('предлагает сборку только полного пакета', () => {
         const view = (received: number) =>

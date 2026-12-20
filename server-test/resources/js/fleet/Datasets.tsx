@@ -1,7 +1,7 @@
 import { GeoMap } from './GeoMap';
 import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { Upload, Download } from 'lucide-react';
-import { api, date, request, type Tools } from './model';
+import { api, date, request, type Board, type Tools } from './model';
 import {
     uploadParts,
     layers,
@@ -277,6 +277,47 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
     );
 }
 
+export function UploadPanel({
+    upload: { bundle, total, received },
+    busy,
+    assemble,
+    open,
+}: {
+    upload: NonNullable<Board['uploads']>[number];
+    busy: boolean;
+    assemble: (bundle: string, label: string) => void;
+    open: Tools['open'];
+}) {
+    return (
+        <section className="panel">
+            <h2>
+                Пакет {bundle.slice(0, 12)} · принято {received} из {total}
+            </h2>
+            {!busy && received < total && <p>Выбери исходный файл повторно для передачи недостающих частей.</p>}
+            <div className="row">
+                {received === total && (
+                    <button disabled={busy} onClick={() => assemble(bundle, bundle.slice(0, 12))}>
+                        Собрать версию
+                    </button>
+                )}
+                <button
+                    disabled={busy}
+                    onClick={() =>
+                        open(
+                            'Отказаться от пакета',
+                            { type: 'dataset', change: { action: 'discard', bundle } },
+                            [],
+                            'Удалить несобранные части пакета ' + bundle.slice(0, 12) + '?',
+                        )
+                    }
+                >
+                    Отказаться от пакета
+                </button>
+            </div>
+        </section>
+    );
+}
+
 export function Datasets({ b, open, importSignal }: Tools) {
     const active = useRef<AbortController | null>(null);
     const [uploads, setUploads] = useState(b.uploads ?? []);
@@ -397,33 +438,8 @@ export function Datasets({ b, open, importSignal }: Tools) {
                 JSON, GeoJSON или CSV с манифестом · до 24 МБ с передачей частями. Утверждение и восстановление доступны
                 администратору.
             </p>
-            {uploads.map(({ bundle, total, received }) => (
-                <section className="panel" key={bundle}>
-                    <h2>
-                        Пакет {bundle.slice(0, 12)} · принято {received} из {total}
-                    </h2>
-                    {received < total && <p>Выбери исходный файл повторно для передачи недостающих частей.</p>}
-                    <div className="row">
-                        {received === total && (
-                            <button disabled={!!progress} onClick={() => assemble(bundle, bundle.slice(0, 12))}>
-                                Собрать версию
-                            </button>
-                        )}
-                        <button
-                            disabled={!!progress}
-                            onClick={() =>
-                                open(
-                                    'Отказаться от пакета',
-                                    { type: 'dataset', change: { action: 'discard', bundle } },
-                                    [],
-                                    'Удалить несобранные части пакета ' + bundle.slice(0, 12) + '?',
-                                )
-                            }
-                        >
-                            Отказаться от пакета
-                        </button>
-                    </div>
-                </section>
+            {uploads.map((row) => (
+                <UploadPanel key={row.bundle} upload={row} busy={!!progress} assemble={assemble} open={open} />
             ))}
             {pending && (
                 <div className="panel">
