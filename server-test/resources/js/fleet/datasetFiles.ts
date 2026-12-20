@@ -192,10 +192,17 @@ export async function readBundle(file: Pick<File, 'size' | 'text'>, signal: Abor
     return decodeSet(text);
 }
 
+export type UploadStatus = { total: number | null; dataset: number | null; parts: Record<string, string> };
+type Resume = {
+    inspect: (bundle: string) => Promise<UploadStatus>;
+    progress: (bundle: string, total: number, received: number) => void;
+};
+
 export async function uploadParts(
     pack: Bundle,
     send: (part: { bundle: string; part: number; total: number; chunk: string; signature: string }) => Promise<void>,
     signal?: AbortSignal,
+    resume?: Resume,
 ) {
     if (!globalThis.crypto?.subtle)
         throw new Error('Для проверки контрольной суммы открой систему по HTTPS или на локальном компьютере.');
@@ -205,13 +212,30 @@ export async function uploadParts(
     const total = Math.ceil(bytes.length / size);
     if (total > 48) throw new Error('Пакет превышает 24 МБ после преобразования в JSON.');
     const bundle = await checksumOf(text);
+    signal?.throwIfAborted();
+    const status = await resume?.inspect(bundle);
+    signal?.throwIfAborted();
+    if (status?.dataset != null) return bundle;
+    if (status?.total != null && status.total !== total)
+        throw new Error('Число частей отличается. Откажись от прежней загрузки перед изменением разбивки.');
+    const saved = status?.parts ?? {};
+    let received = Object.keys(saved).length;
+    resume?.progress(bundle, total, received);
     const decoder = new TextDecoder('utf-8', { fatal: true });
     for (let i = 0; i < total; i++) {
         const chunk = decoder.decode(bytes.subarray(i * size, (i + 1) * size), { stream: i < total - 1 });
         const signature = await checksumOf(chunk);
         signal?.throwIfAborted();
-        await send({ bundle, part: i + 1, total, chunk, signature });
+        const part = i + 1;
+        if (Object.hasOwn(saved, part)) {
+            if (saved[part] !== signature)
+                throw new Error('Контрольная сумма принятой части ' + part + ' отличается. Проверь файл и разбивку.');
+            continue;
+        }
+        await send({ bundle, part, total, chunk, signature });
         signal?.throwIfAborted();
+        received++;
+        resume?.progress(bundle, total, received);
     }
     return bundle;
 }

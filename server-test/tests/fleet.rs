@@ -3592,6 +3592,17 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
         parts.push(chunk);
         tail = rest;
     }
+    let status_path = format!("/api/v1/shifts/{}/uploads/{bundle}", c.sid);
+    let mut receipts = json!({});
+    let other = User::factory().create().await?;
+    let uid = other.id as i64;
+    let sid = c.sid;
+    app.get(&status_path).acting_as(&other).await.assert_status(404);
+    db::query!(
+        "INSERT INTO depot_access(depot_id,user_id,role) SELECT depot_id,{uid},'admin' FROM shifts WHERE id={sid}"
+    )
+    .insert()
+    .await?;
     for (i, chunk) in parts.iter().enumerate().rev() {
         let item = json!({"type":"dataset","change":{"action":"upload","bundle":bundle,"total":parts.len(),"part":i+1,"chunk":chunk,"signature":digest(chunk).await}});
         if i == 1 {
@@ -3601,6 +3612,15 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
         }
         c.ok(item.clone()).await;
         c.ok(item).await;
+        receipts[(i + 1).to_string()] = json!(digest(chunk).await);
+        assert_eq!(
+            app.get(&status_path).acting_as(&c.user).await.json(),
+            json!({"parts":receipts,"total":parts.len(),"dataset":null})
+        );
+        assert_eq!(
+            app.get(&status_path).acting_as(&other).await.json(),
+            json!({"parts":{},"total":null,"dataset":null})
+        );
         if i > 0 {
             c.post(complete.clone(), 422).await;
             assert_eq!(
@@ -3611,6 +3631,10 @@ async fn large_geodata_upload_is_order_independent_atomic_and_repeatable(app: Ap
     }
     let id = c.ok(complete.clone()).await["dataset"].as_i64().unwrap();
     assert_eq!(c.ok(complete).await["dataset"], id);
+    assert_eq!(
+        app.get(&status_path).acting_as(&c.user).await.json(),
+        json!({"parts":{},"total":parts.len(),"dataset":id})
+    );
     let mut again = json!({"type":"dataset","change":{"action":"upload","bundle":bundle,"total":parts.len(),"part":1,"chunk":parts[0],"signature":digest(parts[0]).await}});
     c.ok(again.clone()).await;
     again["change"]["total"] = json!(parts.len() + 1);
@@ -3661,6 +3685,11 @@ async fn expired_parts_are_revalidated_even_for_an_old_key(app: Application) -> 
         .update()
         .await?;
     assert_eq!(c.board().await["uploads"], json!([]));
+    let status_path = format!("/api/v1/shifts/{}/uploads/{bundle}", c.sid);
+    assert_eq!(
+        app.get(&status_path).acting_as(&c.user).await.json(),
+        json!({"parts":{},"total":null,"dataset":null})
+    );
     c.post(done.clone(), 422).await;
     let retry = json!({"key":key.to_string(),"revision":c.rev,"command":part});
     let path = format!("/api/v1/shifts/{}/operations", c.sid);

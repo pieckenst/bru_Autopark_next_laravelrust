@@ -81,6 +81,58 @@ describe('Геоданные', () => {
         expect(digest).toBe(createHash('sha256').update(JSON.stringify(big), 'utf8').digest('hex'));
         expect(JSON.parse(parts.join(''))).toEqual(big);
     });
+    it('принимает части вне очереди, пропускает только совпадающие суммы и сохраняет прогресс при сбое', async () => {
+        const big = { ...pack, features: [{ id: 'a', note: '🚍'.repeat(375000) }] };
+        const parts: Record<string, string> = {};
+        const digest = await uploadParts(big, async (p) => {
+            parts[p.part] = p.signature;
+        });
+        const progress = vi.fn();
+        const inspect = vi.fn(async () => ({ dataset: null, total: 4, parts: { 2: parts[2], 4: parts[4] } }));
+        const sent: number[] = [];
+        await expect(
+            uploadParts(
+                big,
+                async (p) => {
+                    sent.push(p.part);
+                    if (p.part === 3) throw new Error('Обрыв');
+                },
+                undefined,
+                { inspect, progress },
+            ),
+        ).rejects.toThrow('Обрыв');
+        expect(inspect).toHaveBeenCalledWith(digest);
+        expect(sent).toEqual([1, 3]);
+        expect(progress.mock.calls).toEqual([
+            [digest, 4, 2],
+            [digest, 4, 3],
+        ]);
+        const send = vi.fn(async () => {});
+        await uploadParts(big, send, undefined, {
+            inspect: async () => ({ dataset: null, total: 4, parts }),
+            progress,
+        });
+        await uploadParts(big, send, undefined, {
+            inspect: async () => ({ dataset: 8, total: 4, parts: {} }),
+            progress,
+        });
+        expect(send).not.toHaveBeenCalled();
+        for (const status of [
+            { total: 4, parts: { 1: 'wrong' } },
+            { total: 3, parts },
+        ]) {
+            await expect(
+                uploadParts(big, send, undefined, { inspect: async () => ({ ...status, dataset: null }), progress }),
+            ).rejects.toThrow();
+        }
+        expect(send).not.toHaveBeenCalled();
+        await uploadParts(big, send, undefined, {
+            inspect: async () => ({ dataset: null, total: null, parts: {} }),
+            progress,
+        });
+        expect(send).toHaveBeenCalledTimes(4);
+    });
+
     it('создаёт отдельную оценочную версию при уточнении одной платформы', () => {
         const original: Bundle = { ...pack, manifest: { ...pack.manifest, quality: 'verified' } };
         const before = structuredClone(original);

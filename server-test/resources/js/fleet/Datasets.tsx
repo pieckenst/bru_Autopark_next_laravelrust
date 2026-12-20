@@ -7,6 +7,7 @@ import {
     layers,
     readBundle,
     exportSet,
+    type UploadStatus,
     type Bundle,
     type Feature,
     type Layer,
@@ -318,14 +319,16 @@ export function Datasets({ b, open, importSignal }: Tools) {
                         },
                         signal,
                     );
-                    signal.throwIfAborted();
-                    if (part.part === part.total)
-                        setUploads((rows) => [
-                            ...rows.filter((x) => x.bundle !== part.bundle),
-                            { bundle: part.bundle, received: part.total, total: part.total },
-                        ]);
                 },
                 signal,
+                {
+                    inspect: (key) => request<UploadStatus>(api + '/' + b.id + '/uploads/' + key, undefined, signal),
+                    progress: (key, total, received) =>
+                        setUploads((rows) => {
+                            const other = rows.filter((x) => x.bundle !== key);
+                            return received ? [...other, { bundle: key, received, total }] : other;
+                        }),
+                },
             );
             if (signal.aborted) return;
             prepare(undefined);
