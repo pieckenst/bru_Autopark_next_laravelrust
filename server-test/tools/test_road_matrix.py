@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from map_context import reference, connections, backdrop
+from route_preview import projection, topology
 from road_matrix import LocalGraph, build, diagnose, write_json_atomic
 
 
@@ -16,6 +18,62 @@ class RoutingTests(unittest.TestCase):
 
     def write(self, data):
         self.file.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_preview_keeps_right_side_and_blocks_located_incomplete_turn(self):
+        a, b = [0, 0], [0.001, 0]
+        self.assertIsNotNone(projection([0.0005, -0.0001], a, b))
+        self.assertIsNone(projection([0.0005, -0.0001], b, a))
+        items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 0} for n in range(1, 5)]
+        items.append({"type": "way", "id": 9, "nodes": [1, 2, 3, 4], "tags": {"highway": "primary"}})
+        items.append({"type": "relation", "id": 12, "tags": {"type": "restriction", "restriction": "no_u_turn"},
+                      "members": [{"role": "via", "type": "node", "ref": 3}]})
+        graph = LocalGraph({"elements": items}, {"speed_kmh": 20})
+        self.assertIn(3, graph.closed)
+        self.assertEqual(graph.warnings[0]["nodes"], [3])
+        stops = [{"kind": "stop", "points": [[0.0015, -0.0001]], "id": "node/55", "name": "Площадь"}]
+        table = topology(graph, stops)
+        self.assertEqual(table["matches"]["площадь"][0][2], "node/55")
+        self.assertEqual(table["edges"][0][2], [])
+        items[-1]["members"] = []
+        with self.assertRaisesRegex(ValueError, "Cannot locate"):
+            LocalGraph({"elements": items}, {"speed_kmh": 20})
+
+    def test_external_relation_keeps_gaps_and_unambiguous_lookup_ids(self):
+        items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53,
+                  "tags": {"name": "Площадь", "highway": "bus_stop"}} for n in range(1, 5)]
+        items.extend({"type": "way", "id": i, "nodes": [i, i + 1], "tags": {"highway": "primary"}}
+                     for i in (1, 3))
+        items.append({"type": "relation", "id": 8, "tags": {"route": "bus", "name": "А — Б", "ref": "1"},
+                      "members": [{"type": "way", "ref": i, "role": ""} for i in (1, 3)]})
+        data = {"osm3s": {"timestamp_osm_base": "2026-01-01T00:00:00Z"}, "elements": items}
+        places, routes = reference(data)
+        self.assertEqual(len({p["id"] for p in places}), 4)
+        self.assertEqual(routes[0]["gaps"], 1)
+        self.assertEqual(len(routes[0]["segments"]), 2)
+        self.write(data)
+        self.assertEqual(len(backdrop(self.file, [self.file])["roads"]), 2)
+        items.pop(0)
+        with self.assertRaisesRegex(ValueError, "coordinates"):
+            reference(data)
+
+    def test_preview_uses_bus_paths_only_and_keeps_unavailable_direction(self):
+        items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53} for n in (1, 2, 3)]
+        items.append({"type": "way", "id": 4, "nodes": [1, 2, 3],
+                      "tags": {"oneway": "yes", "highway": "primary"}})
+        self.write({"osm3s": {"timestamp_osm_base": "2026-01-01T00:00:00Z"}, "elements": items})
+        config = {"manifest": {"kind": "matrix", "routing": {
+            "provider": "osm-local", "profile": "bus", "speed_kmh": 20}},
+            "pairs": [{"nodes": [1, 3], "id": "private-key"}, {"nodes": [3, 1]}]}
+        result = connections(config, self.file, None)
+        direct, reverse = result["links"]
+        self.assertNotIn("private-key", json.dumps(result))
+        self.assertEqual(len(direct["points"]), 3)
+        self.assertGreater(direct["meters"], 0)
+        self.assertIn("reason", reverse)
+        self.assertNotIn("meters", reverse)
+        config["pairs"].append({"nodes": [1, 3]})
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            connections(config, self.file, None)
 
     def test_wrong_arrival_can_continue_around_loop_but_not_through_gate(self):
         items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53} for n in range(4)]

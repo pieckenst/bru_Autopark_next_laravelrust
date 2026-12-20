@@ -112,7 +112,7 @@ class LocalGraph:
     """Directed OSM segments, no implicit U-turns or gap filling."""
 
     def __init__(self, path, parameters, address_source=None):
-        data = read(path)
+        data = path if isinstance(path, dict) else read(path)
         self.addresses = address_index(read(address_source) if address_source and address_source != path else data)
         if data.get("remark") or not 0 < parameters["speed_kmh"] <= 120:
             raise ValueError("Incomplete graph or invalid model speed")
@@ -188,7 +188,13 @@ class LocalGraph:
         refs = {m["ref"] for m in members if m["type"] == "way"}
         def exclude(reason):
             if not refs:
-                raise ValueError("Cannot locate a damaged bus restriction")
+                nodes = {m["ref"] for m in via if m["type"] == "node"}
+                if not nodes or not nodes.issubset(self.xy):
+                    raise ValueError("Cannot locate a damaged bus restriction")
+                # A located but incomplete turn cannot be interpreted as permission.
+                self.closed.update(nodes)
+                self.warnings.append({"relation": relation.get("id"), "reason": reason, "nodes": sorted(nodes)})
+                return
             self.excluded_ways.update(refs)
             self.warnings.append({"relation": relation.get("id"), "reason": reason, "ways": sorted(refs)})
         if not via or not incoming or not outgoing or not all(ways.get(w) for w in refs):
@@ -316,6 +322,18 @@ class LocalGraph:
                 "origin_component": {"size": len(component), "boundary_ways": boundary(component)},
                 "target_component": {"size": len(other), "boundary_ways": boundary(other)}}
 
+    def steps(self, state):
+        """Legal continuations shared by deadhead routing and passenger trace previews."""
+        node, previous, incoming, pending = state
+        only = self.only.get((node, incoming))
+        forbidden = self.denied.get((node, incoming), ())
+        for dest, way, length, duration in self.edges.get(node, ()):
+            if dest == previous or (only is not None and way not in only) or way in forbidden:
+                continue
+            suffix = self.advance(pending, node, incoming, way)
+            if suffix is not None:
+                yield (dest, node, way, suffix), length, duration
+
     def route(self, pair, *, closed_edge=None):
         start, end = pair["nodes"]
         if start == end or start not in self.xy or end not in self.xy:
@@ -345,19 +363,12 @@ class LocalGraph:
                 return result
             if node != start and node in self.blocked:
                 continue
-            only = self.only.get((node, incoming))
-            forbidden = self.denied.get((node, incoming), ())
-            for dest, way, length, duration in self.edges[node]:
-                if closed_edge == (node, dest):
-                    continue
-                if dest == previous or dest == start or (only is not None and way not in only) or way in forbidden:
+            for nxt, length, duration in self.steps(state):
+                dest = nxt[0]
+                if closed_edge == (node, dest) or dest == start:
                     continue
                 if node == start and dest != pair.get("depart_to", dest):
                     continue
-                suffix = self.advance(pending, node, incoming, way)
-                if suffix is None:
-                    continue
-                nxt = dest, node, way, suffix
                 total = metres + length
                 if total < best.get(nxt, math.inf):
                     best[nxt], parent[nxt] = total, state
