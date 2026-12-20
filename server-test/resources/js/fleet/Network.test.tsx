@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
+import { localBackdrop } from './GeoMap';
+import { mappedRoute, addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
 import { readGeography, RouteShape } from './Geography';
 import type { Board, Trip } from './model';
 
@@ -143,4 +144,42 @@ describe('Route register and timetables', () => {
         expect(renderToStaticMarkup(<Schedules b={editor} open={vi.fn()} />)).toContain('Рейс</button>');
         expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Рейс</button>');
     });
+});
+
+it('показывает путь действующего объезда и не берёт геометрию архивной версии', () => {
+    const line = lines[0];
+    const edition = {
+        line_id: line.id,
+        starts: '2026-12-01',
+        ends: '2026-12-31',
+        detour: true,
+        reason: 'Объезд',
+        meters: 9000,
+        points: [],
+    };
+    const network = {
+        batches: [],
+        editions: [
+            { ...edition, id: 51, geometry: { type: 'LineString' as const, coordinates: [] } },
+            { ...edition, id: 52 },
+        ],
+        effective: { [line.id]: { edition: 52, platforms: ['c', 'a'], version: 'r2' } },
+    };
+    const view = mappedRoute({ ...b, network }, line);
+    expect(view.route.path).toEqual([3, 1]);
+    expect(view.route.platforms).toEqual(['c', 'a']);
+    expect(view.route.geometry).toBeUndefined();
+    expect(mappedRoute({ ...b, network: { ...network, effective: {} } }, line).route.path).toEqual([3, 2, 1]);
+    expect(localBackdrop({ ...b, depot_id: 27, network })).toBe('/local-map/depot-27.json');
+    expect(localBackdrop({ ...b, mogilev_populated: true })).toBe('/local-map/mogilev.json');
+});
+it('ограничивает импорт и не навязывает источники города', () => {
+    const view = renderToStaticMarkup(<Routes b={b} open={vi.fn()} manageLayer={vi.fn()} />);
+    expect(view).toContain('Карта');
+    expect(view).not.toContain('Могил');
+    expect(view).not.toContain('Импорт геоданных');
+    const catalog = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} manageLayer={vi.fn()} />);
+    expect(catalog).toContain('Импорт геоданных');
+    expect(catalog).toContain('Источники и импорт');
+    expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Отправления из источников');
 });

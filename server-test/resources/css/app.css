@@ -1373,39 +1373,185 @@ dialog {
 .member-line small {
     display: block;
 }
-.pager {
-    margin-top: 14px;
-    justify-content: flex-end;
-    font-variant-numeric: tabular-nums;
+
+/* Материальные элементы управления сохраняют одинаковый ритм при переносе. */
+:root {
+    --action-gap: 10px;
 }
-.pager label {
+.row {
+    min-width: 0;
+    max-width: 100%;
+    gap: var(--action-gap);
+}
+.row > :is(label, .row) {
+    min-width: 0;
+    max-width: 100%;
+}
+.button-group,
+.row:has(> button + button):not(.between, .heading, .pager),
+dialog .row.end {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--action-gap);
+}
+.button-group > button,
+.pager > button,
+td .row > button {
+    min-height: 36px;
+    text-align: center;
+    white-space: normal;
+}
+.action-heading {
+    text-align: center;
+}
+.button-group {
+    margin-inline: auto;
+}
+td .button-group {
+    min-width: 224px;
+}
+:is(td, article, .panel, p, details) > button + button {
+    margin: 4px 0 4px var(--action-gap);
+}
+.dialog-actions,
+dialog .row.end {
+    padding-block: 6px;
+}
+dialog .row.end button {
+    flex: 1;
+    max-width: 220px;
+    min-height: 42px;
+}
+.pager {
+    width: 100%;
+    justify-content: center;
     align-items: center;
     gap: 8px;
-    margin-right: auto;
+    margin: 10px auto 16px;
+    padding: 8px 0;
+    border-block: 1px solid var(--border);
+}
+.pager label {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin-right: 8px;
 }
 .pager select {
     width: auto;
+    padding: 7px 10px;
+    min-height: 36px;
 }
-@media (max-width: 760px) {
+.pager button {
+    width: 36px;
+    padding: 0;
+    flex-shrink: 0;
+}
+.pager small {
+    min-width: 94px;
+    text-align: center;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.schedule-filters {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    max-width: 100%;
+    width: min(100%, 660px);
+    min-width: 0;
+}
+.schedule-filters select {
+    width: 100%;
+    text-overflow: ellipsis;
+}
+.subtabs {
+    justify-content: safe center;
+    gap: var(--action-gap);
+    flex-wrap: wrap;
+}
+.subtabs button {
+    min-height: 38px;
+    white-space: normal;
+    text-align: center;
+    background: var(--surface);
+    border-color: var(--border);
+}
+.route-view select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+.route-view h2 {
+    margin-top: 16px;
+}
+.route-view details {
+    margin-bottom: 16px;
+}
+@media screen and (max-width: 760px) {
     .pager {
-        gap: 5px;
+        gap: 8px;
         justify-content: center;
-    }
-    .pager small {
-        flex-basis: 100%;
-        text-align: center;
-        order: -1;
     }
     .pager label {
         flex-basis: 100%;
         justify-content: center;
-        order: -2;
+        margin: 0;
     }
-    .pager button {
-        padding: 8px;
+    .pager small {
+        min-width: 72px;
     }
     .registry-search {
+        width: 100%;
+    }
+    .panel:not(.report) tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+    }
+    .panel:not(.report) td[data-label='Операции'] {
+        grid-column: 1/-1;
+    }
+    .panel:not(.report) td[data-label='Направление'] {
+        grid-column: span 2;
+    }
+    td .button-group {
+        min-width: 0;
+    }
+    .button-group button {
+        padding: 8px 12px;
+    }
+    .schedule-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .subtabs {
+        gap: 8px;
+    }
+    .subtabs button {
+        flex: 1 1 43%;
+        padding: 8px;
+        min-width: 125px;
+    }
+    .panel .row:not(.between),
+    .heading > .row {
+        justify-content: center;
+    }
+    .panel button:not(.icon),
+    .heading button:not(.icon) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        min-height: 38px;
+    }
+    .heading:has(> .row) > .row {
+        width: 100%;
+    }
+    .panel .row:has(> .registry-search) {
+        width: 100%;
+    }
+    .panel .row.between:has(> .registry-search) {
+        justify-content: center;
+    }
+    .panel .row.between:has(> .registry-search) > h2 {
         width: 100%;
     }
 }

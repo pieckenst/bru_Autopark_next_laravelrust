@@ -160,6 +160,7 @@ function Console({ user }: { user: string }) {
         [loading, setLoading] = useState(true),
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
+    const [layer, selectLayer] = useState<'stops' | 'routes' | 'matrix'>();
     const generation = useRef(0);
     const imports = useRef<AbortController | null>(null);
     const [context, setContext] = useState<{ generation: number; signal: AbortSignal }>();
@@ -176,6 +177,7 @@ function Console({ user }: { user: string }) {
         setLoading(true);
         setError('');
         if (mode !== 'refresh') {
+            selectLayer(undefined);
             setBoard(undefined);
             setNotice('');
         }
@@ -300,7 +302,10 @@ function Console({ user }: { user: string }) {
                                     key={name}
                                     data-group={name === 'Сотрудники' || name === 'Пользователи' ? true : undefined}
                                     aria-current={page === i ? 'page' : undefined}
-                                    onClick={() => setPage(i)}
+                                    onClick={() => {
+                                        selectLayer(undefined);
+                                        setPage(i);
+                                    }}
                                 >
                                     <Icon />
                                     {name}
@@ -394,6 +399,13 @@ function Console({ user }: { user: string }) {
                 <MogilevData b={b} open={open} profile={Panel === Profile} />
                 <Panel
                     key={Panel === Datasets ? context?.generation : b.id}
+                    initialLayer={layer}
+                    manageLayer={(value: 'stops' | 'routes' | 'matrix') => {
+                        if (can(b, 'catalog')) {
+                            selectLayer(value);
+                            setPage(pages.findIndex(([title]) => title === 'Геоданные'));
+                        }
+                    }}
                     importSignal={context?.signal}
                     b={b}
                     open={open}

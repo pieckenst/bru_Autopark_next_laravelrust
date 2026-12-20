@@ -102,7 +102,13 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             'timetable',timetable_register(s.depot_id),
             'cards',ARRAY(SELECT details FROM vehicle_cards WHERE depot_id=s.depot_id
                 AND a.permissions && ARRAY['catalog','mechanic','dispatcher','finance'] ORDER BY bus_id),
-            'network',network_register(s.depot_id),
+            'network',network_register(s.depot_id) || jsonb_build_object('effective',
+                coalesce((SELECT jsonb_object_agg(l.id,jsonb_build_object(
+                    'edition',e.id,'platforms',o.body->'path','version',g.manifest->>'version'))
+                FROM lines l CROSS JOIN LATERAL route_edition(l.id,s.service_date) e
+                LEFT JOIN geo_objects o ON o.id=e.geo_object AND o.depot_id=l.depot_id
+                LEFT JOIN geo_sets g ON g.id=e.geo_set AND g.depot_id=l.depot_id
+                WHERE l.depot_id=s.depot_id AND e.id IS NOT NULL),jsonb_build_object())),
             'ledger',ledger_register(s.id,{uid}),
             'shared_accounts',ARRAY(SELECT x.user_id FROM depot_access x
                 WHERE x.depot_id=s.depot_id AND a.role='admin' AND EXISTS(

@@ -45,7 +45,11 @@ type Batch = Omit<Pack, 'schema' | 'routes'> & {
     published: Record<string, number>;
     fingerprint: string;
 };
-export type NetworkData = { editions: Edition[]; batches: Batch[] };
+export type NetworkData = {
+    editions: Edition[];
+    batches: Batch[];
+    effective?: Record<number, { edition: number; platforms: string[] | null; version: string | null }>;
+};
 type Stop = Board['stops'][number];
 type Line = Board['lines'][number];
 type Register = Pick<Board, 'stops' | 'role'> & {
@@ -257,7 +261,8 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
     useEffect(() => {
         if (!depot || !batchId) return;
         let current = true;
-        request<Direction[]>('/api/v1/depots/' + depot + '/network-imports/' + batchId)
+        const controller = new AbortController();
+        request<Direction[]>('/api/v1/depots/' + depot + '/network-imports/' + batchId, undefined, controller.signal)
             .then((routes) => {
                 if (current) show({ depot, id: batchId, routes });
             })
@@ -266,6 +271,7 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
             });
         return () => {
             current = false;
+            controller.abort();
         };
     }, [depot, batchId, attempt]);
     const loaded = source && source.depot === depot && source.id === batchId ? source : undefined;
@@ -284,15 +290,13 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
     }
     if (passenger && b.date)
         return <PassengerSchedule data={passenger} initialQuery={q} day={b.date} back={() => display(undefined)} />;
-    async function read(file?: File) {
+    async function read(file: File) {
         const seq = ++readSeq.current;
         warn('');
         preview(undefined);
         try {
-            if (file && file.size > 500000) throw Error('Файл превышает 500 КБ.');
-            const raw = file
-                ? await file.text()
-                : (await import('../../../database/data/mogilev-20261217.json?raw')).default;
+            if (file.size > 500000) throw Error('Файл превышает 500 КБ.');
+            const raw = await file.text();
             if (seq !== readSeq.current) return;
             const data = parsePack(raw);
             if (batches.some((i) => i.version === data.version)) throw Error('Эта версия уже загружена.');
@@ -307,12 +311,11 @@ export function Imports({ b, open, readOnly = false }: Props & { readOnly?: bool
     return (
         <section className="panel">
             <div className="row between">
-                <h2>{pending ? 'Проверка импорта' : 'Маршруты Могилёва'}</h2>
+                <h2>{pending ? 'Проверка импорта' : 'Версии маршрутной сети'}</h2>
                 {!readOnly && can(b, 'catalog') && (
                     <>
-                        <button onClick={() => void read()}>Загрузить снимок 17.12.2026</button>
                         <label>
-                            Свой пакет JSON
+                            Импорт из JSON
                             <input
                                 type="file"
                                 accept=".json"

@@ -318,7 +318,7 @@ export function UploadPanel({
     );
 }
 
-export function Datasets({ b, open, importSignal }: Tools) {
+export function Datasets({ b, open, importSignal, initialLayer }: Tools & { initialLayer?: Layer }) {
     const active = useRef<AbortController | null>(null);
     const [uploads, setUploads] = useState(b.uploads ?? []);
     useLayoutEffect(() => () => active.current?.abort(), [importSignal]);
@@ -336,7 +336,7 @@ export function Datasets({ b, open, importSignal }: Tools) {
             label + ' · При сборке проверяются все части и общая контрольная сумма. Публикация выполняется отдельно.',
         );
     }
-    const [filter, choose] = useState<Layer | ''>('');
+    const [filter, choose] = useState<Layer | ''>(initialLayer ?? '');
     const [id, select] = useState<number>();
     const [error, warn] = useState('');
     const [pending, prepare] = useState<Bundle>();

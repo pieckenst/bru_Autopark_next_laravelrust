@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Search, X } from 'lucide-react';
+import { Search, X, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export function matches(query: string, ...values: unknown[]) {
     const normalize = (v: string) => v.toLocaleLowerCase('ru').replaceAll('ё', 'е');
@@ -77,16 +77,26 @@ export function usePage<T>(items: T[], filter: string, size = 30) {
                     aria-label="Первая страница"
                     onClick={() => move({ filter, index: 0 })}
                 >
-                    «
+                    <ChevronFirst />
                 </button>
-                <button type="button" disabled={!index} onClick={() => move({ filter, index: index - 1 })}>
-                    Назад
+                <button
+                    type="button"
+                    aria-label="Назад"
+                    disabled={!index}
+                    onClick={() => move({ filter, index: index - 1 })}
+                >
+                    <ChevronLeft />
                 </button>
                 <small aria-live="polite">
                     {start + 1}–{Math.min(start + limit, items.length)} из {items.length}
                 </small>
-                <button type="button" disabled={index === last} onClick={() => move({ filter, index: index + 1 })}>
-                    Далее
+                <button
+                    type="button"
+                    aria-label="Далее"
+                    disabled={index === last}
+                    onClick={() => move({ filter, index: index + 1 })}
+                >
+                    <ChevronRight />
                 </button>
                 <button
                     type="button"
@@ -94,7 +104,7 @@ export function usePage<T>(items: T[], filter: string, size = 30) {
                     aria-label="Последняя страница"
                     onClick={() => move({ filter, index: last })}
                 >
-                    »
+                    <ChevronLast />
                 </button>
             </div>
         ),

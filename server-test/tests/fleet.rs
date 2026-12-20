@@ -2817,6 +2817,7 @@ async fn extension_routing_freezes_distance_and_checks_offset(app: Application) 
     assert_eq!(b["trips"][0]["meters"], 12500);
     assert_eq!(b["trips"][3]["meters"], 16000);
     assert_eq!(b["trips"][3]["edition_id"], id);
+    assert_eq!(b["network"]["effective"][line.to_string()]["edition"], id);
     assert_eq!(b["stops"][0]["latitude"], 53.9);
     Ok(())
 }

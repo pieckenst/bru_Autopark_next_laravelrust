@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LatLngTuple } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { type Board, type Tools, date } from './model';
+import { type Board, date } from './model';
 import { coordinate, type Feature, type Bundle } from './datasetFiles';
-import { distanceLabel } from './mileage';
+import { distanceLabel, mogilevBatch } from './mileage';
 
 type XY = [number, number];
 type Geometry = { type: 'Point'; coordinates: XY } | { type: 'LineString'; coordinates: XY[] };
@@ -57,7 +57,19 @@ const point = (f?: Feature | null) => {
     const g = geometry(f);
     return g?.type === 'Point' ? g.coordinates : undefined;
 };
-const title = (f: Feature, b: Board) => {
+type MapBoard = Pick<Board, 'lines' | 'stops'> & Partial<Pick<Board, 'network' | 'depot_id' | 'mogilev_populated'>>;
+export type RouteLayer = {
+    line: number;
+    path: number[];
+    platforms?: string[] | null;
+    geometry?: import('./Geography').Shape | null;
+};
+export function localBackdrop(b: MapBoard) {
+    return b.mogilev_populated || b.network?.batches.some((x) => x.version === mogilevBatch)
+        ? '/local-map/mogilev.json'
+        : '/local-map/depot-' + b.depot_id + '.json';
+}
+const title = (f: Feature, b: MapBoard) => {
     if (f.line) {
         const line = b.lines.find((x) => x.id === f.line);
         if (line) return '№' + line.code + ' · направление ' + line.variant + ' · ' + f.id;
@@ -197,7 +209,17 @@ function Correction({
     );
 }
 
-export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; submit?: (pack: Bundle) => void }) {
+export function GeoMap({
+    b,
+    data,
+    submit,
+    route,
+}: {
+    b: MapBoard;
+    route?: RouteLayer;
+    data?: Preview;
+    submit?: (pack: Bundle) => void;
+}) {
     const canvas = useRef<HTMLDivElement>(null);
     const [selection, choose] = useState('');
     const [old, compare] = useState(true);
@@ -240,7 +262,7 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                     scrollWheelZoom: false,
                     zoomAnimation: false,
                     fadeAnimation: false,
-                }).setView([53.9, 30.34], 12);
+                }).setView([0, 0], 1);
                 const observer = new ResizeObserver(() => map.invalidateSize());
                 observer.observe(host);
                 cleanup = () => {
@@ -276,10 +298,10 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                 const draw = (feature: Feature, past = false) => {
                     const g = geometry(feature);
                     const label = (past ? 'Прежняя версия · ' : '') + title(feature, b);
-                    const color = past ? '#ea580c' : kind === 'routes' ? '#1453bd' : '#00796a';
+                    const color = past ? '#ea580c' : kind === 'routes' || route ? '#1453bd' : '#00796a';
                     if (g?.type === 'Point') {
                         dot(g.coordinates, label, color, !showAll).on('click', () => {
-                            if (!past && !editing) choose(feature.id);
+                            if (!past && !editing && !route) choose(feature.id);
                         });
                     } else if (g?.type === 'LineString') {
                         const coords = g.coordinates.map(latLng);
@@ -293,9 +315,9 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                             .addTo(map)
                             .bindTooltip(caption(label))
                             .on('click', () => {
-                                if (!past && !editing) choose(feature.id);
+                                if (!past && !editing && !route) choose(feature.id);
                             });
-                        if (!past && !showAll) {
+                        if (!past && (!showAll || route)) {
                             dot(g.coordinates[0], 'Начало', color, true);
                             dot(g.coordinates[g.coordinates.length - 1], 'Конец', '#932c60', true);
                             const i = arrowSegment(coords);
@@ -351,10 +373,36 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                         }
                     }
                 } else {
-                    for (const stop of b.stops ?? []) {
-                        if (stop.latitude != null && stop.longitude != null)
-                            dot([stop.longitude, stop.latitude], stop.name, '#1453bd');
-                    }
+                    if (route?.geometry)
+                        draw({ id: 'route-' + route.line, line: route.line, geometry: route.geometry });
+                    const stops = new Map(b.stops.map((x) => [x.id, x]));
+                    const ids = route?.path ?? [...stops.keys()];
+                    ids.forEach((id, index) => {
+                        const stop = stops.get(id);
+                        if (!stop) return;
+                        const label = (route ? index + 1 + '. ' : '') + stop.name;
+                        const key = route?.platforms?.[index];
+                        const platforms = (stop.platforms ?? []).filter((p) => !route || p.key === key);
+                        const color = index === ids.length - 1 && route ? '#932c60' : '#1453bd';
+                        if (platforms.length) {
+                            for (const platform of platforms)
+                                dot(
+                                    platform.coordinates,
+                                    label +
+                                        ' · ' +
+                                        platform.direction +
+                                        ' · ' +
+                                        (platform.quality === 'verified' ? 'Проверено' : 'Оценка'),
+                                    color,
+                                );
+                        } else if (stop.latitude != null && stop.longitude != null) {
+                            dot(
+                                [stop.longitude, stop.latitude],
+                                label + ' · остановка без привязки к платформе',
+                                color,
+                            );
+                        }
+                    });
                 }
                 if (editing) {
                     if (latest.current) draftMarker.current = dot(latest.current, 'Уточнение', '#b12a33', true);
@@ -363,7 +411,7 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                 if (bounds.isValid()) map.fitBounds(bounds, { animate: false, padding: [38, 38], maxZoom: 17 });
                 if (!online) {
                     try {
-                        const response = await fetch('/local-map/mogilev.json', { signal: controller.signal });
+                        const response = await fetch(localBackdrop(b), { signal: controller.signal });
                         if (!response.ok) throw new Error();
                         const layer = parseBackdrop(await response.json());
                         if (!live) return;
@@ -379,6 +427,12 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
                             }).addTo(map);
                             if (name) line.bindTooltip(caption(name), { sticky: true });
                         }
+                        if (!bounds.isValid() && layer.roads.length) {
+                            const localBounds = L.latLngBounds(
+                                layer.roads.flatMap(([, , points]) => points.map(latLng)),
+                            );
+                            map.fitBounds(localBounds, { animate: false, maxZoom: 15 });
+                        }
                         notify('Локальные улицы · ' + layer.timestamp.slice(0, 10) + ' · покрытие ограничено');
                     } catch {
                         if (live) notify('Локальная подложка недоступна. Можно подключить OpenStreetMap.');
@@ -393,7 +447,7 @@ export function GeoMap({ b, data, submit }: { b: Tools['b']; data?: Preview; sub
             controller.abort();
             cleanup();
         };
-    }, [b, data, selection, old, online, editing, fit, kind, selected, showAll]);
+    }, [b, data, selection, old, online, editing, fit, kind, selected, showAll, route]);
     return (
         <section className="geo-map">
             <div className="row between">

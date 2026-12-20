@@ -1,9 +1,10 @@
-import { usePage } from './usePage';
+import { usePage, matches, RegistrySearch } from './usePage';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
-import { useState } from 'react';
-import { Plus, Search, Printer } from 'lucide-react';
+import { GeoMap, type RouteLayer } from './GeoMap';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { Plus, MapPin, Printer } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
 
@@ -56,9 +57,101 @@ export function addTrip(b: Pick<Board, 'lines' | 'stops'>, open: Open, selected?
     ]);
 }
 
-export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
+export function mappedRoute(b: NetworkBoard, line: Variant) {
+    const active = b.network?.effective?.[line.id];
+    const edition = b.network?.editions.find((e) => e.line_id === line.id && e.id === active?.edition);
+    const path = edition
+        ? [line.path[0], ...edition.points.map((p) => p.stop), line.path[line.path.length - 1]]
+        : line.path;
+    const route: RouteLayer = { line: line.id, path, platforms: active?.platforms, geometry: edition?.geometry };
+    return { edition, route, version: active?.version };
+}
+
+function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant; change: (id: number) => void }) {
+    const mapped = useMemo(() => selected && mappedRoute(b, selected), [b, selected]);
+    const edition = mapped?.edition;
+    const stopIndex = new Map(b.stops.map((x) => [x.id, x]));
+    const located = mapped?.route.path.filter((id, i) => {
+        const s = stopIndex.get(id);
+        return (
+            (s?.latitude != null && s.longitude != null) ||
+            s?.platforms?.some((p) => p.key === mapped.route.platforms?.[i])
+        );
+    }).length;
+    return (
+        <section className="panel route-view">
+            <label>
+                Направление на дату смены
+                <select value={selected?.id ?? 0} onChange={(e) => change(Number(e.target.value))}>
+                    <option value={0}>Все остановки и платформы</option>
+                    {orderedVariants(b.lines).map((l) => (
+                        <option key={l.id} value={l.id}>
+                            {variantLabel(b, l)}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            {selected && mapped && (
+                <>
+                    <h2>{variantLabel(b, selected)}</h2>
+                    <p>
+                        {edition
+                            ? (edition.detour ? 'Временный объезд' : 'Редакция пути') +
+                              ' №' +
+                              edition.id +
+                              ' · ' +
+                              date(edition.starts) +
+                              ' — ' +
+                              date(edition.ends)
+                            : 'Основной путь'}
+                        {mapped.version && ' · ' + mapped.version}
+                        {' · '}
+                        {sourceLabel(edition?.provenance)}
+                        {' · '}
+                        {distanceLabel(
+                            edition?.meters ?? selected.meters,
+                            edition ? edition.provenance?.quality !== 'verified' : estimatedLines(b).has(selected.id),
+                        )}
+                        {' · '}
+                        {edition?.duration_min != null ? edition.duration_min + ' мин' : 'Время движения не указано'}
+                    </p>
+                    <p role="status">
+                        Остановки с координатами · {located} из {mapped.route.path.length}
+                        {!mapped.route.geometry && ' · Геометрия трассы отсутствует. Остановки не соединяются прямыми.'}
+                    </p>
+                    <details>
+                        <summary>Порядок остановок</summary>
+                        <ol>
+                            {mapped.route.path.map((id, i) => (
+                                <li key={i}>{stop(b, id)}</li>
+                            ))}
+                        </ol>
+                    </details>
+                </>
+            )}
+            {!selected && !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
+                <p role="status">В парке пока нет координат остановок.</p>
+            )}
+            <GeoMap b={b} route={mapped?.route} />
+        </section>
+    );
+}
+
+export function Routes({
+    b,
+    open,
+    manageLayer,
+}: {
+    b: NetworkBoard;
+    open: Open;
+    manageLayer?: (layer: 'stops' | 'routes' | 'matrix') => void;
+}) {
     const [query, setQuery] = useState('');
-    const [source, showSource] = useState(!b.lines.length && Boolean(b.network?.batches.length));
+    const [view, setView] = useState<'registry' | 'map' | 'source'>(
+        !b.lines.length && b.network?.batches.length ? 'source' : 'registry',
+    );
+    const [mapId, locate] = useState(0);
+    const focusTarget = useRef<HTMLDivElement>(null);
     const [current, select] = useState<number>();
     const focused = b.lines.find((l) => l.id === current);
     const [stopQuery, setStopQuery] = useState('');
@@ -66,28 +159,19 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
     const edit = can(b, 'catalog');
     const stops = b.stops.map((s): [number, string] => [s.id, s.name]);
     const lines = orderedVariants(b.lines);
-    const filtered = lines.filter((l) =>
-        [l.code, '№' + l.code, direction(b, l), ...l.path.map((id) => stop(b, id))]
-            .join(' ')
-            .toLocaleLowerCase('ru')
-            .includes(query.trim().toLocaleLowerCase('ru')),
-    );
+    const index = new Map(b.stops.map((s) => [s.id, s.name]));
+    const filtered = lines.filter((l) => matches(query, '№' + l.code, ...l.path.map((id) => index.get(id))));
     const filteredStops = [...b.stops]
         .sort((a, c) => a.name.localeCompare(c.name, 'ru'))
-        .filter((s) =>
-            [s.name, s.code, s.address]
-                .join(' ')
-                .toLocaleLowerCase('ru')
-                .includes(stopQuery.trim().toLocaleLowerCase('ru')),
-        );
+        .filter((s) => matches(stopQuery, s.name, s.code, s.address));
+    useEffect(() => {
+        if (view === 'map' || current != null) focusTarget.current?.focus();
+    }, [view, current]);
     const directions = usePage(filtered, query, 12);
     const stationPage = usePage(filteredStops, stopQuery, 12);
     const [roadQuery, findRoad] = useState('');
     const roads = b.transfers.filter((x) =>
-        [stop(b, x.origin), stop(b, x.destination), sourceLabel(x.provenance)]
-            .join(' ')
-            .toLowerCase()
-            .includes(roadQuery.trim().toLowerCase()),
+        matches(roadQuery, index.get(x.origin), index.get(x.destination), sourceLabel(x.provenance)),
     );
     const transfers = usePage(roads, roadQuery, 12);
     return (
@@ -116,37 +200,46 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                 )}
             </div>
             <div className="subtabs no-print">
-                <button aria-pressed={!source} onClick={() => showSource(false)}>
+                <button aria-pressed={view === 'registry'} onClick={() => setView('registry')}>
                     Реестр
                 </button>
-                <button aria-pressed={source} onClick={() => showSource(true)}>
-                    Могилёв · источники и импорт
+                <button aria-pressed={view === 'map'} onClick={() => setView('map')}>
+                    <MapPin />
+                    Карта
                 </button>
+                {(edit || !!b.network?.batches.length) && (
+                    <button aria-pressed={view === 'source'} onClick={() => setView('source')}>
+                        {edit ? 'Источники и импорт' : 'Источники'}
+                    </button>
+                )}
+                {edit && manageLayer && <button onClick={() => manageLayer('routes')}>Версии геоданных</button>}
             </div>
-            {source ? (
+            {view === 'source' ? (
                 <Imports b={b} open={open} />
+            ) : view === 'map' ? (
+                <div ref={focusTarget} tabIndex={-1}>
+                    <RouteMap b={b} selected={lines.find((x) => x.id === mapId)} change={locate} />
+                </div>
             ) : (
                 <>
-                    {focused && <Editions key={focused.id} b={b} open={open} line={focused} />}
+                    {focused && (
+                        <div ref={focusTarget} tabIndex={-1}>
+                            <button onClick={() => select(undefined)}>Закрыть версии</button>
+                            <Editions key={focused.id} b={b} open={open} line={focused} />
+                        </div>
+                    )}
                     <section className="panel">
                         <div className="row between">
                             <h2>Реестр маршрутов и направлений</h2>
-                            {directions.navigation}
-                            <label className="search">
-                                <Search />
-                                <input
-                                    aria-label="Поиск маршрута"
-                                    placeholder="Номер или остановка"
-                                    value={query}
-                                    onChange={(e) => setQuery(e.target.value)}
-                                />
-                            </label>
+
+                            <RegistrySearch value={query} set={setQuery} label="Поиск маршрута" />
                         </div>
                         <p>
                             {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
                             {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
                             {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
                         </p>
+                        {directions.navigation}
                         <div className="scroll">
                             <table>
                                 <thead>
@@ -155,6 +248,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                         <th>Вариант</th>
                                         <th>Направление и остановки</th>
                                         <th>Расстояние</th>
+                                        <th className="action-heading no-print">Действия</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -163,12 +257,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                             <td data-label="Маршрут">
                                                 <b>№{l.code}</b>
                                             </td>
-                                            <td data-label="Вариант">
-                                                {l.variant}{' '}
-                                                <button onClick={() => select(current === l.id ? undefined : l.id)}>
-                                                    {current === l.id ? 'Закрыть' : 'Версии и объезды'}
-                                                </button>
-                                            </td>
+                                            <td data-label="Вариант">{l.variant}</td>
                                             <td data-label="Направление">
                                                 <b>{direction(b, l)}</b>
                                                 <details className="route-stops">
@@ -189,6 +278,23 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                             <td data-label="Расстояние">
                                                 {distanceLabel(l.meters, estimates.has(l.id))}
                                             </td>
+                                            <td data-label="Операции" className="no-print">
+                                                <div className="button-group">
+                                                    <button
+                                                        onClick={() => {
+                                                            locate(l.id);
+                                                            setView('map');
+                                                        }}
+                                                        aria-label={'Карта · ' + variantLabel(b, l)}
+                                                    >
+                                                        <MapPin />
+                                                        Карта
+                                                    </button>
+                                                    <button onClick={() => select(current === l.id ? undefined : l.id)}>
+                                                        {current === l.id ? 'Закрыть' : 'Версии и объезды'}
+                                                    </button>
+                                                </div>
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -203,17 +309,12 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     <section className="panel">
                         <div className="row between">
                             <h2>Справочник остановок</h2>
-                            {stationPage.navigation}
+                            {edit && manageLayer && (
+                                <button onClick={() => manageLayer('stops')}>Импорт геоданных</button>
+                            )}
+
                             <div className="row">
-                                <label className="search">
-                                    <Search />
-                                    <input
-                                        aria-label="Поиск остановки"
-                                        placeholder="Название остановки"
-                                        value={stopQuery}
-                                        onChange={(e) => setStopQuery(e.target.value)}
-                                    />
-                                </label>
+                                <RegistrySearch value={stopQuery} set={setStopQuery} label="Поиск остановки" />
                                 {edit && (
                                     <button
                                         onClick={() =>
@@ -225,6 +326,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                                 )}
                             </div>
                         </div>
+                        {stationPage.navigation}
                         <div className="scroll">
                             <table>
                                 <thead>
@@ -311,16 +413,11 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                     <section className="panel road-register">
                         <div className="row between">
                             <h2>Переезды между остановками</h2>
-                            {transfers.navigation}
-                            <label className="search">
-                                <Search />
-                                <input
-                                    aria-label="Поиск переезда"
-                                    placeholder="Остановка или источник"
-                                    value={roadQuery}
-                                    onChange={(e) => findRoad(e.target.value)}
-                                />
-                            </label>
+                            {edit && manageLayer && (
+                                <button onClick={() => manageLayer('matrix')}>Импорт геоданных</button>
+                            )}
+
+                            <RegistrySearch value={roadQuery} set={findRoad} label="Поиск переезда" />
                             {edit && (
                                 <button
                                     onClick={() =>
@@ -348,6 +445,7 @@ export function Routes({ b, open }: { b: NetworkBoard; open: Open }) {
                             {b.transfers.length}
                             {b.date && ' · на ' + date(b.date)}. Для подачи и возврата нужны отдельные направления.
                         </p>
+                        {transfers.navigation}
                         <div className="scroll">
                             <table>
                                 <thead>
@@ -447,9 +545,11 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                 <button aria-pressed={mode === 'calendar'} onClick={() => setMode('calendar')}>
                     Календарные шаблоны
                 </button>
-                <button aria-pressed={mode === 'source'} onClick={() => setMode('source')}>
-                    Могилёв · отправления
-                </button>
+                {!!b.network?.batches.length && (
+                    <button aria-pressed={mode === 'source'} onClick={() => setMode('source')}>
+                        Отправления из источников
+                    </button>
+                )}
             </div>
             {mode === 'source' ? (
                 <Imports b={b} open={open} readOnly />
@@ -462,7 +562,7 @@ export function Schedules({ b, open }: { b: ScheduleBoard; open: Open }) {
                             <h2>
                                 {date(b.date)} · {b.depot}
                             </h2>
-                            <div className="row no-print">
+                            <div className="schedule-filters no-print">
                                 <select
                                     aria-label="Маршрут"
                                     value={currentCode}
