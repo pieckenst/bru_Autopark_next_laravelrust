@@ -65,7 +65,7 @@ jobs:
           createdb upgrade_ci
           DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked --target-dir "$RUNNER_TEMP/previous-target" -- migrate --force
           test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = 25
-      - name: Upgrade and compare columns, constraints and indexes
+      - name: Upgrade and compare tables, views, routines and triggers
         run: |
           DATABASE_URL=postgres://postgres@127.0.0.1:5432/upgrade_ci cargo run --locked -- migrate --force
           test "$(psql -XAt -d upgrade_ci -c 'SELECT count(*) FROM migrations')" = "$(find database/migrations -name '*.rs' | wc -l)"
@@ -73,6 +73,17 @@ jobs:
             psql -XAt -v ON_ERROR_STOP=1 -d "$db" -f tools/compare_schema.sql > "$RUNNER_TEMP/$db"
           done
           diff -u "$RUNNER_TEMP/fresh_ci" "$RUNNER_TEMP/upgrade_ci"
+      - name: Detect definition-only changes in PostgreSQL
+        run: |
+          psql -XAtq -v ON_ERROR_STOP=1 -d fresh_ci -v before="$RUNNER_TEMP/probe-a" -v after="$RUNNER_TEMP/probe-b" -f tools/test_compare_schema.sql
+          for kind in view routine trigger; do
+            grep "^$kind|" "$RUNNER_TEMP/probe-a" > "$RUNNER_TEMP/$kind-a"
+            grep "^$kind|" "$RUNNER_TEMP/probe-b" > "$RUNNER_TEMP/$kind-b"
+            if cmp -s "$RUNNER_TEMP/$kind-a" "$RUNNER_TEMP/$kind-b"; then
+              echo "Missed a change to $kind"
+              exit 1
+            fi
+          done
       - name: Server and HTTP tests
         run: cargo test --locked
       - name: Duty comparison
