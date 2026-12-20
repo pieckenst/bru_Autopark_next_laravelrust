@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { usePage } from './usePage';
 import { PlanMileage } from './PlanMileage';
-import { type PlanBoard, durationLabel, distanceLabel, estimatedService, planIndex, sumMileage } from './mileage';
+import {
+    type PlanRow,
+    type PlanBoard,
+    durationLabel,
+    distanceLabel,
+    estimatedService,
+    planIndex,
+    sumMileage,
+} from './mileage';
 import { addTrip } from './Network';
 import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
 import {
@@ -374,6 +382,52 @@ export function Dispatch({ b, open }: Tools) {
         </>
     );
 }
+export function serviceChanges(first: PlanRow[], next: PlanRow[]) {
+    const previous = new Map(first.map((x) => [x.row.trip_id, x]));
+    if (
+        first.length !== next.length ||
+        previous.size !== first.length ||
+        new Set(next.map((x) => x.row.trip_id)).size !== next.length
+    )
+        return null;
+    const changes: { id: number; label: string; status: 'lost' | 'added' | 'changed' }[] = [];
+    for (const entry of next) {
+        const id = entry.row.trip_id;
+        const old = previous.get(id);
+        if (!old || (old.state === 'cancelled') !== (entry.state === 'cancelled')) return null;
+        if (entry.state === 'cancelled' || entry.row.crew_id === old.row.crew_id) continue;
+        const label = entry.trip ? line(entry.trip) + ' · ' + clock(entry.trip.start_min) : 'Рейс №' + id;
+        const status = entry.state === 'missing' ? 'lost' : old.state === 'missing' ? 'added' : 'changed';
+        changes.push({ id, label, status });
+    }
+    return changes;
+}
+function ServiceComparison({ greedy, best }: { greedy: PlanRow[]; best: PlanRow[] }) {
+    const changes = serviceChanges(greedy, best);
+    if (!changes) return <p role="status">Состав исходных рейсов различается. Построчное сравнение недоступно.</p>;
+    if (!changes.length) return <p>Первый подходящий и поиск по цепочкам дали одинаковые назначения.</p>;
+    const names = { lost: 'Остались без экипажа', added: 'Получили экипаж', changed: 'Другой экипаж' };
+    return (
+        <details className="panel coverage-changes">
+            <summary>Поиск по цепочкам по сравнению с первым подходящим · изменено {changes.length}</summary>
+            <div>
+                {(['lost', 'added', 'changed'] as const).map((key) => {
+                    const rows = changes.filter((c) => c.status === key);
+                    return (
+                        <section key={key}>
+                            <h3>
+                                {names[key]} · {rows.length}
+                            </h3>
+                            {rows.map((x) => (
+                                <p key={x.id}>{x.label}</p>
+                            ))}
+                        </section>
+                    );
+                })}
+            </div>
+        </details>
+    );
+}
 export function Planning({ b, open }: PlanningTools) {
     const calc = b.calculation,
         sol = calc?.alternatives;
@@ -541,6 +595,12 @@ export function Planning({ b, open }: PlanningTools) {
                     ) : stale ? (
                         <p className="alert">Данные парка изменились после расчёта. Для утверждения пересчитай план.</p>
                     ) : null}
+                    {sol.greedy && sol.best && (
+                        <ServiceComparison
+                            greedy={variants.find((v) => v.method === 'greedy')!.rows}
+                            best={variants.find((v) => v.method === 'best')!.rows}
+                        />
+                    )}
                     <div className="comparison">
                         {variants.map(({ method, p, rows, key, title }) => {
                             const sum = sumMileage(rows);

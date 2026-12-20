@@ -1,3 +1,5 @@
+import { flushSync } from 'react-dom';
+import { RegistrySearch, matches, usePage } from '../usePage';
 import { Audit } from '../Audit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Download, Printer } from 'lucide-react';
@@ -203,16 +205,7 @@ export function Grid({
     );
 }
 export function Search({ label = 'Поиск', value, set }: { label?: string; value: string; set: (s: string) => void }) {
-    return (
-        <input
-            type="search"
-            className="no-print"
-            aria-label={label}
-            placeholder={label}
-            value={value}
-            onChange={(e) => set(e.target.value)}
-        />
-    );
+    return <RegistrySearch label={label} value={value} set={set} />;
 }
 export function Register({
     b,
@@ -228,7 +221,19 @@ export function Register({
     note?: string;
 }) {
     const [search, setSearch] = useState('');
-    const filtered = rows.filter((r) => r.join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+    const filtered = rows.filter((r) => matches(search, ...r));
+    const page = usePage(filtered, JSON.stringify([title, search]));
+    const [printing, setPrinting] = useState(false);
+    useEffect(() => {
+        const before = () => flushSync(() => setPrinting(true));
+        const after = () => setPrinting(false);
+        window.addEventListener('beforeprint', before);
+        window.addEventListener('afterprint', after);
+        return () => {
+            window.removeEventListener('beforeprint', before);
+            window.removeEventListener('afterprint', after);
+        };
+    }, []);
     const meta = b.depot + ' · ' + date(b.date) + ' · ' + filtered.length + ' строк';
     return (
         <section className="panel report">
@@ -256,7 +261,8 @@ export function Register({
                     </button>
                 </div>
             </div>
-            <Grid head={head} rows={filtered} />
+            {page.navigation}
+            <Grid head={head} rows={printing ? filtered : page.rows} />
             {note && <p>{note}</p>}
         </section>
     );

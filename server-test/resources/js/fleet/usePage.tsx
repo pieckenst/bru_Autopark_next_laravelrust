@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { Search, X, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -109,4 +109,26 @@ export function usePage<T>(items: T[], filter: string, size = 30) {
             </div>
         ),
     };
+}
+
+export function RegistryBar({
+    label,
+    query,
+    search,
+    pager,
+    children,
+}: {
+    label: string;
+    query: string;
+    search: (value: string) => void;
+    pager: ReactNode;
+    children?: ReactNode;
+}) {
+    return (
+        <div className="registry-bar no-print" role="group" aria-label={label + ' и управление'}>
+            <RegistrySearch label={label} value={query} set={search} />
+            {pager}
+            <div className="button-group">{children}</div>
+        </div>
+    );
 }

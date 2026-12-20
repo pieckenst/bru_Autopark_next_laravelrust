@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
-import { Planning } from './Dispatch';
+import { Planning, serviceChanges } from './Dispatch';
 import { report } from './Reports';
 import { PlanMileage, mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';
@@ -352,4 +352,25 @@ describe('Assignment distance', () => {
         expect(html).not.toContain('Рейс-13!');
         expect(html.match(/<tr>/g)).toHaveLength(13);
     });
+});
+
+it('различает обмен рейсов при неизменном покрытии и игнорирует отменённые', () => {
+    const measure = planIndex({
+        trips: [],
+        crews: [],
+        stops: [],
+        network: { editions: [], batches: [] },
+        mogilev_populated: false,
+        cancelled_by_calculation: { 2: [4] },
+    });
+    const rows = [1, 2, 3, 4].map((trip_id) => ({ trip_id, crew_id: trip_id === 2 ? null : trip_id, deadhead: 0 }));
+    const first = measure(rows, 2);
+    const next = measure(rows.map((r, i) => ({ ...r, crew_id: [null, 1, 7, null][i] })).reverse(), 2);
+    expect(serviceChanges(first, next)?.map((x) => [x.id, x.status])).toEqual([
+        [3, 'changed'],
+        [2, 'added'],
+        [1, 'lost'],
+    ]);
+    expect(serviceChanges(first, next.slice(1))).toBeNull();
+    expect(serviceChanges(first, first)).toEqual([]);
 });

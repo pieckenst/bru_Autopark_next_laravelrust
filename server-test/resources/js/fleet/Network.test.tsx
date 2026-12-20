@@ -183,3 +183,12 @@ it('ограничивает импорт и не навязывает исто�
     expect(catalog).toContain('Источники и импорт');
     expect(renderToStaticMarkup(<Schedules b={b} open={vi.fn()} />)).not.toContain('Отправления из источников');
 });
+
+it('держит поиск и команды в панелях, а кнопки строки за пределами номера варианта', () => {
+    const html = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} manageLayer={vi.fn()} />);
+    expect(html.match(/class="registry-bar no-print"/g)).toHaveLength(3);
+    expect(html).toContain('<td data-label="Вариант">1</td>');
+    expect(html).toContain('data-label="Операции" class="no-print"><div class="button-group"><button');
+    expect(html).toContain('Поиск остановки и управление');
+    expect(html).toContain('Импорт маршрутов');
+});

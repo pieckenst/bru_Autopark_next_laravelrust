@@ -137,6 +137,7 @@ export function Dialog({
     useEffect(() => {
         const el = ref.current;
         el?.showModal();
+        el?.querySelector<HTMLElement>('fieldset :is(input:not([type=hidden]),select,textarea):enabled')?.focus();
         return () => el?.close();
     }, []);
     async function submit(e: FormEvent<HTMLFormElement>) {
@@ -197,6 +198,8 @@ export function Dialog({
             }}
         >
             <form
+                aria-busy={busy}
+                aria-describedby={editor.description ? 'action-description' : undefined}
                 onChange={(e) => {
                     const target = e.target;
                     if (
@@ -214,7 +217,7 @@ export function Dialog({
                         <X />
                     </button>
                 </div>
-                {editor.description && <p>{editor.description}</p>}
+                {editor.description && <p id="action-description">{editor.description}</p>}
                 <fieldset disabled={locked} style={{ display: 'contents' }}>
                     {fields.map((f) =>
                         f.kind === 'weekdays' ? (
@@ -236,7 +239,10 @@ export function Dialog({
                             </fieldset>
                         ) : (
                             <label key={f.name} className={f.kind === 'check' ? 'toggle' : ''}>
-                                {f.label}
+                                <span>
+                                    {f.label}
+                                    {f.optional && f.kind !== 'check' && <small> · необязательно</small>}
+                                </span>
                                 {control(f, values.trip)}
                             </label>
                         ),

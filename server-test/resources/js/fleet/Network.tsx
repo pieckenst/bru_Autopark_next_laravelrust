@@ -1,10 +1,10 @@
-import { usePage, matches, RegistrySearch } from './usePage';
+import { usePage, matches, RegistryBar } from './usePage';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { GeoMap, type RouteLayer } from './GeoMap';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { Plus, MapPin, Printer } from 'lucide-react';
+import { Plus, MapPin, Printer, Upload } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
 
@@ -178,26 +178,6 @@ export function Routes({
         <>
             <div className="row between heading">
                 <h1>Маршруты</h1>
-                {edit && (
-                    <button
-                        className="primary"
-                        onClick={() =>
-                            open(
-                                'Направление',
-                                { type: 'line' },
-                                [
-                                    field('code', 'Номер маршрута'),
-                                    { kind: 'path', name: 'path', label: 'Остановки по порядку', options: stops },
-                                    num('meters', 'Протяжённость, м'),
-                                ],
-                                'Повторный номер создаст следующий вариант маршрута.',
-                            )
-                        }
-                        disabled={stops.length < 2}
-                    >
-                        <Plus /> Направление
-                    </button>
-                )}
             </div>
             <div className="subtabs no-print">
                 <button aria-pressed={view === 'registry'} onClick={() => setView('registry')}>
@@ -228,26 +208,60 @@ export function Routes({
                             <Editions key={focused.id} b={b} open={open} line={focused} />
                         </div>
                     )}
-                    <section className="panel">
-                        <div className="row between">
-                            <h2>Реестр маршрутов и направлений</h2>
-
-                            <RegistrySearch value={query} set={setQuery} label="Поиск маршрута" />
+                    <section className="panel network-panel">
+                        <div className="registry-title">
+                            <h2>Маршруты и направления</h2>
+                            <small>
+                                {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])}{' '}
+                                · {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
+                                {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
+                            </small>
                         </div>
-                        <p>
-                            {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
-                            {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
-                            {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
-                        </p>
-                        {directions.navigation}
+                        <RegistryBar
+                            label="Поиск маршрута"
+                            query={query}
+                            search={setQuery}
+                            pager={directions.navigation}
+                        >
+                            {edit && (
+                                <button onClick={() => setView('source')}>
+                                    <Upload /> Импорт маршрутов
+                                </button>
+                            )}
+                            {edit && (
+                                <button
+                                    className="primary"
+                                    onClick={() =>
+                                        open(
+                                            'Направление',
+                                            { type: 'line' },
+                                            [
+                                                field('code', 'Номер маршрута'),
+                                                {
+                                                    kind: 'path',
+                                                    name: 'path',
+                                                    label: 'Остановки по порядку',
+                                                    options: stops,
+                                                },
+                                                num('meters', 'Протяжённость, м'),
+                                            ],
+                                            'Повторный номер создаст следующий вариант маршрута.',
+                                        )
+                                    }
+                                    disabled={stops.length < 2}
+                                >
+                                    <Plus /> Направление
+                                </button>
+                            )}
+                        </RegistryBar>
                         <div className="scroll">
-                            <table>
+                            <table className="directions">
                                 <thead>
                                     <tr>
                                         <th>Маршрут</th>
                                         <th>Вариант</th>
-                                        <th>Направление и остановки</th>
                                         <th>Расстояние</th>
+                                        <th>Направление и остановки</th>
                                         <th className="action-heading no-print">Действия</th>
                                     </tr>
                                 </thead>
@@ -258,25 +272,27 @@ export function Routes({
                                                 <b>№{l.code}</b>
                                             </td>
                                             <td data-label="Вариант">{l.variant}</td>
-                                            <td data-label="Направление">
-                                                <b>{direction(b, l)}</b>
-                                                <details className="route-stops">
-                                                    <summary>
-                                                        {quantity(l.path.length, [
-                                                            'остановка',
-                                                            'остановки',
-                                                            'остановок',
-                                                        ])}
-                                                    </summary>
-                                                    <ol>
-                                                        {l.path.map((id, index) => (
-                                                            <li key={index}>{stop(b, id)}</li>
-                                                        ))}
-                                                    </ol>
-                                                </details>
-                                            </td>
                                             <td data-label="Расстояние">
                                                 {distanceLabel(l.meters, estimates.has(l.id))}
+                                            </td>
+                                            <td data-label="Направление">
+                                                <div className="route-description">
+                                                    <b>{direction(b, l)}</b>
+                                                    <details className="route-stops">
+                                                        <summary>
+                                                            {quantity(l.path.length, [
+                                                                'остановка',
+                                                                'остановки',
+                                                                'остановок',
+                                                            ])}
+                                                        </summary>
+                                                        <ol>
+                                                            {l.path.map((id, index) => (
+                                                                <li key={index}>{stop(b, id)}</li>
+                                                            ))}
+                                                        </ol>
+                                                    </details>
+                                                </div>
                                             </td>
                                             <td data-label="Операции" className="no-print">
                                                 <div className="button-group">
@@ -306,33 +322,48 @@ export function Routes({
                             </p>
                         )}
                     </section>
-                    <section className="panel">
-                        <div className="row between">
+                    <section className="panel network-panel">
+                        <div className="registry-title">
                             <h2>Справочник остановок</h2>
-                            {edit && manageLayer && (
-                                <button onClick={() => manageLayer('stops')}>Импорт геоданных</button>
-                            )}
-
-                            <div className="row">
-                                <RegistrySearch value={stopQuery} set={setStopQuery} label="Поиск остановки" />
-                                {edit && (
-                                    <button
-                                        onClick={() =>
-                                            open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
-                                        }
-                                    >
-                                        <Plus /> Остановка
-                                    </button>
-                                )}
-                            </div>
+                            <small>
+                                {quantity(filteredStops.length, ['остановка', 'остановки', 'остановок'])} · с
+                                координатами{' '}
+                                {
+                                    filteredStops.filter(
+                                        (x) => x.platforms?.length || (x.latitude != null && x.longitude != null),
+                                    ).length
+                                }
+                            </small>
                         </div>
-                        {stationPage.navigation}
+                        <RegistryBar
+                            label="Поиск остановки"
+                            query={stopQuery}
+                            search={setStopQuery}
+                            pager={stationPage.navigation}
+                        >
+                            {edit && manageLayer && (
+                                <button onClick={() => manageLayer('stops')}>
+                                    <Upload /> Импорт геоданных
+                                </button>
+                            )}
+                            {edit && (
+                                <button
+                                    className="primary"
+                                    onClick={() =>
+                                        open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
+                                    }
+                                >
+                                    <Plus /> Остановка
+                                </button>
+                            )}
+                        </RegistryBar>
                         <div className="scroll">
                             <table>
                                 <thead>
                                     <tr>
                                         <th>Остановка</th>
                                         <th>Маршруты</th>
+                                        {edit && <th className="action-heading no-print">Действия</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -386,9 +417,8 @@ export function Routes({
                                                         {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
                                                     </small>
                                                 ))}
-                                                {edit && <button onClick={() => stopForm(s, open)}>Реквизиты</button>}
                                             </td>
-                                            <td data-label="Маршруты">
+                                            <td className="served-lines" data-label="Маршруты">
                                                 {[
                                                     ...new Set(
                                                         lines
@@ -397,6 +427,13 @@ export function Routes({
                                                     ),
                                                 ].join(', ') || '—'}
                                             </td>
+                                            {edit && (
+                                                <td data-label="Операции" className="no-print">
+                                                    <div className="button-group">
+                                                        <button onClick={() => stopForm(s, open)}>Реквизиты</button>
+                                                    </div>
+                                                </td>
+                                            )}
                                         </tr>
                                     ))}
                                 </tbody>
@@ -410,16 +447,29 @@ export function Routes({
                             </p>
                         )}
                     </section>
-                    <section className="panel road-register">
-                        <div className="row between">
+                    <section className="panel network-panel road-register">
+                        <div className="registry-title">
                             <h2>Переезды между остановками</h2>
+                            <small>
+                                Проверено {roads.filter((x) => x.provenance?.quality === 'verified').length} из{' '}
+                                {roads.length}
+                                {b.date && ' · на ' + date(b.date)}
+                            </small>
+                        </div>
+                        <RegistryBar
+                            label="Поиск переезда"
+                            query={roadQuery}
+                            search={findRoad}
+                            pager={transfers.navigation}
+                        >
                             {edit && manageLayer && (
-                                <button onClick={() => manageLayer('matrix')}>Импорт геоданных</button>
+                                <button onClick={() => manageLayer('matrix')}>
+                                    <Upload /> Импорт геоданных
+                                </button>
                             )}
-
-                            <RegistrySearch value={roadQuery} set={findRoad} label="Поиск переезда" />
                             {edit && (
                                 <button
+                                    className="primary"
                                     onClick={() =>
                                         open(
                                             'Дорожный переезд',
@@ -439,13 +489,8 @@ export function Routes({
                                     <Plus /> Переезд
                                 </button>
                             )}
-                        </div>
-                        <p>
-                            Проверено {b.transfers.filter((x) => x.provenance?.quality === 'verified').length} из{' '}
-                            {b.transfers.length}
-                            {b.date && ' · на ' + date(b.date)}. Для подачи и возврата нужны отдельные направления.
-                        </p>
-                        {transfers.navigation}
+                        </RegistryBar>
+                        <small>Для подачи и возврата нужны отдельные направления.</small>
                         <div className="scroll">
                             <table>
                                 <thead>

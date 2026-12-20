@@ -1,7 +1,10 @@
+import { matches } from '../fleet/usePage';
 import { Head, router, useForm } from '@inertiajs/react';
 import { useEffect, useState, useRef } from 'react';
 import {
     Activity,
+    Search,
+    X,
     BusFront,
     CalendarDays,
     ChartNoAxesCombined,
@@ -151,6 +154,109 @@ function visible(b: Board | undefined, index: number) {
     };
     return !allowed[name].length || allowed[name].some((permission) => can(b, permission));
 }
+const sectionGroups = [
+    ['Работа на линии', ['Смена', 'Назначения', 'Маршруты', 'Расписания', 'Геоданные']],
+    ['Обеспечение', ['Автопарк', 'Ремонт', 'Склад', 'Билеты', 'Расчёты']],
+    ['Персонал', ['Сотрудники', 'Структура', 'Рабочее время']],
+    ['Управление', ['Отчёты', 'Журнал', 'Пользователи', 'Мой профиль']],
+] as const;
+
+function SectionFinder({
+    board,
+    navigate,
+    current,
+}: {
+    board: Board;
+    navigate: (index: number) => void;
+    current: number;
+}) {
+    const ref = useRef<HTMLDialogElement>(null);
+    const input = useRef<HTMLInputElement>(null);
+    const [query, search] = useState('');
+    function show() {
+        if (document.querySelector('dialog[open]')) return;
+        search('');
+        ref.current?.showModal();
+        input.current?.focus();
+    }
+    useEffect(() => {
+        function shortcut(e: KeyboardEvent) {
+            if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK' && !document.querySelector('dialog[open]')) {
+                e.preventDefault();
+                show();
+            }
+        }
+        window.addEventListener('keydown', shortcut);
+        return () => window.removeEventListener('keydown', shortcut);
+    }, []);
+    const groups = sectionGroups
+        .map(([label, items]) => ({
+            label,
+            indices: items
+                .map((title) => pages.findIndex(([name]) => name === title))
+                .filter((i) => i >= 0 && visible(board, i) && matches(query, pages[i][0], label)),
+        }))
+        .filter((group) => group.indices.length);
+    function go(index: number) {
+        ref.current?.close();
+        navigate(index);
+    }
+    return (
+        <>
+            <button
+                className="section-trigger"
+                aria-haspopup="dialog"
+                aria-keyshortcuts="Control+k Meta+k"
+                onClick={show}
+            >
+                <Search />
+                Разделы<kbd>Ctrl K</kbd>
+            </button>
+            <dialog className="section-finder" ref={ref} aria-label="Разделы системы">
+                <div className="row between">
+                    <h2>Разделы</h2>
+                    <button className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
+                        <X />
+                    </button>
+                </div>
+                <input
+                    ref={input}
+                    aria-label="Поиск раздела"
+                    placeholder="Поиск раздела"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' && groups.length) {
+                            e.preventDefault();
+                            go(groups[0].indices[0]);
+                        }
+                    }}
+                />
+                {groups.map(({ label, indices }) => (
+                    <section key={label}>
+                        <h3>{label}</h3>
+                        <div>
+                            {indices.map((i) => {
+                                const [name, Icon] = pages[i];
+                                return (
+                                    <button
+                                        key={i}
+                                        aria-current={current === i ? 'page' : undefined}
+                                        onClick={() => go(i)}
+                                    >
+                                        <Icon />
+                                        {name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </section>
+                ))}
+                {!groups.length && <p role="status">Нет доступных разделов по запросу.</p>}
+            </dialog>
+        </>
+    );
+}
 function Console({ user }: { user: string }) {
     const [page, setPage] = useState(0),
         [list, setList] = useState<Shift[]>([]),
@@ -162,16 +268,28 @@ function Console({ user }: { user: string }) {
         [notice, setNotice] = useState('');
     const [layer, selectLayer] = useState<'stops' | 'routes' | 'matrix'>();
     const generation = useRef(0);
+    const shiftsByPark = useRef(new Map<number, number>());
+    const reads = useRef<AbortController | null>(null);
+    function navigate(index: number) {
+        selectLayer(undefined);
+        setPage(index);
+        window.scrollTo({ top: 0 });
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.shell main')?.focus({ preventScroll: true }));
+    }
     const imports = useRef<AbortController | null>(null);
     const [context, setContext] = useState<{ generation: number; signal: AbortSignal }>();
     function logout() {
         generation.current++;
+        reads.current?.abort();
         imports.current?.abort();
         edit(undefined);
         router.post('/logout');
     }
     async function load(id?: number, calculation?: number, mode: 'login' | 'pick' | 'enter' | 'refresh' = 'refresh') {
         const n = ++generation.current;
+        reads.current?.abort();
+        const controller = new AbortController();
+        reads.current = controller;
         imports.current?.abort();
         edit(undefined);
         setLoading(true);
@@ -182,7 +300,7 @@ function Console({ user }: { user: string }) {
             setNotice('');
         }
         try {
-            const shifts = await request<Shift[]>(api);
+            const shifts = await request<Shift[]>(api, undefined, controller.signal);
             if (generation.current !== n) return;
             setList(shifts);
             const current = id ?? (mode === 'login' && depotsFor(shifts).length === 1 ? shifts[0].id : undefined);
@@ -191,12 +309,15 @@ function Console({ user }: { user: string }) {
             const next = current
                 ? await request<Board>(
                       api + '/' + current + (calculation == null ? '' : '/calculations/' + calculation),
+                      undefined,
+                      controller.signal,
                   )
                 : undefined;
             if (generation.current === n) {
                 imports.current = new AbortController();
                 setContext({ generation: n, signal: imports.current.signal });
                 setBoard(next);
+                if (next) shiftsByPark.current.set(next.depot_id, next.id);
                 if (next && mode !== 'refresh') {
                     const openNetwork = !next.trips.length && !next.lines.length && next.network.batches.length > 0;
                     setPage(openNetwork ? pages.findIndex(([title]) => title === 'Маршруты') : 0);
@@ -215,6 +336,7 @@ function Console({ user }: { user: string }) {
         void load(undefined, undefined, 'login');
         return () => {
             generation.current++;
+            reads.current?.abort();
             imports.current?.abort();
         };
     }, []);
@@ -279,7 +401,11 @@ function Console({ user }: { user: string }) {
         return (
             <DepotPicker
                 user={user}
-                depots={depots.map((d) => (previous?.depot_id === d.depot_id ? previous : d))}
+                depots={depots.map(
+                    (d) =>
+                        list.find((s) => s.depot_id === d.depot_id && s.id === shiftsByPark.current.get(d.depot_id)) ??
+                        d,
+                )}
                 current={previous?.depot_id}
                 error={error}
                 loading={loading}
@@ -293,8 +419,11 @@ function Console({ user }: { user: string }) {
     return (
         <div className="shell">
             <aside>
-                <Brand />
-                <nav>
+                <div className="navigation-tools">
+                    <Brand />
+                    <SectionFinder board={b} navigate={navigate} current={page} />
+                </div>
+                <nav aria-label="Основные разделы">
                     {pages.map(
                         ([name, Icon], i) =>
                             visible(b, i) && (
@@ -302,10 +431,7 @@ function Console({ user }: { user: string }) {
                                     key={name}
                                     data-group={name === 'Сотрудники' || name === 'Пользователи' ? true : undefined}
                                     aria-current={page === i ? 'page' : undefined}
-                                    onClick={() => {
-                                        selectLayer(undefined);
-                                        setPage(i);
-                                    }}
+                                    onClick={() => navigate(i)}
                                 >
                                     <Icon />
                                     {name}
@@ -326,7 +452,12 @@ function Console({ user }: { user: string }) {
                     </button>
                 </div>
             </aside>
-            <main>
+            <main tabIndex={-1} aria-busy={loading}>
+                {loading && (
+                    <div role="status" className="work-progress">
+                        Обновление смены…
+                    </div>
+                )}
                 <header>
                     <div className="row">
                         <button
@@ -396,12 +527,17 @@ function Console({ user }: { user: string }) {
                         </button>
                     </div>
                 </header>
-                <MogilevData b={b} open={open} profile={Panel === Profile} />
+                {(Panel === Dispatch ||
+                    Panel === Profile ||
+                    Panel === Routes ||
+                    Panel === Schedules ||
+                    Panel === Catalog) && <MogilevData b={b} open={open} profile={Panel === Profile} />}
                 <Panel
                     key={Panel === Datasets ? context?.generation : b.id}
                     initialLayer={layer}
                     manageLayer={(value: 'stops' | 'routes' | 'matrix') => {
                         if (can(b, 'catalog')) {
+                            window.scrollTo({ top: 0 });
                             selectLayer(value);
                             setPage(pages.findIndex(([title]) => title === 'Геоданные'));
                         }
