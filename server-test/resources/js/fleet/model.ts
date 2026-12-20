@@ -109,6 +109,7 @@ export function weekdaysLabel(mask: number) {
 }
 export type Board = Shift & {
     uploads?: { bundle: string; total: number; received: number }[] | null;
+    has_local_map?: boolean;
     datasets?: import('./Datasets').Dataset[];
     sources?: import('./datasetFiles').Reference[];
     plan_sources?: Record<number, import('./datasetFiles').Reference[]> | null;

@@ -170,7 +170,8 @@ it('показывает путь действующего объезда и н�
     expect(view.route.platforms).toEqual(['c', 'a']);
     expect(view.route.geometry).toBeUndefined();
     expect(mappedRoute({ ...b, network: { ...network, effective: {} } }, line).route.path).toEqual([3, 2, 1]);
-    expect(localBackdrop({ ...b, depot_id: 27, network })).toBe('/local-map/depot-27.json');
+    expect(localBackdrop({ ...b, depot_id: 27, network })).toBeNull();
+    expect(localBackdrop({ ...b, depot_id: 27, network, has_local_map: true })).toBe('/local-map/depot-27.json');
     expect(localBackdrop({ ...b, mogilev_populated: true })).toBe('/local-map/mogilev.json');
 });
 it('ограничивает импорт и не навязывает источники города', () => {
@@ -191,4 +192,6 @@ it('держит поиск и команды в панелях, а кнопки
     expect(html).toContain('data-label="Операции" class="no-print"><div class="button-group"><button');
     expect(html).toContain('Поиск остановки и управление');
     expect(html).toContain('Импорт маршрутов');
+    expect(html).toContain('aria-label="Последовательность остановок"');
+    expect(html).toContain('class="stations"');
 });

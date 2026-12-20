@@ -4,7 +4,7 @@ import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { GeoMap, type RouteLayer } from './GeoMap';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { Plus, MapPin, Printer, Upload } from 'lucide-react';
+import { X, Plus, MapPin, Printer, Upload } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
 
@@ -134,6 +134,45 @@ function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant
             )}
             <GeoMap b={b} route={mapped?.route} />
         </section>
+    );
+}
+
+function StopSequence({ line, b }: { line: Variant; b: NetworkBoard }) {
+    const ref = useRef<HTMLDialogElement>(null);
+    const count = quantity(line.path.length, ['остановка', 'остановки', 'остановок']);
+    const id = 'sequence-' + line.id;
+    return (
+        <>
+            <button
+                className="sequence-open"
+                aria-haspopup="dialog"
+                aria-label={count + ' · ' + variantLabel(b, line)}
+                onClick={() => {
+                    ref.current?.showModal();
+                    ref.current?.querySelector('ol')?.scrollTo(0, 0);
+                }}
+            >
+                {count}
+            </button>
+            <dialog className="sequence" ref={ref} aria-labelledby={id}>
+                <div className="row between">
+                    <h2 id={id}>
+                        №{line.code} · вариант {line.variant}
+                    </h2>
+                    <button className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
+                        <X />
+                    </button>
+                </div>
+                <p>
+                    {direction(b, line)} · {count}
+                </p>
+                <ol tabIndex={0} aria-label="Последовательность остановок">
+                    {line.path.map((id, index) => (
+                        <li key={index}>{stop(b, id)}</li>
+                    ))}
+                </ol>
+            </dialog>
+        </>
     );
 }
 
@@ -278,20 +317,7 @@ export function Routes({
                                             <td data-label="Направление">
                                                 <div className="route-description">
                                                     <b>{direction(b, l)}</b>
-                                                    <details className="route-stops">
-                                                        <summary>
-                                                            {quantity(l.path.length, [
-                                                                'остановка',
-                                                                'остановки',
-                                                                'остановок',
-                                                            ])}
-                                                        </summary>
-                                                        <ol>
-                                                            {l.path.map((id, index) => (
-                                                                <li key={index}>{stop(b, id)}</li>
-                                                            ))}
-                                                        </ol>
-                                                    </details>
+                                                    <StopSequence line={l} b={b} />
                                                 </div>
                                             </td>
                                             <td data-label="Операции" className="no-print">
@@ -358,7 +384,7 @@ export function Routes({
                             )}
                         </RegistryBar>
                         <div className="scroll">
-                            <table>
+                            <table className="stations">
                                 <thead>
                                     <tr>
                                         <th>Остановка</th>

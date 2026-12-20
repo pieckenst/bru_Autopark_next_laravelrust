@@ -173,22 +173,27 @@ function SectionFinder({
     const ref = useRef<HTMLDialogElement>(null);
     const input = useRef<HTMLInputElement>(null);
     const [query, search] = useState('');
-    function show() {
+    const [expanded, expand] = useState<string>('');
+    function show(keyboard = false) {
         if (document.querySelector('dialog[open]')) return;
         search('');
-        ref.current?.showModal();
-        input.current?.focus();
+        expand(sectionGroups.find(([, items]) => items.some((title) => title === pages[current][0]))?.[0] ?? '');
+        const dialog = ref.current;
+        if (!dialog) return;
+        dialog.showModal();
+        dialog.scrollTop = 0;
+        if (keyboard || !window.matchMedia('(max-width: 760px)').matches) input.current?.focus();
     }
     useEffect(() => {
         function shortcut(e: KeyboardEvent) {
             if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK' && !document.querySelector('dialog[open]')) {
                 e.preventDefault();
-                show();
+                show(true);
             }
         }
         window.addEventListener('keydown', shortcut);
         return () => window.removeEventListener('keydown', shortcut);
-    }, []);
+    }, [current]);
     const groups = sectionGroups
         .map(([label, items]) => ({
             label,
@@ -207,12 +212,27 @@ function SectionFinder({
                 className="section-trigger"
                 aria-haspopup="dialog"
                 aria-keyshortcuts="Control+k Meta+k"
-                onClick={show}
+                onClick={() => show()}
             >
                 <Search />
                 Разделы<kbd>Ctrl K</kbd>
             </button>
-            <dialog className="section-finder" ref={ref} aria-label="Разделы системы">
+            <dialog
+                className="section-finder"
+                ref={ref}
+                aria-label="Разделы системы"
+                onClick={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (
+                        e.clientX < rect.left ||
+                        e.clientX > rect.right ||
+                        e.clientY < rect.top ||
+                        e.clientY > rect.bottom
+                    )
+                        e.currentTarget.close();
+                }}
+            >
                 <div className="row between">
                     <h2>Разделы</h2>
                     <button className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
@@ -232,26 +252,46 @@ function SectionFinder({
                         }
                     }}
                 />
-                {groups.map(({ label, indices }) => (
-                    <section key={label}>
-                        <h3>{label}</h3>
-                        <div>
-                            {indices.map((i) => {
-                                const [name, Icon] = pages[i];
-                                return (
+                {groups.map(({ label, indices }) => {
+                    const open = !!query.trim() || expanded === label;
+                    return (
+                        <section key={label}>
+                            {query.trim() ? (
+                                <h3>{label}</h3>
+                            ) : (
+                                <h3>
                                     <button
-                                        key={i}
-                                        aria-current={current === i ? 'page' : undefined}
-                                        onClick={() => go(i)}
+                                        type="button"
+                                        className="section-toggle"
+                                        aria-expanded={open}
+                                        aria-controls={'group-' + indices[0]}
+                                        onClick={() => expand(open ? '' : label)}
                                     >
-                                        <Icon />
-                                        {name}
+                                        {label}
+                                        <ChevronDown />
                                     </button>
-                                );
-                            })}
-                        </div>
-                    </section>
-                ))}
+                                </h3>
+                            )}
+                            <div id={'group-' + indices[0]} className="menu-reveal" inert={!open}>
+                                <div>
+                                    {indices.map((i) => {
+                                        const [name, Icon] = pages[i];
+                                        return (
+                                            <button
+                                                key={i}
+                                                aria-current={current === i ? 'page' : undefined}
+                                                onClick={() => go(i)}
+                                            >
+                                                <Icon />
+                                                {name}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </section>
+                    );
+                })}
                 {!groups.length && <p role="status">Нет доступных разделов по запросу.</p>}
             </dialog>
         </>
@@ -286,6 +326,7 @@ function Console({ user }: { user: string }) {
         router.post('/logout');
     }
     async function load(id?: number, calculation?: number, mode: 'login' | 'pick' | 'enter' | 'refresh' = 'refresh') {
+        selectLayer(undefined);
         const n = ++generation.current;
         reads.current?.abort();
         const controller = new AbortController();
@@ -295,7 +336,6 @@ function Console({ user }: { user: string }) {
         setLoading(true);
         setError('');
         if (mode !== 'refresh') {
-            selectLayer(undefined);
             setBoard(undefined);
             setNotice('');
         }

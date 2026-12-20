@@ -58,7 +58,7 @@ export function usePage<T>(items: T[], filter: string, size = 30) {
         navigation: items.length > size && (
             <div className="row no-print pager">
                 <label>
-                    Строк{' '}
+                    <span>Строк</span>
                     <select
                         value={limit}
                         onChange={(e) => {

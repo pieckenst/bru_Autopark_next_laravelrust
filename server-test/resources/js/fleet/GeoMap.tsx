@@ -57,7 +57,8 @@ const point = (f?: Feature | null) => {
     const g = geometry(f);
     return g?.type === 'Point' ? g.coordinates : undefined;
 };
-type MapBoard = Pick<Board, 'lines' | 'stops'> & Partial<Pick<Board, 'network' | 'depot_id' | 'mogilev_populated'>>;
+type MapBoard = Pick<Board, 'lines' | 'stops'> &
+    Partial<Pick<Board, 'network' | 'depot_id' | 'mogilev_populated' | 'has_local_map'>>;
 export type RouteLayer = {
     line: number;
     path: number[];
@@ -65,9 +66,10 @@ export type RouteLayer = {
     geometry?: import('./Geography').Shape | null;
 };
 export function localBackdrop(b: MapBoard) {
+    if (b.has_local_map && b.depot_id) return '/local-map/depot-' + b.depot_id + '.json';
     return b.mogilev_populated || b.network?.batches.some((x) => x.version === mogilevBatch)
         ? '/local-map/mogilev.json'
-        : '/local-map/depot-' + b.depot_id + '.json';
+        : null;
 }
 const title = (f: Feature, b: MapBoard) => {
     if (f.line) {
@@ -297,7 +299,10 @@ export function GeoMap({
                 };
                 const draw = (feature: Feature, past = false) => {
                     const g = geometry(feature);
-                    const label = (past ? 'Прежняя версия · ' : '') + title(feature, b);
+                    const line = route && b.lines.find((l) => l.id === route.line);
+                    const label = line
+                        ? '№' + line.code + ' · вариант ' + line.variant
+                        : (past ? 'Прежняя версия · ' : '') + title(feature, b);
                     const color = past ? '#ea580c' : kind === 'routes' || route ? '#1453bd' : '#00796a';
                     if (g?.type === 'Point') {
                         dot(g.coordinates, label, color, !showAll).on('click', () => {
@@ -411,7 +416,12 @@ export function GeoMap({
                 if (bounds.isValid()) map.fitBounds(bounds, { animate: false, padding: [38, 38], maxZoom: 17 });
                 if (!online) {
                     try {
-                        const response = await fetch(localBackdrop(b), { signal: controller.signal });
+                        const source = localBackdrop(b);
+                        if (!source) {
+                            notify('Для парка не установлена подложка. Можно подключить OpenStreetMap.');
+                            return;
+                        }
+                        const response = await fetch(source, { signal: controller.signal });
                         if (!response.ok) throw new Error();
                         const layer = parseBackdrop(await response.json());
                         if (!live) return;

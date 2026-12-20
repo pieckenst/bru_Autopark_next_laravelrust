@@ -138,6 +138,10 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
     if calculation.is_some() && board["calculation"].is_null() {
         laravel::abort!(404)
     }
+    if let Some(depot) = board["depot_id"].as_i64() {
+        let map = format!("public/local-map/depot-{depot}.json");
+        board["has_local_map"] = Value::Bool(std::path::Path::new(&map).is_file());
+    }
     let shared = board.as_object_mut().and_then(|b| b.remove("shared_accounts"));
     if let Some(ids) = shared.as_ref().and_then(Value::as_array)
         && let Some(users) = board["office"]["users"].as_array_mut()
