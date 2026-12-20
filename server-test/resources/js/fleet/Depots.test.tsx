@@ -121,6 +121,7 @@ it('ищет все слова в разных полях и предлагае�
     expect(matches('  ЦЕНТР   семен ', 'Семён', 'Центральная')).toBe(true);
     expect(matches('центр юг', 'Центр', null)).toBe(false);
     const render = (q: string) => renderToStaticMarkup(<RegistrySearch label="Поиск" value={q} set={() => {}} />);
+    for (const q of ['', 'а']) expect(render(q)).toContain('class="registry-search no-print"');
     expect(render('')).not.toContain('Очистить');
     expect(render('а')).toContain('Очистить');
 });

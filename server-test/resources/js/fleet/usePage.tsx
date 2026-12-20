@@ -12,7 +12,7 @@ export function matches(query: string, ...values: unknown[]) {
 
 export function RegistrySearch({ value, set, label }: { value: string; set: (v: string) => void; label: string }) {
     return (
-        <div className="registry-search">
+        <div className="registry-search no-print">
             <Search aria-hidden />
             <input
                 type="search"
