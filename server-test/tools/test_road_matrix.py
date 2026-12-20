@@ -29,6 +29,26 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LocalGraph(self.file, {"speed_kmh": 20}).route(pair)
 
+    def test_closure_respects_direction_and_required_approach(self):
+        items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53} for n in range(1, 5)]
+        for way, nodes in enumerate(([1, 2, 3], [1, 4, 2]), 10):
+            items.append({"type": "way", "id": way, "nodes": nodes, "tags": {"highway": "primary"}})
+        self.write({"elements": items})
+        config = {"manifest": {"kind": "matrix", "routing": {
+            "provider": "osm-local", "profile": "bus", "speed_kmh": 20}},
+            "pairs": [{"id": "out", "nodes": [1, 3]}, {"id": "back", "nodes": [3, 1]},
+                      {"id": "side", "nodes": [1, 2], "arrive_from": 1}]}
+        report = diagnose(config, self.file, closed_edge=(1, 2))
+        self.assertEqual(report["shared_segments"], [{"edge": [1, 2], "pairs": ["out", "side"]}])
+        forward, reverse, side = report["pairs"]
+        self.assertEqual(forward["closure"]["status"], "rerouted")
+        self.assertGreater(forward["closure"]["delta_m"], 0)
+        self.assertNotIn("closure", reverse)
+        self.assertEqual(side["closure"]["status"], "no_directed_path")
+        with self.assertRaisesRegex(ValueError, "existing directed"):
+            diagnose(config, self.file, closed_edge=(3, 4))
+        self.assertNotIn("closure", diagnose(config, self.file)["pairs"][0])
+
     def test_exclusive_publication_survives_write_failure(self):
         def failed(data, file, **options):
             file.write("{")

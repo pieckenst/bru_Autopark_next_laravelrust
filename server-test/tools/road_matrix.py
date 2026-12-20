@@ -316,7 +316,7 @@ class LocalGraph:
                 "origin_component": {"size": len(component), "boundary_ways": boundary(component)},
                 "target_component": {"size": len(other), "boundary_ways": boundary(other)}}
 
-    def route(self, pair):
+    def route(self, pair, *, closed_edge=None):
         start, end = pair["nodes"]
         if start == end or start not in self.xy or end not in self.xy:
             raise ValueError("Invalid road endpoints")
@@ -348,6 +348,8 @@ class LocalGraph:
             only = self.only.get((node, incoming))
             forbidden = self.denied.get((node, incoming), ())
             for dest, way, length, duration in self.edges[node]:
+                if closed_edge == (node, dest):
+                    continue
                 if dest == previous or dest == start or (only is not None and way not in only) or way in forbidden:
                     continue
                 if node == start and dest != pair.get("depart_to", dest):
@@ -413,24 +415,49 @@ def build(config, source, address_source=None):
     return {"manifest": meta | {"quality": "estimate"}, "features": features}
 
 
-def diagnose(config, source, address_source=None):
+def diagnose(config, source, address_source=None, *, closed_edge=None):
     """For local bus pairs only. Results are diagnostics, never importable measurements."""
     params = config["manifest"]["routing"]
     if params["provider"] != "osm-local" or params["profile"] != "bus" or config["manifest"]["kind"] != "matrix":
         raise ValueError("Expected a local bus deadhead matrix")
     graph = LocalGraph(source, params, address_source)
+    if closed_edge is not None:
+        a, b = closed_edge
+        if not any(edge[0] == b for edge in graph.edges.get(a, ())):
+            raise ValueError("Closure must identify an existing directed road segment")
     rows = []
+    users = defaultdict(list)
     for pair in config["pairs"]:
         if pair.get("purpose", "transfer") not in ("transfer", "dispatch", "return"):
             raise ValueError("Passenger traces require the established itinerary")
         try:
-            graph.route(pair)
+            route = graph.route(pair)
         except ValueError as exc:
             details = graph.diagnosis(pair) if isinstance(exc, NoDirectedPath) else {"status": "invalid_input_or_result"}
             rows.append({"id": pair["id"], "reason": str(exc), **details})
         else:
-            rows.append({"id": pair["id"], "status": "found"})
-    return {"pairs": rows, "excluded": graph.warnings, "incomplete": graph.incomplete,
+            nodes = route["nodes"]
+            segments = set(zip(nodes, nodes[1:]))
+            for segment in segments:
+                users[segment].append(pair["id"])
+            row = {"id": pair["id"], "status": "found"}
+            if closed_edge in segments:
+                try:
+                    alternative = graph.route(pair, closed_edge=closed_edge)
+                except NoDirectedPath:
+                    row["closure"] = {"status": "no_directed_path"}
+                except ValueError as exc:
+                    row["closure"] = {"status": "invalid_result", "reason": str(exc)}
+                else:
+                    row["closure"] = {"status": "rerouted", "time_basis": "model",
+                                      "delta_m": alternative["meters"] - route["meters"],
+                                      "delta_s": alternative["seconds"] - route["seconds"]}
+            rows.append(row)
+    # Count distinct configured paths per directed segment, without weighting by frequency.
+    shared = [{"edge": list(edge), "pairs": ids} for edge, ids in users.items() if len(ids) > 1]
+    shared.sort(key=lambda item: (-len(item["pairs"]), item["edge"]))
+    return {"pairs": rows, "shared_segments": shared, "closed_edge": closed_edge,
+            "excluded": graph.warnings, "incomplete": graph.incomplete,
             "graph_timestamp": graph.timestamp, "routing": params,
             "source": config["manifest"].get("source"), "license": config["manifest"].get("license")}
 
@@ -442,9 +469,14 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--addresses", type=Path)
     parser.add_argument("--diagnose", action="store_true", help="Only report local reachability and failures")
+    parser.add_argument("--close-edge", nargs=2, type=int, metavar=("FROM", "TO"),
+                        help="Recheck affected local bus paths after closing one directed segment")
     args = parser.parse_args()
+    if args.close_edge and not args.diagnose:
+        parser.error("--close-edge requires --diagnose")
     if args.diagnose:
-        report = diagnose(read(args.config), args.source, args.addresses)
+        report = diagnose(read(args.config), args.source, args.addresses,
+                          closed_edge=tuple(args.close_edge) if args.close_edge else None)
         write_json_atomic(args.output, report, indent=2)
         raise SystemExit(0)
     bundle = build(read(args.config), args.source, args.addresses)

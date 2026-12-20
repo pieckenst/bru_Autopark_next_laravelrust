@@ -123,14 +123,22 @@ fn outages(input: &Input, raw: &Value, reference: &Plan, reserve: bool, budget: 
         let answer = scenario.solve(reserve, budget);
         let elapsed = start.elapsed().as_micros();
         let delta = answer.best.as_ref().map(|plan| {
-            let changed = plan
-                .rows
-                .iter()
-                .zip(&reference.rows)
-                .filter(|(a, b)| a.crew_id != b.crew_id)
-                .count();
+            let previous: HashMap<_, _> = reference.rows.iter().map(|r| (r.trip_id, r.crew_id)).collect();
+            let mut lost = Vec::new();
+            let mut recovered = Vec::new();
+            let mut reassigned = Vec::new();
+            for row in &plan.rows {
+                match (previous[&row.trip_id], row.crew_id) {
+                    (Some(_), None) => lost.push(row.trip_id),
+                    (None, Some(_)) => recovered.push(row.trip_id),
+                    (Some(a), Some(b)) if a != b => reassigned.push(row.trip_id),
+                    _ => {}
+                }
+            }
+            let changed = lost.len() + recovered.len() + reassigned.len();
             json!({"additional_missed":plan.score.missed as i64-reference.score.missed as i64,
-                   "changed_rows":changed,"meters":plan.score.meters-reference.score.meters,
+                   "changed_rows":changed,"lost_trips":lost,"recovered_trips":recovered,
+                   "reassigned_trips":reassigned,"meters":plan.score.meters-reference.score.meters,
                    "minutes":plan.score.minutes-reference.score.minutes})
         });
         cases.push(json!({"from":road.origin,"to":road.destination,"version":road.version,
@@ -221,6 +229,13 @@ fn enumeration_cross_checks_capacity_final_return_and_service_gaps() {
     assert_eq!(cases[0]["from"], 2);
     assert_eq!(cases[0]["delta"]["additional_missed"], 2);
     assert_eq!(cases[1]["delta"]["additional_missed"], 1);
+    assert_eq!(cases[0]["delta"]["lost_trips"], json!([1, 2]));
+    assert_eq!(cases[1]["delta"]["lost_trips"], json!([1]));
+    assert_eq!(cases[1]["delta"]["recovered_trips"], json!([]));
+    let mut reversed = prior.clone();
+    reversed.rows.reverse();
+    let shuffled = outages(&input, &raw, &reversed, false, 1000);
+    assert_eq!(shuffled[1]["delta"], cases[1]["delta"]);
     assert_eq!(cases[1]["search"]["score"]["meters"], 1300);
     assert_eq!(cases[1]["termination"], "complete");
     assert_eq!(cases[1]["search"]["independent_check"], true);
