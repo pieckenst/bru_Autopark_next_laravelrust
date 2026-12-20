@@ -3044,6 +3044,19 @@ async fn depots_require_separate_active_memberships_and_admin_grants(app: Applic
         .assert_json_count_at("network.batches", 0);
     let depot = new.json()["depot_id"].as_i64().unwrap();
     let grant = format!("/api/v1/depots/{depot}/members");
+    let candidates = format!("/api/v1/depots/{depot}/member-candidates/{source}");
+    let directory = app.get(&candidates).acting_as(&c.user).await;
+    directory.assert_ok();
+    assert_eq!(
+        directory.json(),
+        json!([{"id":target, "name":other.name, "email":other.email,
+        "role":null,"enabled":null,"active":false}])
+    );
+    app.get(&candidates).acting_as(&other).await.assert_status(404);
+    app.get(format!("/api/v1/depots/{source}/member-candidates/{source}"))
+        .acting_as(&c.user)
+        .await
+        .assert_status(404);
     let form = json!({"source":source,"target":target,"role":"viewer"});
     let list = app.get("/api/v1/shifts").acting_as(&other).await;
     assert_eq!(list.json().as_array().unwrap().len(), 1);
@@ -3058,6 +3071,13 @@ async fn depots_require_separate_active_memberships_and_admin_grants(app: Applic
         .assert_status(403);
     app.post(&grant).acting_as(&c.user).json(form.clone()).await.assert_ok();
     app.post(&grant).acting_as(&c.user).json(form).await.assert_status(422);
+    app.get(&candidates)
+        .acting_as(&c.user)
+        .await
+        .assert_ok()
+        .assert_json_path("0.role", "viewer")
+        .assert_json_path("0.active", true);
+    app.get(&candidates).acting_as(&other).await.assert_status(404);
     app.get(&url)
         .acting_as(&other)
         .await
@@ -3078,6 +3098,17 @@ async fn depots_require_separate_active_memberships_and_admin_grants(app: Applic
         .update()
         .await?;
     app.get(&url).acting_as(&other).await.assert_status(404);
+    app.get(&candidates)
+        .acting_as(&c.user)
+        .await
+        .assert_ok()
+        .assert_json_path("0.enabled", false)
+        .assert_json_path("0.active", false);
+    app.post(&grant)
+        .acting_as(&c.user)
+        .json(json!({"source":source,"target":target,"role":"admin"}))
+        .await
+        .assert_status(422);
     app.get(format!("/api/v1/shifts/{}", c.sid))
         .acting_as(&other)
         .await

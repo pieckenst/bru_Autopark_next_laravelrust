@@ -226,13 +226,14 @@ function Console({ user }: { user: string }) {
     };
     async function save(command: Command, key: string) {
         if (!b) return;
+        const started = generation.current;
         const { type, ...data } = command;
         const url = api + '/' + b.id;
         let result: { id?: number; calculation?: number; created?: number; new_shifts?: number } = {};
         if (type === 'user_create') await request(url + '/users', { revision: b.security_revision, ...data });
         else if (type === 'depot_grant')
             await request('/api/v1/depots/' + data.destination + '/members', {
-                source: b.depot_id,
+                source: data.source,
                 target: data.target,
                 role: data.role,
             });
@@ -248,6 +249,7 @@ function Console({ user }: { user: string }) {
                 revision: b.revision,
                 command: ['office', 'vehicle', 'network', 'ledger'].includes(type) ? { type, change: data } : command,
             });
+        if (started !== generation.current) return;
         edit(undefined);
         if (command.type === 'calculate' || command.type === 'approve')
             setPage(pages.findIndex(([name]) => name === 'Назначения'));

@@ -1,4 +1,6 @@
-use crate::http::handlers::{accounts, datasets, depots, network_imports, passenger, shifts, uploads, welcome};
+use crate::http::handlers::{
+    accounts, datasets, depots, member_candidates, network_imports, passenger, shifts, uploads, welcome,
+};
 use laravel::{auth::Authenticate, prelude::*};
 
 pub fn routes(route: &mut Router) {
@@ -8,6 +10,10 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", welcome::destroy);
         route.post("/api/v1/depots", depots::store);
         route.post("/api/v1/depots/{id}/members", depots::grant);
+        route.get(
+            "/api/v1/depots/{id}/member-candidates/{source}",
+            member_candidates::index,
+        );
         route.get("/api/v1/depots/{id}/network-imports/{batch}", network_imports::show);
         route.get("/api/v1/depots/{id}/passenger-preview/{batch}", passenger::show);
         route.post("/api/v1/shifts/{id}/users", accounts::store);

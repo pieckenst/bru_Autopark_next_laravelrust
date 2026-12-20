@@ -28,8 +28,8 @@ type PickerProps = {
 
 export function DepotPicker({ user, depots, current, select, refresh, logout, error, loading }: PickerProps) {
     const [create, showForm] = useState(false);
-    const [name, rename] = useState('Автопарк Могилёва');
-    const [preset, choose] = useState('mogilev_full');
+    const [name, rename] = useState('');
+    const [preset, choose] = useState('empty');
     const [saving, save] = useState(false);
     const [failure, warn] = useState('');
     const admin =
@@ -90,6 +90,11 @@ export function DepotPicker({ user, depots, current, select, refresh, logout, er
                             <legend>Начальные данные</legend>
                             {[
                                 [
+                                    'empty',
+                                    'Пустой парк',
+                                    'Только первая смена, базовые подразделения и должности. Маршруты можно добавить позже.',
+                                ],
+                                [
                                     'mogilev_full',
                                     'Могилёв · весь парк',
                                     '233 машины из реестра Fotobus и расписание BTrans. 976 сотрудников, ремонты, склад, продажи и три утренние смены смоделированы.',
@@ -99,11 +104,6 @@ export function DepotPicker({ user, depots, current, select, refresh, logout, er
                                     'Могилёв · только маршрутная сеть',
                                     '44 маршрута, 88 направлений и 329 названий остановок. Отправления есть для 81 направления. Снимок от 17.12.2026.',
                                 ],
-                                [
-                                    'empty',
-                                    'Пустой парк',
-                                    'Только первая смена, базовые подразделения и должности. Маршруты можно добавить позже.',
-                                ],
                             ].map(([value, label, description]) => (
                                 <label key={value} className="preset">
                                     <input
@@ -111,11 +111,7 @@ export function DepotPicker({ user, depots, current, select, refresh, logout, er
                                         name="preset"
                                         checked={preset === value}
                                         value={value}
-                                        onChange={() => {
-                                            choose(value);
-                                            if (!name.trim() || name === 'Автопарк Могилёва')
-                                                rename(value !== 'empty' ? 'Автопарк Могилёва' : '');
-                                        }}
+                                        onChange={() => choose(value)}
                                     />
                                     <span>
                                         <b>{label}</b>

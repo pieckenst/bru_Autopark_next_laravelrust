@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod datasets;
 pub mod depots;
+pub mod member_candidates;
 pub mod network_imports;
 pub mod passenger;
 pub mod shifts;

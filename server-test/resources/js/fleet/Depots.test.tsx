@@ -1,3 +1,5 @@
+import { accessLabel } from './office/ParkAccess';
+import { matches, RegistrySearch } from './usePage';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { MogilevData } from './Mogilev';
@@ -105,4 +107,20 @@ it('читает видимость памятки из настроек тек�
     } finally {
         vi.unstubAllGlobals();
     }
+});
+
+it('различает новый, действующий, приостановленный и заблокированный доступ', () => {
+    const member = { id: 5, name: 'Пользователь', email: '', role: null, enabled: null, active: false };
+    expect(accessLabel(member)).toBe('Нет доступа');
+    const linked = { ...member, role: 'viewer', enabled: true };
+    expect(accessLabel(linked)).toContain('вне периода');
+    expect(accessLabel({ ...linked, enabled: false })).toContain('заблокирован');
+    expect(accessLabel({ ...linked, active: true })).toBe('Наблюдатель · действует');
+});
+it('ищет все слова в разных полях и предлагает очистку только для непустой строки', () => {
+    expect(matches('  ЦЕНТР   семен ', 'Семён', 'Центральная')).toBe(true);
+    expect(matches('центр юг', 'Центр', null)).toBe(false);
+    const render = (q: string) => renderToStaticMarkup(<RegistrySearch label="Поиск" value={q} set={() => {}} />);
+    expect(render('')).not.toContain('Очистить');
+    expect(render('а')).toContain('Очистить');
 });

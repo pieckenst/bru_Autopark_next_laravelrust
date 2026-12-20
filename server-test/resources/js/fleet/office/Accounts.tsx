@@ -1,21 +1,10 @@
+import { usePage, matches, RegistrySearch } from '../usePage';
+import { ParkAccess } from './ParkAccess';
 import { Secondary } from './Lifecycle';
 import { useState } from 'react';
 import { KeyRound, Plus, LockKeyhole, LockKeyholeOpen, ShieldCheck } from 'lucide-react';
 import { type Tools, type Shift, type Field, type Option, check, date, field, pick, roles, stamp } from '../model';
-import {
-    Events,
-    Grid,
-    Search,
-    Status,
-    Tabs,
-    choices,
-    day,
-    leaveFields,
-    email,
-    office,
-    optional,
-    person,
-} from './shared';
+import { Events, Grid, Status, Tabs, choices, day, leaveFields, email, office, optional, person } from './shared';
 import type { Account } from './types';
 import { RecordCard } from './Personnel';
 
@@ -24,9 +13,8 @@ const passwords: Field[] = [
     { name: 'confirm', label: 'Повтор пароля', kind: 'password' },
 ];
 export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] }) {
-    const destinations: Option[] = depots
-        .filter((d) => d.role === 'admin' && d.depot_id !== b.depot_id)
-        .map((d) => [d.depot_id, d.depot]);
+    const parks = depots.filter((d) => d.role === 'admin' && d.depot_id !== b.depot_id);
+    const [selectedUser, selectUser] = useState<number>();
     const o = b.office;
     const [tab, set] = useState('Учётные записи'),
         [query, filter] = useState(''),
@@ -60,8 +48,9 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
     const users = o.users.filter(
         (u) =>
             (!status || u.role === status || o.secondary.some((x) => x.role === status && x.user_id === u.id)) &&
-            [u.email, u.name, person(b, u.employee_id)].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+            matches(query, u.email, u.name, person(b, u.employee_id)),
     );
+    const page = usePage(users, JSON.stringify([query, status]));
     const options: Option[] = o.capabilities.map((c) => [c.code, c.label]);
     return (
         <>
@@ -73,10 +62,26 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                 </button>
             </div>
             <Tabs
-                items={['Учётные записи', 'Матрица прав', 'Делегирование', 'Условия выпуска', 'Аудит']}
+                items={[
+                    'Учётные записи',
+                    ...(parks.length ? ['Между парками'] : []),
+                    'Матрица прав',
+                    'Делегирование',
+                    'Условия выпуска',
+                    'Аудит',
+                ]}
                 selected={tab}
-                change={set}
+                change={(value) => {
+                    selectUser(undefined);
+                    set(value);
+                }}
             />
+            {tab === 'Между парками' &&
+                (parks.length ? (
+                    <ParkAccess b={b} open={open} parks={parks} user={selectedUser} />
+                ) : (
+                    <p>Нет других доступных парков для управления.</p>
+                ))}
             {tab === 'Учётные записи' && (
                 <>
                     <div className="stats">
@@ -96,7 +101,7 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                         <div className="row between">
                             <h2>Доступ к парку · {users.length}</h2>
                             <div className="row">
-                                <Search value={query} set={filter} label="Имя или почта" />
+                                <RegistrySearch value={query} set={filter} label="Имя или почта" />
                                 <select
                                     aria-label="Фильтр по роли"
                                     value={status}
@@ -111,7 +116,7 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                                 </select>
                             </div>
                         </div>
-                        {users.map((u) => {
+                        {page.rows.map((u) => {
                             const target = u.id,
                                 me = target === o.uid;
                             return (
@@ -248,19 +253,12 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                                             >
                                                 Завершить сессии
                                             </button>
-                                            {destinations.length > 0 && u.effective && (
+                                            {parks.length > 0 && u.effective && (
                                                 <button
-                                                    onClick={() =>
-                                                        open(
-                                                            'Доступ в другой парк · ' + u.name,
-                                                            { type: 'depot_grant', target },
-                                                            [
-                                                                pick('destination', 'Другой автопарк', destinations),
-                                                                chooseRole('viewer'),
-                                                            ],
-                                                            'Сохранится тот же логин. Личное дело и права исходного парка не переносятся. Существующий доступ в другом парке останется без изменений.',
-                                                        )
-                                                    }
+                                                    onClick={() => {
+                                                        selectUser(target);
+                                                        set('Между парками');
+                                                    }}
                                                 >
                                                     Доступ в другой парк
                                                 </button>
@@ -312,6 +310,7 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                                 </details>
                             );
                         })}
+                        {page.navigation}
                         {!users.length && <p>Пользователи не найдены.</p>}
                     </section>
                 </>
