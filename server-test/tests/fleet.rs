@@ -3819,3 +3819,27 @@ async fn publication_respects_detour_boundaries_and_partial_schedule_replacement
     assert_eq!(c.ok(geo_step(id, "check")).await["issues"].as_array().unwrap().len(), 1);
     Ok(())
 }
+
+#[laravel::test]
+async fn public_stop_candidates_preserve_observations_without_publication(app: Application) -> laravel::Result<()> {
+    let (user, sid) = setup().await?;
+    let places =
+        json!([{"id":"node/77","kind":"stop","name":"Площадь","date":"2026-01-02T00:00:00Z","points":[[27,53]]}]);
+    for expected in [1, 0] {
+        let added = db::query!("SELECT geo_cache_osm_stops(depot_id,{places}::jsonb) FROM shifts WHERE id={sid}")
+            .scalar::<i32>()
+            .await?;
+        assert_eq!(added, Some(expected));
+    }
+    app.get(format!("/api/v1/shifts/{sid}/osm-stops"))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_json_path("0.id", "node/77")
+        .assert_json_path("0.points.0.0", 27);
+    let count = db::query!("SELECT count(*) FROM geo_verified_platforms")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(count, Some(0));
+    Ok(())
+}

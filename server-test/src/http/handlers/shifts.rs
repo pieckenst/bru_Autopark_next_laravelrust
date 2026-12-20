@@ -21,6 +21,24 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     board(user.id as i64, id, None).await
 }
 
+pub async fn osm_stops(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    let uid = user.id as i64;
+    let data = db::query!(
+        r#"SELECT coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'id','node/'||p.node_id,'kind','stop','name',p.name,
+        'date',to_char(p.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'points',jsonb_build_array(p.geometry->'coordinates')) ORDER BY p.node_id)
+        FROM (SELECT DISTINCT ON (node_id) * FROM geo_osm_stops WHERE depot_id=s.depot_id
+            ORDER BY node_id,observed_at DESC) p),'[]')
+        FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+        WHERE s.id={id} AND a.user_id={uid}"#
+    )
+    .scalar::<Value>()
+    .await?
+    .or_abort(404)?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
 pub async fn proposal(
     Authenticated(user): Authenticated<User>,
     Params((id, calculation)): Params<(i64, i64)>,
@@ -98,6 +116,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             )) END,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id ) END,
+            'has_osm_stops',EXISTS(SELECT FROM geo_osm_stops WHERE depot_id=s.depot_id),
             'mogilev_populated',EXISTS(SELECT FROM security_events WHERE depot_id=s.depot_id AND action='populate_mogilev'),
             'timetable',timetable_register(s.depot_id),
             'cards',ARRAY(SELECT details FROM vehicle_cards WHERE depot_id=s.depot_id

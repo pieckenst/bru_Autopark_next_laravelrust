@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
         route.post("/api/v1/password", accounts::password);
         route.get("/api/v1/shifts", shifts::index);
         route.get("/api/v1/shifts/{id}", shifts::show);
+        route.get("/api/v1/shifts/{id}/osm-stops", shifts::osm_stops);
         route.get("/api/v1/shifts/{id}/uploads/{bundle}", uploads::show);
         route.get("/api/v1/shifts/{id}/datasets/{dataset}", datasets::show);
         route.get("/api/v1/shifts/{id}/calculations/{calculation}", shifts::proposal);
