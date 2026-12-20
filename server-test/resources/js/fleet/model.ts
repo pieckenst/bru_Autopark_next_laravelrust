@@ -83,6 +83,8 @@ type Alternatives = Pick<Board, 'yard' | 'verified_only'> & {
     best: Proposal | null;
     visited: number;
     limited: boolean;
+    termination?: 'complete' | 'node_limit' | 'time_limit';
+    algorithm?: string;
 };
 type Item = { id: number; name: string };
 export type TimetableTemplate = {

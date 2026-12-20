@@ -57,6 +57,25 @@ function approvalButtons(html: string) {
 }
 
 describe('Planning calculation status', () => {
+    it('различает причины остановки и сохраняет неизвестную причину в старых расчётах', () => {
+        for (const [termination, label] of [
+            ['time_limit', 'лимит времени'],
+            ['node_limit', 'лимит узлов'],
+            [undefined, 'лимит поиска'],
+        ] as const) {
+            const html = render(8, [], {
+                ...calculation,
+                alternatives: {
+                    ...calculation.alternatives,
+                    limited: true,
+                    termination,
+                    algorithm: termination ? 'duty-chain/1' : undefined,
+                },
+            });
+            expect(html).toContain(label + ', оптимальность не доказана');
+            expect(html.includes('duty-chain/1')).toBe(!!termination);
+        }
+    });
     it('allows approval of a fresh proposal', () => {
         const html = render(calculation.revision);
         expect(html).not.toContain('Данные парка изменились после расчёта');

@@ -102,29 +102,76 @@ fn metrics(input: &Input, raw: &Value, plan: Option<&Plan>, reserve: bool) -> Va
     "service_m_known":passenger,"unknown_service_count":unknown,"first_leg_m":dispatch,"between_m":transfer,"return_m":input.yard.map(|_|home),
     "missing_movement_times":missing_time,"crews_used":used.len()})
 }
+// Remove each directed connection used by the reference duty in a separate snapshot.
+// Do not treat the reverse road as closed or reuse an earlier allocation as a new pin.
+fn outages(input: &Input, raw: &Value, reference: &Plan, reserve: bool, budget: usize) -> Value {
+    let edges: std::collections::BTreeSet<_> = reference
+        .rows
+        .iter()
+        .flat_map(|r| [r.inbound.as_ref(), r.homebound.as_ref()])
+        .flatten()
+        .map(|r| (r.origin, r.destination))
+        .collect();
+    let mut cases = Vec::new();
+    for edge in edges {
+        let mut scenario = input.clone();
+        let road = scenario
+            .transfers
+            .remove(&edge)
+            .expect("a planned leg must have a source");
+        let start = Instant::now();
+        let answer = scenario.solve(reserve, budget);
+        let elapsed = start.elapsed().as_micros();
+        let delta = answer.best.as_ref().map(|plan| {
+            let changed = plan
+                .rows
+                .iter()
+                .zip(&reference.rows)
+                .filter(|(a, b)| a.crew_id != b.crew_id)
+                .count();
+            json!({"additional_missed":plan.score.missed as i64-reference.score.missed as i64,
+                   "changed_rows":changed,"meters":plan.score.meters-reference.score.meters,
+                   "minutes":plan.score.minutes-reference.score.minutes})
+        });
+        cases.push(json!({"from":road.origin,"to":road.destination,"version":road.version,
+            "dataset":road.dataset,"feature":road.feature,"quality":road.provenance.map(|v|v.quality),
+            "visited":answer.visited,"termination":answer.termination,"solve_us":elapsed,
+            "delta":delta,"search":metrics(&scenario,raw,answer.best.as_ref(),reserve)}));
+    }
+    Value::Array(cases)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let path = args
         .next()
-        .ok_or("Pass a planning_input JSON file followed by optional --exact and --reserve")?;
-    let (mut exact, mut reserve) = (false, false);
+        .ok_or("Pass a planning_input JSON file followed by optional --exact, --reserve and --outages")?;
+    let (mut exact, mut reserve, mut simulate) = (false, false, false);
     for arg in args {
         match arg.as_str() {
             "--exact" => exact = true,
             "--reserve" => reserve = true,
+            "--outages" => simulate = true,
             _ => return Err("Unknown option".into()),
         }
     }
     let raw: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let input: Input = serde_json::from_value(raw.clone())?;
+    if simulate && input.trips.iter().any(|t| t.departed.is_some()) {
+        return Err("Outages require a prospective shift without recorded departures".into());
+    }
     let started = Instant::now();
     let solution = input.solve(reserve, 120_000);
     let elapsed = started.elapsed();
     let mut output = json!({"sources":raw["sources"],"active":solution.active_trips,"yard_required":input.yard.is_some(),"reserve_allowed":reserve,
-     "visited":solution.visited,"limited":solution.limited,"solve_us":elapsed.as_micros(),
+     "algorithm":solution.algorithm,"termination":solution.termination,"visited":solution.visited,"limited":solution.limited,"solve_us":elapsed.as_micros(),
      "baseline":metrics(&input,&raw,solution.baseline.as_ref(),reserve),
      "greedy":metrics(&input,&raw,solution.greedy.as_ref(),reserve),
      "search":metrics(&input,&raw,solution.best.as_ref(),reserve)});
+    if simulate {
+        let reference = solution.best.as_ref().ok_or("No feasible reference plan was found")?;
+        output["outages"] = outages(&input, &raw, reference, reserve, 120_000);
+    }
     if exact {
         let now = Instant::now();
         let (count, plan) = exhaustive(&input, reserve);
@@ -168,6 +215,16 @@ fn enumeration_cross_checks_capacity_final_return_and_service_gaps() {
     assert_eq!(stats["return_m"], 3100);
     assert_eq!(stats["service_m_known"], 8000);
     assert_eq!(stats["unknown_service_count"], 1);
+    let prior = plan.as_ref().unwrap();
+    let cases = outages(&input, &raw, prior, false, 1000);
+    assert_eq!(cases.as_array().unwrap().len(), 3);
+    assert_eq!(cases[0]["from"], 2);
+    assert_eq!(cases[0]["delta"]["additional_missed"], 2);
+    assert_eq!(cases[1]["delta"]["additional_missed"], 1);
+    assert_eq!(cases[1]["search"]["score"]["meters"], 1300);
+    assert_eq!(cases[1]["termination"], "complete");
+    assert_eq!(cases[1]["search"]["independent_check"], true);
+    assert_eq!(input.validate(&prior.rows, false).as_ref(), Some(prior));
     input.transfers.remove(&(5, 3));
     let best = exhaustive(&input, false).1.unwrap();
     assert_eq!(best.score.missed, 1);
@@ -201,6 +258,12 @@ fn overnight_duty_has_a_hand_calculated_score_and_binding_limits() {
     };
     let best = input.solve(true, 1000).best.unwrap();
     assert_eq!(best.score, expected);
+    let closures = outages(&input, &Value::Null, &best, true, 1000);
+    assert_eq!(closures.as_array().unwrap().len(), 3);
+    for case in closures.as_array().unwrap() {
+        assert_eq!(case["termination"], "complete");
+        assert!(case["search"].is_null() && case["delta"].is_null());
+    }
     assert_eq!(exhaustive(&input, true).1.unwrap().score, expected);
     assert_eq!(oracle::evaluate(&input, &best.rows, true), Some(expected));
     let mut tampered = best.rows.clone();

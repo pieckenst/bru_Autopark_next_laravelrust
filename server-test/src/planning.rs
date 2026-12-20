@@ -123,6 +123,16 @@ pub struct RequestCrew {
     pub crew: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Termination {
+    Complete,
+    NodeLimit,
+    TimeLimit,
+}
+
+pub const ALGORITHM_VERSION: &str = "duty-chain/1";
+
 #[derive(Serialize, Deserialize)]
 pub struct Alternatives {
     pub yard: Option<i64>,
@@ -137,6 +147,10 @@ pub struct Alternatives {
     pub best: Option<Plan>,
     pub visited: usize,
     pub limited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination: Option<Termination>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -509,7 +523,7 @@ impl Input {
             budget,
             expired,
             visited: 0,
-            limited: false,
+            termination: Termination::Complete,
             best: greedy
                 .iter()
                 .chain(baseline.iter().filter(|_| self.requested.is_none()))
@@ -532,7 +546,9 @@ impl Input {
             greedy,
             best,
             visited: search.visited,
-            limited: search.limited,
+            limited: search.termination != Termination::Complete,
+            termination: Some(search.termination),
+            algorithm: Some(ALGORITHM_VERSION.to_owned()),
         }
     }
 }
@@ -542,13 +558,17 @@ struct Search<'a> {
     budget: usize,
     expired: &'a dyn Fn() -> bool,
     visited: usize,
-    limited: bool,
+    termination: Termination,
     best: Option<Plan>,
 }
 impl Search<'_> {
     fn visit(&mut self, pos: &mut [Position], rows: &mut Vec<Row>, score: Score) {
-        if self.visited >= self.budget || (self.expired)() {
-            self.limited = true;
+        if self.visited >= self.budget {
+            self.termination = Termination::NodeLimit;
+            return;
+        }
+        if (self.expired)() {
+            self.termination = Termination::TimeLimit;
             return;
         }
         self.visited += 1;
@@ -570,7 +590,7 @@ impl Search<'_> {
         let input = self.input;
         for i in input.options(t, false) {
             if (self.expired)() {
-                self.limited = true;
+                self.termination = Termination::TimeLimit;
                 break;
             }
             let Some(r) = input.row(t, i, pos, self.allow, input.requested) else {
@@ -585,7 +605,7 @@ impl Search<'_> {
             if let (Some(i), Some(p)) = (i, previous) {
                 pos[i] = p
             }
-            if self.limited {
+            if self.termination != Termination::Complete {
                 break;
             }
         }
@@ -859,6 +879,19 @@ mod tests {
         };
         let result = input.solve_with_expiry(false, 120_000, &expired);
         assert!(result.limited && result.visited == 0 && expired());
+        assert_eq!(result.termination, Some(Termination::TimeLimit));
+        let bounded = input.solve_with_expiry(false, 0, &|| false);
+        assert!(bounded.limited);
+        assert_eq!(bounded.termination, Some(Termination::NodeLimit));
+        let complete = input.solve_with_expiry(false, 100, &|| false);
+        assert_eq!(complete.termination, Some(Termination::Complete));
+        assert_eq!(complete.algorithm.as_deref(), Some(ALGORITHM_VERSION));
+        let mut old = serde_json::to_value(&complete).unwrap();
+        for field in ["algorithm", "termination"] {
+            old.as_object_mut().unwrap().remove(field);
+        }
+        let restored: Alternatives = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), old);
         assert_eq!(result.baseline, input.validate(&baseline.rows, false));
         assert_eq!(result.greedy, input.validate(&greedy.rows, false));
         assert_eq!(result.best, result.greedy);

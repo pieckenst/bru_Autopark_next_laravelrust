@@ -36,6 +36,8 @@ async fn demo_board(app: Application) -> laravel::Result<()> {
     let response = app.get(&url).acting_as(&user).await;
     response
         .assert_ok()
+        .assert_json_path("calculation.alternatives.algorithm", "duty-chain/1")
+        .assert_json_path("calculation.alternatives.termination", "complete")
         .assert_json_path("calculation.alternatives.best.score.missed", 0);
     Ok(())
 }

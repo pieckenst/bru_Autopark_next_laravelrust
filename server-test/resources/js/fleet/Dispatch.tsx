@@ -502,11 +502,16 @@ export function Planning({ b, open }: PlanningTools) {
                         Расчёт №{calc.id} · {sol.allow_reserve ? 'с резервом' : 'без резерва'} · узлов поиска{' '}
                         {sol.visited} ·{' '}
                         {sol.limited
-                            ? 'лимит поиска, оптимальность не доказана'
+                            ? (sol.termination === 'node_limit'
+                                  ? 'лимит узлов'
+                                  : sol.termination === 'time_limit'
+                                    ? 'лимит времени'
+                                    : 'лимит поиска') + ', оптимальность не доказана'
                             : sol.best
                               ? 'поиск завершён'
                               : 'нет допустимого решения'}
                         <small className="block">
+                            {sol.algorithm && <span>Алгоритм {sol.algorithm} · </span>}
                             {sol.yard == null ? 'Без возврата в депо' : 'Депо · ' + stop(b, sol.yard)} ·{' '}
                             {sol.verified_only ? 'только проверенные переезды' : 'разрешены непроверенные переезды'}
                         </small>
