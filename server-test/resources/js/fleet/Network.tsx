@@ -137,43 +137,100 @@ function RouteMap({ b, selected, change }: { b: NetworkBoard; selected?: Variant
     );
 }
 
-function StopSequence({ line, b }: { line: Variant; b: NetworkBoard }) {
+function DetailsList({
+    title,
+    subtitle,
+    label,
+    action,
+    items,
+    ordered = false,
+}: {
+    title: string;
+    subtitle: string;
+    label: string;
+    action: string;
+    items: string[];
+    ordered?: boolean;
+}) {
     const ref = useRef<HTMLDialogElement>(null);
-    const count = quantity(line.path.length, ['остановка', 'остановки', 'остановок']);
-    const id = 'sequence-' + line.id;
+    const List = ordered ? 'ol' : 'ul';
     return (
         <>
             <button
-                className="sequence-open"
+                type="button"
+                className={ordered ? 'sequence-open' : 'station-links'}
                 aria-haspopup="dialog"
-                aria-label={count + ' · ' + variantLabel(b, line)}
+                aria-label={action + ' · ' + title}
                 onClick={() => {
                     ref.current?.showModal();
-                    ref.current?.querySelector('ol')?.scrollTo(0, 0);
+                    ref.current?.querySelector('ol,ul')?.scrollTo(0, 0);
                 }}
             >
-                {count}
+                {action}
             </button>
-            <dialog className="sequence" ref={ref} aria-labelledby={id}>
+            <dialog className="sequence" ref={ref} aria-label={title}>
                 <div className="row between">
-                    <h2 id={id}>
-                        №{line.code} · вариант {line.variant}
-                    </h2>
-                    <button className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
+                    <h2>{title}</h2>
+                    <button type="button" className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
                         <X />
                     </button>
                 </div>
-                <p>
-                    {direction(b, line)} · {count}
-                </p>
-                <ol tabIndex={0} aria-label="Последовательность остановок">
-                    {line.path.map((id, index) => (
-                        <li key={index}>{stop(b, id)}</li>
+                <p>{subtitle}</p>
+                <List tabIndex={0} aria-label={label}>
+                    {items.map((item, i) => (
+                        <li key={i}>{item}</li>
                     ))}
-                </ol>
+                </List>
             </dialog>
         </>
     );
+}
+
+function StopSequence({ line, b }: { line: Variant; b: NetworkBoard }) {
+    const count = quantity(line.path.length, ['остановка', 'остановки', 'остановок']);
+    return (
+        <DetailsList
+            ordered
+            title={'№' + line.code + ' · вариант ' + line.variant}
+            subtitle={direction(b, line) + ' · ' + count}
+            action={count}
+            label="Последовательность остановок"
+            items={line.path.map((id) => stop(b, id))}
+        />
+    );
+}
+
+function StationLines({ station, lines, b }: { station: Board['stops'][number]; lines: Variant[]; b: NetworkBoard }) {
+    const codes = [...new Set(lines.map((l) => '№' + l.code))];
+    const summary = codes.join(', ');
+    if (codes.length <= 5 && summary.length <= 32) return summary || '—';
+    return (
+        <>
+            <span className="station-print">{summary}</span>
+            <DetailsList
+                title={station.name}
+                subtitle={quantity(lines.length, ['направление', 'направления', 'направлений'])}
+                action={quantity(codes.length, ['маршрут', 'маршрута', 'маршрутов'])}
+                label="Направления через остановку"
+                items={lines.map((l) => variantLabel(b, l))}
+            />
+        </>
+    );
+}
+
+function activeRegistry(b: NetworkBoard) {
+    const serving = new Map<number, Variant[]>();
+    const lines = orderedVariants(b.lines).map((base) => {
+        const { edition, route } = mappedRoute(b, base);
+        const line = { ...base, path: route.path, meters: edition?.meters ?? base.meters, edition };
+        for (const id of new Set(line.path)) {
+            const at = serving.get(id) ?? [];
+            at.push(line);
+            serving.set(id, at);
+        }
+        return line;
+    });
+    return { lines, serving };
 }
 
 export function Routes({
@@ -197,7 +254,7 @@ export function Routes({
     const estimates = estimatedLines(b);
     const edit = can(b, 'catalog');
     const stops = b.stops.map((s): [number, string] => [s.id, s.name]);
-    const lines = orderedVariants(b.lines);
+    const { lines, serving } = useMemo(() => activeRegistry(b), [b]);
     const index = new Map(b.stops.map((s) => [s.id, s.name]));
     const filtered = lines.filter((l) => matches(query, '№' + l.code, ...l.path.map((id) => index.get(id))));
     const filteredStops = [...b.stops]
@@ -312,7 +369,13 @@ export function Routes({
                                             </td>
                                             <td data-label="Вариант">{l.variant}</td>
                                             <td data-label="Расстояние">
-                                                {distanceLabel(l.meters, estimates.has(l.id))}
+                                                {distanceLabel(
+                                                    l.meters,
+                                                    l.edition
+                                                        ? l.edition.provenance?.quality !== 'verified'
+                                                        : estimates.has(l.id),
+                                                )}
+                                                {l.edition?.detour && <small>Объезд</small>}
                                             </td>
                                             <td data-label="Направление">
                                                 <div className="route-description">
@@ -445,13 +508,7 @@ export function Routes({
                                                 ))}
                                             </td>
                                             <td className="served-lines" data-label="Маршруты">
-                                                {[
-                                                    ...new Set(
-                                                        lines
-                                                            .filter((l) => l.path.includes(s.id))
-                                                            .map((l) => '№' + l.code),
-                                                    ),
-                                                ].join(', ') || '—'}
+                                                <StationLines station={s} lines={serving.get(s.id) ?? []} b={b} />
                                             </td>
                                             {edit && (
                                                 <td data-label="Операции" className="no-print">

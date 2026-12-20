@@ -195,3 +195,39 @@ it('держит поиск и команды в панелях, а кнопки
     expect(html).toContain('aria-label="Последовательность остановок"');
     expect(html).toContain('class="stations"');
 });
+
+it('учитывает пропуск остановки на объезде в обеих таблицах реестра', () => {
+    const line = lines[0];
+    const network = {
+        batches: [],
+        editions: [
+            {
+                id: 52,
+                line_id: line.id,
+                starts: '2026-12-01',
+                ends: '2026-12-31',
+                detour: true,
+                reason: 'Объезд',
+                meters: 9000,
+                points: [],
+            },
+        ],
+        effective: { [line.id]: { edition: 52, platforms: ['c', 'a'], version: 'r2' } },
+    };
+    const html = renderToStaticMarkup(<Routes b={{ ...b, network, lines: [line] }} open={vi.fn()} />);
+    expect(html).toContain('≈ 9 км');
+    expect(html).toContain('<small>Объезд</small>');
+    expect(html).toContain('2 остановки');
+    expect(html.split('<b>Центр</b>')[1].split('</tr>')[0]).toContain('data-label="Маршруты">—');
+});
+
+it('различает число маршрутов и направлений на пересадочной остановке', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({ ...lines[0], id: i + 21, code: String(i + 1) }));
+    const html = renderToStaticMarkup(
+        <Routes b={{ ...b, lines: [...rows, { ...rows[0], id: 30, variant: 1 }] }} open={vi.fn()} />,
+    );
+    expect(html).toContain('6 маршрутов · Центр');
+    expect(html).toContain('7 направлений');
+    expect(html).toContain('Направления через остановку');
+    expect(html).toContain('№1, №2, №3, №4, №5, №6');
+});

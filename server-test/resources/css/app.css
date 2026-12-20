@@ -1647,12 +1647,28 @@ dialog .row.end button {
 .sequence h2 {
     margin: 0;
 }
+@media screen {
+    .station-print {
+        display: none;
+    }
+}
+.station-links {
+    min-height: 36px;
+    color: var(--accent);
+    background: var(--bg);
+    padding: 6px 12px;
+}
 .sequence ol {
+    list-style: decimal inside;
+}
+.sequence ul {
+    list-style: none;
+}
+.sequence :is(ol, ul) {
     margin: 18px 0 0;
     max-height: 54dvh;
     overflow-y: auto;
     overscroll-behavior: contain;
-    list-style: decimal inside;
     scrollbar-width: thin;
     outline-offset: 3px;
 }
@@ -1666,8 +1682,8 @@ dialog .row.end button {
     color: var(--soft);
     font-variant-numeric: tabular-nums;
 }
-.sequence li:first-child,
-.sequence li:last-child {
+.sequence ol li:first-child,
+.sequence ol li:last-child {
     color: var(--accent);
     font-weight: 600;
     background: var(--green);
@@ -2050,7 +2066,7 @@ dialog form[aria-busy='true'] button.primary {
     .stations .button-group button {
         padding: 10px;
     }
-    .network-panel .directions td .sequence .row {
+    .network-panel td .sequence .row {
         justify-content: space-between;
     }
 }
