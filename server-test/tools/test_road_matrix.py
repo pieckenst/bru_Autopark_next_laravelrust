@@ -41,6 +41,10 @@ class RoutingTests(unittest.TestCase):
             write_json_atomic(self.file, {"v": 2})
         self.assertEqual(json.loads(self.file.read_bytes()), {"v": 1})
         self.assertEqual(list(self.directory.iterdir()), [self.file])
+        control = self.directory / "control"
+        with control.open("x"):
+            pass
+        self.assertEqual(self.file.stat().st_mode, control.stat().st_mode)
 
     def test_local_geometry_limit(self):
         nodes = [{"type": "node", "id": n, "lon": n / 100000, "lat": 53} for n in range(2001)]
@@ -135,6 +139,27 @@ class RoutingTests(unittest.TestCase):
                 "members": [{"role": "from", "type": "way", "ref": 1},
                             {"role": "to", "type": "way", "ref": 4 if via else 2}] +
                            [{"role": "via", "type": "way", "ref": n} for n in via or []]}
+
+    def test_u_turn_on_same_way_allows_continuation_in_both_directions(self):
+        self.graph()
+        items = json.loads(self.file.read_bytes())["elements"]
+        items = [e for e in items if e["type"] == "node"]
+        items.append({"type": "way", "id": 1, "nodes": [1, 2, 3], "tags": {"highway": "primary"}})
+        rule = self.rule({"restriction": "no_u_turn"})
+        rule["members"][1]["ref"] = 1
+        rule["members"].append({"role": "via", "type": "node", "ref": 2})
+        self.write({"elements": items + [rule]})
+        graph = LocalGraph(self.file, {"speed_kmh": 20})
+        for a, b in [(1, 3), (3, 1)]:
+            self.assertEqual(graph.route({"nodes": [a, b]})["nodes"], [a, 2, b])
+        # Arriving from 3 after driving 1-2-3 would require immediate reversal.
+        with self.assertRaisesRegex(ValueError, "No directed path"):
+            graph.route({"nodes": [1, 2], "arrive_from": 3})
+        rule["members"][1]["ref"] = 2
+        with self.assertRaisesRegex(ValueError, "No directed path"):
+            self.graph(relation=rule).route({"nodes": [1, 3]})
+        rule["members"].pop()
+        self.assertTrue(self.graph(relation=rule).excluded_ways)
 
     def test_bus_scope_precedes_quarantine(self):
         for tags in ({"except": "bus", "restriction": "no_left_turn"},

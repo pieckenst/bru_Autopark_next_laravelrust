@@ -16,17 +16,14 @@ def read(path):
 def write_json_atomic(target, payload, **options):
     """Publish a complete file exclusively, on the same filesystem (NTFS or POSIX)."""
     target = Path(target)
-    staging = tempfile.NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf-8",
-                                          delete=False)
-    path = Path(staging.name)
-    try:
-        with staging as file:
+    # Private staging directory, normal file mode filtered by the process umask.
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        path = Path(directory) / "output"
+        with path.open("x", encoding="utf-8") as file:
             json.dump(payload, file, ensure_ascii=False, allow_nan=False, **options)
             file.flush()
             os.fsync(file.fileno())
         os.link(path, target)
-    finally:
-        path.unlink(missing_ok=True)
 
 
 def distance(a, b):
@@ -199,6 +196,12 @@ class LocalGraph:
             node = via[0]["ref"]
             if node not in self.xy or not all(node in ways[w] for w in refs):
                 return exclude("disconnected turn")
+            if rule == "no_u_turn" and set(incoming) & set(outgoing):
+                if len(incoming) != 1 or len(outgoing) != 1 or ways[incoming[0]].count(node) != 1:
+                    return exclude("ambiguous U-turn")
+                # On a single way only the reverse edge is forbidden. The search
+                # already rejects dest == previous, including at the via node.
+                return
             for way in incoming:
                 if rule.startswith("only_"):
                     key = (node, way)
