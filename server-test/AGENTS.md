@@ -46,3 +46,7 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
+
+## Качество интерфейса Автопарка
+
+Для изменений React, TypeScript интерфейса, Inertia, CSS, рабочих сценариев, карт, навигации, печати и отображения прав обязательно применяй [autopark-ui-quality](.agents/skills/autopark-ui-quality/SKILL.md) вместе с применимыми навыками Laravel Rust. Сверяйся с [DESIGN.md](DESIGN.md). Перед завершением просматривай реальные снимки изменённых экранов, проверяй действия и дополняй [реестр регрессий](docs/ui-quality-regressions.md).
