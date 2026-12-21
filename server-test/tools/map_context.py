@@ -78,8 +78,8 @@ def connections(config, source, addresses, *, private=False):
     params = meta["routing"]
     if (meta["kind"], params["provider"], params["profile"]) != ("matrix", "osm-local", "bus"):
         raise ValueError("Expected a local bus deadhead matrix")
-    if not private and any("from_address" in pair or "to_address" in pair for pair in config["pairs"]):
-        raise ValueError("Address links require --private-depot and a protected map")
+    if not private:
+        raise ValueError("Service links require --private-depot and a protected map")
     graph = LocalGraph(source, params, addresses)
     links, labels, objects, seen = [], {}, {}, set()
     for pair in config["pairs"]:
@@ -117,13 +117,15 @@ if __name__ == "__main__":
     target.add_argument("output", nargs="?", type=Path)
     target.add_argument("--private-depot", type=int, help="Write an authenticated depot map outside public/")
     cli.add_argument("--relations", type=Path, help="Local dated OSM bus relations with all members")
-    cli.add_argument("--addresses", type=Path, help="Public OSM stops and buildings with coordinates")
-    cli.add_argument("--connections", type=Path, help="Explicit public node pairs for bus path estimates")
+    cli.add_argument("--addresses", type=Path, help="Private address verification layer")
+    cli.add_argument("--connections", type=Path, help="Private directed pairs for bus path estimates")
     cli.add_argument("--streets", type=Path, help="Public named streets and stops for the map and passenger graph only")
     cli.add_argument("--facilities", type=Path, help="Supplementary public buildings")
     cli.add_argument("--restrictions", type=Path, help="Full turn relations for the selected streets")
     cli.add_argument("--profile", type=Path, help="Local bus routing profile without a matrix configuration")
     args = cli.parse_args()
+    if (args.connections or args.addresses) and not args.private_depot:
+        cli.error("--connections and --addresses require --private-depot")
     if args.private_depot is not None:
         if args.private_depot < 1:
             cli.error("A positive depot id is required")

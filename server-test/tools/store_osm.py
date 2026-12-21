@@ -1,6 +1,7 @@
 """Stage public OSM stop nodes in an explicitly selected PostgreSQL database and depot."""
 import argparse
 import csv
+import re
 import io
 import json
 import subprocess
@@ -16,11 +17,11 @@ def publish_input(layer):
     places = []
     for p in layer.get("places", []):
         if (not isinstance(p, dict) or p.get("kind") not in ("stop", "building")
-                or not isinstance(p.get("id"), str) or not p["id"].startswith(("node/", "way/"))):
+                or not isinstance(p.get("id"), str) or not re.fullmatch(r"(node|way)/[1-9][0-9]{0,18}", p["id"])):
             raise ValueError("Invalid OSM place")
         if p["kind"] == "stop" and p["id"].startswith("node/"):
             if not all(p.get(k) for k in ("name", "date", "points")):
-                raise ValueError("Incomplete stop node")
+                raise ValueError(f"Incomplete stop node {p['id']}")
             places.append(p)
     if not places:
         raise ValueError("No public stop nodes")

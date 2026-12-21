@@ -45,6 +45,8 @@ class RoutingTests(unittest.TestCase):
             LocalGraph({"elements": items}, {"speed_kmh": 20})
 
     def test_invalid_places_fail_before_publication(self):
+        with self.assertRaisesRegex(ValueError, "node/82"):
+            publish_input({"places": [{"kind": "stop", "id": "node/82"}]})
         for bad in [None, [], {}, {"places": None}, {"places": [None]}, {"places": [{}]},
                     {"places": [{"kind": "stop", "id": "node/1"}]}]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -76,7 +78,12 @@ class RoutingTests(unittest.TestCase):
         config = {"manifest": {"kind": "matrix", "routing": {
             "provider": "osm-local", "profile": "bus", "speed_kmh": 20}},
             "pairs": [{"nodes": [1, 3], "id": "private-key"}, {"nodes": [3, 1]}]}
-        result = connections(config, self.file, None)
+        for purpose in ("transfer", "dispatch", "return"):
+            config["pairs"][0]["purpose"] = purpose
+            with self.assertRaisesRegex(ValueError, "private-depot"):
+                connections(config, self.file, None)
+        del config["pairs"][0]["purpose"]
+        result = connections(config, self.file, None, private=True)
         direct, reverse = result["links"]
         self.assertNotIn("private-key", json.dumps(result))
         self.assertEqual(len(direct["points"]), 3)
@@ -89,7 +96,7 @@ class RoutingTests(unittest.TestCase):
         del config["pairs"][0]["to_address"]
         config["pairs"].append({"nodes": [1, 3]})
         with self.assertRaisesRegex(ValueError, "Ambiguous"):
-            connections(config, self.file, None)
+            connections(config, self.file, None, private=True)
 
     def test_wrong_arrival_can_continue_around_loop_but_not_through_gate(self):
         items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53} for n in range(4)]

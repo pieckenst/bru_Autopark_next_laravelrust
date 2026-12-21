@@ -3848,7 +3848,9 @@ async fn public_stop_candidates_preserve_observations_without_publication(app: A
               BEGIN
                 PERFORM geo_cache_osm_stops(d,jsonb_build_array(item,item||bad));
                 RAISE EXCEPTION 'invalid observation accepted';
-              EXCEPTION WHEN check_violation THEN NULL; END;
+              EXCEPTION WHEN check_violation THEN
+                IF bad ? 'id' AND SQLERRM NOT LIKE '%идентификатор%' THEN RAISE; END IF;
+              END;
             END LOOP;
             IF EXISTS (SELECT FROM geo_osm_stops WHERE node_id=78) THEN RAISE EXCEPTION 'partial insert'; END IF;
             END $$"#,

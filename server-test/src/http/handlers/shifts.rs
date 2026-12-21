@@ -35,7 +35,7 @@ pub async fn road_map(Authenticated(user): Authenticated<User>, Params(id): Para
     .await?
     .or_abort(404)?;
     let bytes = tokio::fs::read(private_map(depot)).await.ok().or_abort(404)?;
-    let data = serde_json::from_slice::<Value>(&bytes).ok().or_abort(422)?;
+    let data = serde_json::from_slice::<Value>(&bytes).ok().or_abort(500)?;
     Ok(Json(data).with_header("cache-control", "private, no-store"))
 }
 
