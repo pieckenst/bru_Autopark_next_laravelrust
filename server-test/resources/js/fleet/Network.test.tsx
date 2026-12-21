@@ -1,3 +1,4 @@
+import { pathIssue } from './MapLookup';
 import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTrace';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -264,6 +265,11 @@ it('сохраняет дорожные изгибы, разрывы и исто
     graph.matches.е = [[4, [0.0016, 0.001], 'e']];
     expect(trace(graph, ['Д', 'Е'])[0].meters).toBe(44);
     expect(trace(graph, ['Е', 'Д'])).toEqual([]);
+    graph.matches.д.unshift([4, [0.0011, 0.001], 'far']);
+    graph.matches.е.push([4, [0.0018, 0.001], 'farther']);
+    expect(trace(graph, ['Д', 'Е'])[0]).toMatchObject({ meters: 44, start: 'd', end: 'e' });
+    graph.matches.б.push([3, [0.0015, 0.001], 'b2']);
+    expect(trace(graph, ['А', 'Б'])[0].end).toBe('b');
     graph.edges[1][2] = [55];
     expect(validGraph(graph)).toBe(false);
 });
@@ -271,4 +277,13 @@ it('сопоставляет форматы названий, но оставл�
     expect(nameKey('ул. Королёва')).toBe(nameKey('Королева улица'));
     expect(nameKey('Средняя Школа №13')).toBe(nameKey('СШ 13'));
     expect(new Set(Array.from({ length: 44 }, (_, n) => lineColor(String(n + 1)))).size).toBe(44);
+});
+
+it('различает причины разрыва и выбирает защищённый слой только в контексте смены', () => {
+    expect(pathIssue('directed_cut')).toContain('односторонние');
+    expect(pathIssue('barrier_cut')).toContain('ворота');
+    expect(pathIssue('check_turns_and_approaches')).toContain('поворотов');
+    expect(localBackdrop({ ...b, id: 42, has_private_map: true, has_local_map: true })).toBe(
+        '/api/v1/shifts/42/road-map',
+    );
 });

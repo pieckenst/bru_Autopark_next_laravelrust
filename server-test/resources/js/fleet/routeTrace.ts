@@ -71,7 +71,7 @@ function length(a: XY, b: XY) {
         Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(((a[0] - b[0]) * rad) / 2) ** 2;
     return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
-type Step = { edge: number; meters: number; prev?: Step };
+type Step = { edge: number; meters: number; prev?: Step; source?: Anchor };
 function push(q: Step[], v: Step) {
     let i = q.length;
     while (i > 0) {
@@ -100,7 +100,12 @@ function take(q: Step[]) {
 }
 
 function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
-    const goals = new Map(ends.map((a) => [a[0], a]));
+    const goals = new Map<number, Anchor[]>();
+    for (const a of ends) {
+        const list = goals.get(a[0]) ?? [];
+        list.push(a);
+        goals.set(a[0], list);
+    }
     const best = new Map<number, number>();
     const q: Step[] = [];
     let hit: { meters: number; prev: Step; anchor: Anchor } | undefined;
@@ -108,8 +113,8 @@ function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
     for (const [edge, xy, id] of starts) {
         const meters = length(xy, g.edges[edge][0]);
         // Stops can share a directed edge. Only advance towards its downstream end.
-        const end = goals.get(g.edges[edge][1]);
-        if (end && meters > length(end[1], g.edges[edge][0])) {
+        for (const end of goals.get(g.edges[edge][1]) ?? []) {
+            if (meters <= length(end[1], g.edges[edge][0])) continue;
             const m = length(xy, end[1]);
             if (m >= 1 && m <= limit && (!direct || m < direct.meters)) {
                 direct = {
@@ -121,8 +126,9 @@ function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
                 };
             }
         }
+        if (meters >= (best.get(edge) ?? Infinity)) continue;
         best.set(edge, meters);
-        push(q, { edge, meters });
+        push(q, { edge, meters, source: [edge, xy, id] });
     }
     while (q.length) {
         const prev = take(q);
@@ -131,8 +137,7 @@ function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
         const [xy, , next] = g.edges[prev.edge];
         for (const edge of next) {
             const [p, base] = g.edges[edge];
-            const end = goals.get(base);
-            if (end) {
+            for (const end of goals.get(base) ?? []) {
                 const meters = prev.meters + length(xy, end[1]);
                 if (meters >= 1 && meters <= limit && (!hit || meters < hit.meters))
                     hit = { prev, meters, anchor: [edge, end[1], end[2]] };
@@ -152,7 +157,7 @@ function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
         if (!step.prev) break;
         step = step.prev;
     }
-    const source = starts.find((s) => s[0] === step.edge)!;
+    const source = step.source!;
     points.push(source[1]);
     points.reverse();
     return {

@@ -21,6 +21,24 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     board(user.id as i64, id, None).await
 }
 
+fn private_map(depot: i64) -> String {
+    format!("storage/road-maps/depot-{depot}.json")
+}
+
+pub async fn road_map(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    let uid = user.id as i64;
+    let depot = db::query!(
+        "SELECT s.depot_id FROM shifts s JOIN live_access a ON a.depot_id=s.depot_id
+        WHERE s.id={id} AND a.user_id={uid} AND (a.role='admin' OR a.permissions && ARRAY['catalog','dispatcher'])"
+    )
+    .scalar::<i64>()
+    .await?
+    .or_abort(404)?;
+    let bytes = tokio::fs::read(private_map(depot)).await.ok().or_abort(404)?;
+    let data = serde_json::from_slice::<Value>(&bytes).ok().or_abort(422)?;
+    Ok(Json(data).with_header("cache-control", "private, no-store"))
+}
+
 pub async fn osm_stops(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     let uid = user.id as i64;
     let data = db::query!(
@@ -116,6 +134,7 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
             )) END,
             'dispatch_requirements',CASE WHEN 'dispatcher'=ANY(a.permissions) AND NOT (a.permissions && ARRAY['cashier','finance'])
                 THEN (SELECT jsonb_object_agg(t.id,t.required) FROM trip_status t WHERE t.shift_id=s.id ) END,
+            'may_read_map',(a.role='admin' OR a.permissions && ARRAY['catalog','dispatcher']),
             'has_osm_stops',EXISTS(SELECT FROM geo_osm_stops WHERE depot_id=s.depot_id),
             'mogilev_populated',EXISTS(SELECT FROM security_events WHERE depot_id=s.depot_id AND action='populate_mogilev'),
             'timetable',timetable_register(s.depot_id),
@@ -158,6 +177,9 @@ async fn board(uid: i64, id: i64, calculation: Option<i64>) -> laravel::Result<R
         laravel::abort!(404)
     }
     if let Some(depot) = board["depot_id"].as_i64() {
+        let authorized = board.as_object_mut().and_then(|b| b.remove("may_read_map")) == Some(Value::Bool(true));
+        board["has_private_map"] =
+            Value::Bool(authorized && tokio::fs::try_exists(private_map(depot)).await.unwrap_or(false));
         let map = format!("public/local-map/depot-{depot}.json");
         board["has_local_map"] = Value::Bool(std::path::Path::new(&map).is_file());
     }

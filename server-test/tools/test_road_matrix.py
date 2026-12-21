@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from map_context import reference, connections, backdrop
 from route_preview import projection, topology
+from store_osm import publish_input
 from road_matrix import LocalGraph, build, diagnose, write_json_atomic
 
 
@@ -34,9 +35,20 @@ class RoutingTests(unittest.TestCase):
         table = topology(graph, stops)
         self.assertEqual(table["matches"]["площадь"][0][2], "node/55")
         self.assertEqual(table["edges"][0][2], [])
+        second = dict(stops[0], id="node/56", points=[[0.0017, -0.0001]])
+        for order in ([second, *stops], [*stops, second]):
+            options = topology(graph, order)["matches"]["площадь"]
+            self.assertCountEqual([row[2] for row in options], ["node/55", "node/56"])
+        self.assertEqual(topology(graph, [])["edges"], [])
         items[-1]["members"] = []
         with self.assertRaisesRegex(ValueError, "Cannot locate"):
             LocalGraph({"elements": items}, {"speed_kmh": 20})
+
+    def test_invalid_places_fail_before_publication(self):
+        for bad in [None, [], {}, {"places": None}, {"places": [None]}, {"places": [{}]},
+                    {"places": [{"kind": "stop", "id": "node/1"}]}]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                publish_input(bad)
 
     def test_external_relation_keeps_gaps_and_unambiguous_lookup_ids(self):
         items = [{"type": "node", "id": n, "lon": n / 1000, "lat": 53,
@@ -71,6 +83,10 @@ class RoutingTests(unittest.TestCase):
         self.assertGreater(direct["meters"], 0)
         self.assertIn("reason", reverse)
         self.assertNotIn("meters", reverse)
+        config["pairs"][0]["to_address"] = {"object": "way/45"}
+        with self.assertRaisesRegex(ValueError, "private-depot"):
+            connections(config, self.file, None)
+        del config["pairs"][0]["to_address"]
         config["pairs"].append({"nodes": [1, 3]})
         with self.assertRaisesRegex(ValueError, "Ambiguous"):
             connections(config, self.file, None)

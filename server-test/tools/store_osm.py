@@ -11,7 +11,17 @@ from road_matrix import read
 
 
 def publish_input(layer):
-    places = [p for p in layer["places"] if p["kind"] == "stop" and p["id"].startswith("node/")]
+    if not isinstance(layer, dict) or not isinstance(layer.get("places", []), list):
+        raise ValueError("Invalid map or places")
+    places = []
+    for p in layer.get("places", []):
+        if (not isinstance(p, dict) or p.get("kind") not in ("stop", "building")
+                or not isinstance(p.get("id"), str) or not p["id"].startswith(("node/", "way/"))):
+            raise ValueError("Invalid OSM place")
+        if p["kind"] == "stop" and p["id"].startswith("node/"):
+            if not all(p.get(k) for k in ("name", "date", "points")):
+                raise ValueError("Incomplete stop node")
+            places.append(p)
     if not places:
         raise ValueError("No public stop nodes")
     data = io.StringIO()

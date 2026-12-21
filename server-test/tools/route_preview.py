@@ -57,7 +57,7 @@ def anchors(graph, places):
             for name in place["name"].split(" · "):
                 title = key(name)
                 if title and title != "по требованию":
-                    result[title][edge] = (xy, place["id"])
+                    result[title][edge, place["id"]] = xy
     return result
 
 
@@ -73,7 +73,7 @@ def topology(graph, places):
 
     matches = {}
     for name, options in anchors(graph, places).items():
-        matches[name] = [[index((*edge, ())), xy, stop] for edge, (xy, stop) in options.items()]
+        matches[name] = [[index((*edge, ())), xy, stop] for (edge, stop), xy in options.items()]
     for state in states:
         # States discovered in this loop are processed in the same queue.
         if len(states) > 250000:

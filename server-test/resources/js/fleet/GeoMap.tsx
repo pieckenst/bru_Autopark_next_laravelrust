@@ -58,7 +58,17 @@ const point = (f?: Feature | null) => {
 };
 type MapBoard = Pick<Board, 'lines' | 'stops'> &
     Partial<
-        Pick<Board, 'network' | 'depot_id' | 'mogilev_populated' | 'has_local_map' | 'date' | 'id' | 'has_osm_stops'>
+        Pick<
+            Board,
+            | 'network'
+            | 'depot_id'
+            | 'mogilev_populated'
+            | 'has_local_map'
+            | 'has_private_map'
+            | 'date'
+            | 'id'
+            | 'has_osm_stops'
+        >
     >;
 export type RouteLayer = {
     line: number;
@@ -68,6 +78,7 @@ export type RouteLayer = {
     geometry?: import('./Geography').Shape | null;
 };
 export function localBackdrop(b: MapBoard) {
+    if (b.has_private_map && b.id) return api + '/' + b.id + '/road-map';
     if (b.has_local_map && b.depot_id) return '/local-map/depot-' + b.depot_id + '.json';
     return b.mogilev_populated || b.network?.batches.some((x) => x.version === mogilevBatch)
         ? '/local-map/mogilev.json'

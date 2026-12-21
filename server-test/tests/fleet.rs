@@ -3837,6 +3837,27 @@ async fn public_stop_candidates_preserve_observations_without_publication(app: A
         .assert_ok()
         .assert_json_path("0.id", "node/77")
         .assert_json_path("0.points.0.0", 27);
+    db::transaction(async |tx| {
+        tx.query(
+            r#"DO $$ DECLARE bad jsonb; d bigint; item jsonb; BEGIN
+            SELECT min(id) INTO d FROM depots;
+            item := '{"id":"node/78","kind":"stop","name":"A","date":"2026-01-02T00:00:00Z","points":[[27,53]]}';
+            FOR bad IN SELECT value FROM jsonb_array_elements(
+              '[{"points":{}},{"points":null},{"points":[[181,0]]},{"date":"2026-02-29T00:00:00Z"},
+                {"date":"2026-01-01T24:00:00Z"},{"id":"node/9999999999999999999999"}]') LOOP
+              BEGIN
+                PERFORM geo_cache_osm_stops(d,jsonb_build_array(item,item||bad));
+                RAISE EXCEPTION 'invalid observation accepted';
+              EXCEPTION WHEN check_violation THEN NULL; END;
+            END LOOP;
+            IF EXISTS (SELECT FROM geo_osm_stops WHERE node_id=78) THEN RAISE EXCEPTION 'partial insert'; END IF;
+            END $$"#,
+        )
+        .unprepared()
+        .await?;
+        Ok(())
+    })
+    .await?;
     let count = db::query!("SELECT count(*) FROM geo_verified_platforms")
         .scalar::<i64>()
         .await?;

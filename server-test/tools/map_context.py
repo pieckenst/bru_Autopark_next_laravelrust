@@ -72,12 +72,14 @@ def reference(data):
     return places, routes
 
 
-def connections(config, source, addresses):
+def connections(config, source, addresses, *, private=False):
     """Only publicly shareable graph positions. No fleet ids, passenger data or arbitrary tags."""
     meta = config["manifest"]
     params = meta["routing"]
     if (meta["kind"], params["provider"], params["profile"]) != ("matrix", "osm-local", "bus"):
         raise ValueError("Expected a local bus deadhead matrix")
+    if not private and any("from_address" in pair or "to_address" in pair for pair in config["pairs"]):
+        raise ValueError("Address links require --private-depot and a protected map")
     graph = LocalGraph(source, params, addresses)
     links, labels, objects, seen = [], {}, {}, set()
     for pair in config["pairs"]:
@@ -111,7 +113,9 @@ def connections(config, source, addresses):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
-    cli.add_argument("output", type=Path)
+    target = cli.add_mutually_exclusive_group(required=True)
+    target.add_argument("output", nargs="?", type=Path)
+    target.add_argument("--private-depot", type=int, help="Write an authenticated depot map outside public/")
     cli.add_argument("--relations", type=Path, help="Local dated OSM bus relations with all members")
     cli.add_argument("--addresses", type=Path, help="Public OSM stops and buildings with coordinates")
     cli.add_argument("--connections", type=Path, help="Explicit public node pairs for bus path estimates")
@@ -120,10 +124,15 @@ if __name__ == "__main__":
     cli.add_argument("--restrictions", type=Path, help="Full turn relations for the selected streets")
     cli.add_argument("--profile", type=Path, help="Local bus routing profile without a matrix configuration")
     args = cli.parse_args()
+    if args.private_depot is not None:
+        if args.private_depot < 1:
+            cli.error("A positive depot id is required")
+        args.output = Path(__file__).resolve().parents[1] / "storage" / "road-maps" / f"depot-{args.private_depot}.json"
+        args.output.parent.mkdir(exist_ok=True)
     layer = backdrop(args.source, [p for p in (args.relations, args.streets) if p])
     places = {}
     routes = {}
-    for path in (args.addresses, args.relations, args.streets, args.facilities):
+    for path in (args.addresses if args.private_depot else None, args.relations, args.streets, args.facilities):
         if path:
             locations, lines = reference(read(path))
             places.update({p["id"]: p for p in locations})
@@ -131,7 +140,7 @@ if __name__ == "__main__":
     if places or routes:
         layer.update(places=list(places.values()), routes=list(routes.values()))
     if args.connections:
-        layer["routing"] = connections(read(args.connections), args.source, args.addresses)
+        layer["routing"] = connections(read(args.connections), args.source, args.addresses, private=bool(args.private_depot))
     if args.restrictions:
         if not args.streets or not (args.connections or args.profile):
             cli.error("Directions require streets and a bus profile")
@@ -139,8 +148,10 @@ if __name__ == "__main__":
         profile = read(args.profile) if args.profile else layer["routing"]["profile"]
         if args.profile and (profile.get("profile") != "bus" or profile.get("provider") != "osm-local"):
             cli.error("Use an osm-local bus profile")
-        layer["passenger"] = previews(
+        passenger = previews(
             [p for p in (args.relations, args.source, args.streets, args.restrictions) if p],
             list(places.values()), profile)
+        if passenger["edges"]:
+            layer["passenger"] = passenger
     write_json_atomic(args.output, layer, separators=(",", ":"))
     print(layer["timestamp"], len(layer["roads"]), "streets")

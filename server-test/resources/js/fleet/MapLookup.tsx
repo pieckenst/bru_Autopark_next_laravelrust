@@ -182,6 +182,21 @@ export function directed(r: Routing, a: string, b: string) {
 }
 const coordLabel = ([x, y]: XY) => x + ', ' + y;
 const kindName = { stop: 'Остановка', building: 'Здание', street: 'Улица' };
+export function pathIssue(reason?: string) {
+    switch (reason) {
+        case 'barrier_cut':
+            return 'Проезд ограничен барьером. Проверь ворота и разрешение на въезд.';
+        case 'directed_cut':
+            return 'Связь есть только без учёта направления. Проверь односторонние дороги.';
+        case 'check_turns_and_approaches':
+            return 'Проверь ограничения поворотов и сторону подхода к платформе.';
+        case 'disconnected_filtered_graph':
+            return 'Нет связности в доступном графе. Проверь границы выгрузки и ограничения автобуса.';
+        default:
+            return 'Допустимый путь не найден.';
+    }
+}
+
 export function MapLookup({
     layer,
     stops,
@@ -413,12 +428,8 @@ export function MapLookup({
                                       ? 'возврат'
                                       : 'холостой переезд'}
                             </strong>
-                        ) : link.reason === 'barrier_cut' ? (
-                            'Проезд ограничен барьером.'
-                        ) : link.reason === 'disconnected_filtered_graph' ? (
-                            'Нет связности в доступном графе.'
                         ) : (
-                            'Допустимый путь не найден.'
+                            pathIssue(link.reason)
                         )}
                     </p>
                     <small>
