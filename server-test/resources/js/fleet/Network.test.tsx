@@ -1,3 +1,4 @@
+import { platformDraft } from './PlatformDraft';
 import { pathIssue } from './MapLookup';
 import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTrace';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -286,4 +287,34 @@ it('различает причины разрыва и выбирает защ�
     expect(localBackdrop({ ...b, id: 42, has_private_map: true, has_local_map: true })).toBe(
         '/api/v1/shifts/42/road-map',
     );
+});
+
+it('создаёт оценочный черновик только по выбранным позициям и отличает встречные направления', () => {
+    const ctx = { date: '2026-12-21', line: 9, direction: 'Парк → Центр' };
+    const choice = {
+        stop: 1,
+        place: {
+            id: 'node/4',
+            kind: 'stop' as const,
+            date: '2026-12-20T14:00:00Z',
+            name: 'Парк',
+            points: [[27, 53] as [number, number]],
+        },
+    };
+    const pack = platformDraft(ctx, ' v1 ', [choice]);
+    expect(pack.manifest).toMatchObject({
+        starts: ctx.date,
+        ends: ctx.date,
+        retrieved: '2026-12-20',
+        quality: 'estimate',
+        version: 'v1',
+    });
+    expect(pack.features[0]).toMatchObject({
+        stop: 1,
+        geometry: { coordinates: [27, 53] },
+        observation: { id: 'node/4' },
+    });
+    expect(platformDraft({ ...ctx, line: 8 }, 'v2', [choice]).features[0].id).not.toEqual(pack.features[0].id);
+    expect(() => platformDraft(ctx, 'v2', [choice, { ...choice, stop: 3 }])).toThrow();
+    expect(() => platformDraft(ctx, 'v2', [])).toThrow();
 });

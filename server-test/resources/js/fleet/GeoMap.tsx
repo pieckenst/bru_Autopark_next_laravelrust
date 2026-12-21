@@ -1,3 +1,4 @@
+import { PlatformDraft } from './PlatformDraft';
 import { lineColor, type Traces } from './routeTrace';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LatLngTuple } from 'leaflet';
@@ -230,7 +231,13 @@ export function GeoMap({
     submit,
     route,
     overview,
+    onLine,
+    onStop,
+    savePlatforms,
 }: {
+    savePlatforms?: (pack: Bundle) => void;
+    onLine?: (id: number) => void;
+    onStop?: (id: number) => void;
     overview?: RouteLayer[];
     b: MapBoard;
     route?: RouteLayer;
@@ -251,8 +258,7 @@ export function GeoMap({
     const pending = !!(source || endpoint) && street?.key !== sourceKey;
     const [overlay, setOverlay] = useState<{ layer: Backdrop; route?: RouteLayer; object?: Overlay }>();
     const object = overlay?.layer === layer && overlay?.route === route ? overlay?.object : undefined;
-    const changeBase = useRef<(mode: boolean) => void>(() => {});
-    const onlineMode = useRef(false);
+
     const recenter = useRef<(part?: XY[]) => void>(() => {});
     const [ready, setReady] = useState(false);
     useEffect(() => {
@@ -374,351 +380,404 @@ export function GeoMap({
         latest.current = validXY;
         if (validXY) draftMarker.current?.setLatLng(latLng(validXY));
     }, [validXY]);
+    const [surface, setSurface] = useState<{
+        L: typeof import('leaflet');
+        map: import('leaflet').Map;
+        base: HTMLElement;
+        key: string;
+    }>();
+    const frame = useRef<string>('');
     useEffect(() => {
         const host = canvas.current;
-        setReady(false);
-        if (!host || pending || calculating) {
-            notify(calculating ? 'Поиск пути по дорожному графу…' : 'Подготовка карты…');
-            return;
-        }
+        if (!host) return;
         let live = true;
-
-        let cleanup: () => void = () => {};
-        notify('Подготовка карты…');
+        let dispose = () => {};
+        setReady(false);
+        frame.current = '';
         void import('leaflet')
             .then((L) => {
                 if (!live) return;
                 const map = L.map(host, {
                     preferCanvas: true,
+                    renderer: L.canvas({ tolerance: 5 }),
                     scrollWheelZoom: false,
                     zoomAnimation: false,
                     fadeAnimation: false,
                 });
-                const observer = new ResizeObserver(() => map.invalidateSize({ pan: false }));
-                observer.observe(host);
-                cleanup = () => {
-                    observer.disconnect();
-                    recenter.current = () => {};
-                    changeBase.current = () => {};
-                    map.remove();
-                    draftMarker.current = null;
-                };
-                L.control.scale({ imperial: false }).addTo(map);
-                const credits = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
-                map.attributionControl.addAttribution(credits);
                 const base = map.createPane('streets');
                 base.style.zIndex = '250';
-                const bounds = L.latLngBounds([]);
-                const dot = (xy: XY, label: string, color: string, pinned = false) => {
-                    const coord = latLng(xy);
-                    bounds.extend(coord);
-                    return L.circleMarker(coord, {
-                        radius: pinned ? 7 : 5,
-                        color: '#fff',
-                        weight: 2,
-                        fillColor: color,
-                        fillOpacity: 1,
-                    })
-                        .addTo(map)
-                        .bindTooltip(caption(label), { permanent: pinned, direction: 'top', offset: [0, -6] });
+                L.control.scale({ imperial: false }).addTo(map);
+                map.attributionControl.addAttribution(
+                    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+                );
+                const observer = new ResizeObserver(() => {
+                    if (host.clientWidth && host.clientHeight)
+                        map.invalidateSize({ animate: false, debounceMoveend: true });
+                });
+                observer.observe(host);
+                dispose = () => {
+                    observer.disconnect();
+                    map.remove();
                 };
-                const arrow = (coords: LatLngTuple[]) => {
-                    const i = arrowSegment(coords);
-                    if (i < 0) return;
-                    const [a, z] = [coords[i], coords[i + 1]];
-                    const angle =
-                        (Math.atan2(-(z[0] - a[0]), (z[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)) * 180) / Math.PI;
-                    return L.marker([(a[0] + z[0]) / 2, (a[1] + z[1]) / 2], {
-                        interactive: false,
-                        icon: L.divIcon({
-                            className: 'map-arrow',
-                            iconSize: [24, 24],
-                            html: '<span style="transform:rotate(' + angle + 'deg)">➤</span>',
-                        }),
-                    }).addTo(map);
-                };
-                const draw = (feature: Feature, past = false) => {
-                    const g = geometry(feature);
-                    const line = b.lines.find((l) => l.id === feature.line);
-                    const label = line
-                        ? '№' + line.code + ' · вариант ' + line.variant
-                        : (past ? 'Прежняя версия · ' : '') + title(feature, b);
-                    const color = past
-                        ? '#ea580c'
-                        : line
-                          ? lineColor(line.code)
-                          : kind === 'routes'
-                            ? lineColor(feature.id)
-                            : '#00796a';
-                    if (g?.type === 'Point') {
-                        dot(g.coordinates, label, color, !showAll).on('click', () => {
-                            if (!past && !editing && data) choose(feature.id);
-                        });
-                    } else if (g?.type === 'LineString') {
-                        const coords = g.coordinates.map(latLng);
-                        coords.forEach((c) => bounds.extend(c));
-                        L.polyline(coords, {
-                            color,
-                            weight: past ? 7 : 4,
-                            opacity: past ? 0.68 : 0.9,
-                            dashArray: past ? '8 7' : undefined,
-                        })
-                            .addTo(map)
-                            .bindTooltip(caption(label))
-                            .on('click', () => {
-                                if (!past && !editing && data) choose(feature.id);
-                            });
-                        if (!past && (!showAll || route)) {
-                            dot(g.coordinates[0], 'Начало', color, true);
-                            dot(g.coordinates[g.coordinates.length - 1], 'Конец', '#932c60', true);
-                            arrow(coords);
-                        }
-                    }
-                };
-                if (data) {
-                    if (old)
-                        for (const change of data.changes) {
-                            if (
-                                change.before &&
-                                (!selection || change.id === selection) &&
-                                JSON.stringify(change.before.geometry) !== JSON.stringify(change.after?.geometry)
-                            )
-                                draw(change.before, true);
-                        }
-                    (selected ? [selected] : data.features).forEach((f) => draw(f));
-                    const positions = new Map(data.positions?.map((x) => [x.id, x]));
-                    if (kind === 'depots' || kind === 'restrictions') {
-                        for (const f of selected ? [selected] : data.features) {
-                            for (const [role, id] of [
-                                [kind === 'depots' ? 'Выезд' : 'Запрет от', String(f.from)],
-                                [kind === 'depots' ? 'Въезд' : 'Запрет до', String(f.to)],
-                            ]) {
-                                const xy = point(positions.get(id));
-                                if (xy) dot(xy, role + ' · ' + id, '#8e3f78', true);
-                            }
-                        }
-                    } else if (kind !== 'stops') {
-                        for (const f of positions.values()) {
-                            if (
-                                selected &&
-                                !(Array.isArray(selected.path) ? selected.path : [selected.from, selected.to]).includes(
-                                    f.id,
-                                )
-                            )
-                                continue;
-                            const xy = point(f);
-                            if (xy) dot(xy, title(f, b), '#1453bd');
-                        }
-                    }
-                } else {
-                    if (traces && !object) {
-                        for (const line of b.lines) {
-                            const pieces = traces[line.id];
-                            if (!pieces?.length) continue;
-                            const color = lineColor(line.code);
-                            const label = '№' + line.code + ' · вариант ' + line.variant + ' · расчёт по OSM';
-                            const segments = pieces.map((p) => p.points.map(latLng));
-                            for (const segment of segments) for (const c of segment) bounds.extend(c);
-                            if (route)
-                                L.polyline(segments, {
-                                    color: '#fff',
-                                    weight: 9,
-                                    opacity: 0.87,
-                                    interactive: false,
-                                    smoothFactor: 0,
-                                }).addTo(map);
-                            L.polyline(segments, {
-                                color,
-                                weight: route ? 6 : 3,
-                                opacity: route ? 0.97 : 0.76,
-                                smoothFactor: 0,
-                            })
-                                .addTo(map)
-                                .bindTooltip(caption(label), { sticky: true });
-                            if (route)
-                                for (const part of pieces) {
-                                    const i = part.index;
-                                    const text = (idx: number) => stopNames.get(route.path[idx]) ?? '';
-                                    dot(
-                                        part.points[0],
-                                        i + 1 + '. ' + text(i) + ' → ' + text(i + 1) + ' · ≈ ' + part.meters + ' м',
-                                        color,
-                                    );
-                                    dot(part.points[part.points.length - 1], i + 2 + '. ' + text(i + 1), color);
-                                }
-                        }
-                    }
-                    if (!route)
-                        for (const item of overview ?? [])
-                            if (item.geometry)
-                                draw({ id: 'route-' + item.line, line: item.line, geometry: item.geometry });
-                    if (route?.geometry)
-                        draw({ id: 'route-' + route.line, line: route.line, geometry: route.geometry });
-                    const stops = new Map(b.stops.map((x) => [x.id, x]));
-                    const ids = route?.path ?? [...stops.keys()];
-                    ids.forEach((id, index) => {
-                        const stop = stops.get(id);
-                        if (!stop) return;
-                        const label = (route ? index + 1 + '. ' : '') + stop.name;
-                        const key = route?.platforms?.[index];
-                        const platforms = (stop.platforms ?? []).filter((p) => !route || p.key === key);
-                        const color =
-                            index === ids.length - 1 && route
-                                ? '#932c60'
-                                : currentLine
-                                  ? lineColor(currentLine.code)
-                                  : '#1453bd';
-                        if (platforms.length) {
-                            for (const platform of platforms)
-                                dot(
-                                    platform.coordinates,
-                                    label +
-                                        ' · ' +
-                                        platform.direction +
-                                        ' · ' +
-                                        (platform.quality === 'verified' ? 'Проверено' : 'Оценка'),
-                                    color,
-                                );
-                        } else if (stop.latitude != null && stop.longitude != null) {
-                            dot(
-                                [stop.longitude, stop.latitude],
-                                label + ' · остановка без привязки к платформе',
-                                color,
-                            );
-                        }
-                    });
-                }
-                if (showCandidates && !object) {
-                    const snapped = new Set(route ? traces?.[route.line]?.flatMap((x) => [x.start, x.end]) : []);
-                    const shown = new Set<string>();
-                    candidates.forEach((list, i) =>
-                        list.forEach((p) => {
-                            if (shown.has(p.id) || snapped.has(p.id)) return;
-                            shown.add(p.id);
-                            dot(
-                                p.points[0],
-                                i +
-                                    1 +
-                                    '. ' +
-                                    p.name +
-                                    ' · совпадение названия OSM · ' +
-                                    p.date.slice(0, 10) +
-                                    ' · ' +
-                                    p.points[0].join(', '),
-                                '#b45309',
-                            );
-                        }),
-                    );
-                }
-                if (editing) {
-                    if (latest.current) draftMarker.current = dot(latest.current, 'Уточнение', '#b12a33', true);
-                    map.on('click', (e) => setPosition([+e.latlng.lng.toFixed(7), +e.latlng.lat.toFixed(7)]));
-                }
-                const focus = L.latLngBounds([]);
-                if (object) {
-                    for (const points of object.segments) {
-                        const coords = points.map(latLng);
-                        coords.forEach((c) => focus.extend(c));
-                        if (coords.length === 1) dot(points[0], object.label, '#b54708', true);
-                        else
-                            L.polyline(coords, { color: '#c24c08', weight: 5, opacity: 0.92 })
-                                .addTo(map)
-                                .bindTooltip(caption(object.label));
-                        if (object.path) {
-                            dot(points[0], 'Откуда', '#00695c', true);
-                            dot(points[points.length - 1], 'Куда', '#932c60', true);
-                        }
-                    }
-                }
-                if (!bounds.isValid() && !focus.isValid() && !data) {
-                    for (const s of b.stops) {
-                        if (s.latitude != null && s.longitude != null) bounds.extend([s.latitude, s.longitude]);
-                        for (const p of s.platforms ?? []) bounds.extend(latLng(p.coordinates));
-                    }
-                }
-                const target = focus.isValid() ? focus : bounds;
-                const streetsOnly = !target.isValid();
-                if (streetsOnly && layer)
-                    for (const [, , points] of layer.roads) for (const p of points) target.extend(latLng(p));
-                if (!target.isValid() && layer)
-                    for (const p of layer.places ?? [])
-                        if (p.kind === 'stop') for (const xy of p.points) target.extend(latLng(xy));
-                if (!target.isValid()) {
-                    notify('Нет координат для показа. Добавь подложку предприятия, платформы или геометрию маршрута.');
-                    return;
-                }
-                let pointer: import('leaflet').Marker | undefined;
-                recenter.current = (part) => {
-                    pointer?.remove();
-                    const coords = part?.map(latLng);
-                    map.fitBounds(coords ? L.latLngBounds(coords) : target, {
-                        animate: false,
-                        padding: [32, 32],
-                        maxZoom: streetsOnly ? 15 : 17,
-                    });
-                    if (coords) {
-                        pointer = arrow(coords);
-                        host.scrollIntoView({ block: 'center' });
-                    }
-                };
-                recenter.current();
-                if (layer) {
-                    const renderer = L.canvas({ pane: 'streets' });
-                    for (const [type, name, points] of layer.roads) {
-                        const major = ['trunk', 'primary', 'secondary'].includes(type);
-                        const line = L.polyline(points.map(latLng), {
-                            renderer,
-                            pane: 'streets',
-                            weight: major ? 4 : 2,
-                            color: major ? '#c5a674' : '#a4b4ba',
-                            interactive: !!name,
-                        }).addTo(map);
-                        if (name) line.bindTooltip(caption(name), { sticky: true });
-                    }
-                }
-                let tiles: import('leaflet').TileLayer | undefined;
-                changeBase.current = (mode) => {
-                    base.style.display = mode ? 'none' : '';
-                    if (mode) {
-                        notify('Подложка OpenStreetMap · онлайн');
-                        tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                            maxZoom: 19,
-                            noWrap: true,
-                        })
-                            .on('tileerror', () => {
-                                if (live && onlineMode.current)
-                                    notify('Не удалось получить тайлы. Можно вернуться к локальной карте.');
-                            })
-                            .addTo(map);
-                    } else {
-                        tiles?.remove();
-                        tiles = undefined;
-                        notify(
-                            layer?.roads.length
-                                ? 'Локальные улицы · ' +
-                                      [
-                                          ...new Set(
-                                              [layer.timestamp, ...(layer.additional_dates ?? [])].map((d) =>
-                                                  d.slice(0, 10),
-                                              ),
-                                          ),
-                                      ].join(' / ') +
-                                      ' · покрытие ограничено'
-                                : 'Подложка предприятия недоступна. Можно подключить OpenStreetMap.',
-                        );
-                    }
-                };
-                changeBase.current(onlineMode.current);
-                setReady(true);
+                setSurface({ L, map, base, key: sourceKey });
             })
             .catch(() => {
                 if (live) notify('Не удалось загрузить карту.');
             });
         return () => {
             live = false;
-            cleanup();
+            dispose();
         };
+    }, [sourceKey]);
+
+    // Keep street paths and online tiles independent of changing operational overlays.
+    useEffect(() => {
+        if (!surface || surface.key !== sourceKey || !layer) return;
+        const { map, L } = surface;
+        const roads = L.layerGroup().addTo(map);
+        const renderer = L.canvas({ pane: 'streets' });
+        for (const [type, name, points] of layer.roads) {
+            const major = ['trunk', 'primary', 'secondary'].includes(type);
+            const line = L.polyline(points.map(latLng), {
+                renderer,
+                pane: 'streets',
+                weight: major ? 4 : 2,
+                color: major ? '#c5a674' : '#a4b4ba',
+                interactive: !!name,
+            }).addTo(roads);
+            if (name) line.bindTooltip(caption(name), { sticky: true });
+        }
+
+        return () => {
+            roads.remove();
+            renderer.remove();
+        };
+    }, [surface, sourceKey, layer]);
+    useEffect(() => {
+        if (!surface || surface.key !== sourceKey || !ready) return;
+        const { map, L, base } = surface;
+        base.style.display = online ? 'none' : '';
+        if (!online) {
+            notify(
+                layer?.roads.length
+                    ? 'Локальные улицы · ' +
+                          [
+                              ...new Set(
+                                  [layer.timestamp, ...(layer.additional_dates ?? [])].map((d) => d.slice(0, 10)),
+                              ),
+                          ].join(' / ') +
+                          ' · покрытие ограничено'
+                    : 'Подложка предприятия недоступна. Можно подключить OpenStreetMap.',
+            );
+            return;
+        }
+        notify('Подложка OpenStreetMap · онлайн');
+        const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, noWrap: true })
+            .on('tileerror', () => notify('Не удалось получить тайлы. Можно вернуться к локальной карте.'))
+            .addTo(map);
+        return () => {
+            tiles.off('tileerror');
+            tiles.remove();
+        };
+    }, [surface, sourceKey, layer, online, ready]);
+
+    useEffect(() => {
+        const host = canvas.current;
+        if (!host || !surface || surface.key !== sourceKey || pending || calculating) return;
+        const { map, L } = surface;
+        const features = L.layerGroup().addTo(map);
+        const adjust = (e: import('leaflet').LeafletMouseEvent) =>
+            setPosition([+e.latlng.lng.toFixed(7), +e.latlng.lat.toFixed(7)]);
+        const clear = () => {
+            map.off('click', adjust);
+            features.remove();
+            recenter.current = () => {};
+            draftMarker.current = null;
+        };
+        const bounds = L.latLngBounds([]);
+        const dot = (xy: XY, label: string, color: string, pinned = false) => {
+            const coord = latLng(xy);
+            bounds.extend(coord);
+            return L.circleMarker(coord, {
+                radius: pinned ? 7 : 5,
+                color: '#fff',
+                weight: 2,
+                fillColor: color,
+                fillOpacity: 1,
+            })
+                .addTo(features)
+                .bindTooltip(caption(label), { permanent: pinned, direction: 'top', offset: [0, -6] });
+        };
+        const arrow = (coords: LatLngTuple[]) => {
+            const i = arrowSegment(coords);
+            if (i < 0) return;
+            const [a, z] = [coords[i], coords[i + 1]];
+            const angle =
+                (Math.atan2(-(z[0] - a[0]), (z[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)) * 180) / Math.PI;
+            return L.marker([(a[0] + z[0]) / 2, (a[1] + z[1]) / 2], {
+                interactive: false,
+                icon: L.divIcon({
+                    className: 'map-arrow',
+                    iconSize: [24, 24],
+                    html: '<span style="transform:rotate(' + angle + 'deg)">➤</span>',
+                }),
+            }).addTo(features);
+        };
+        const draw = (feature: Feature, past = false) => {
+            const g = geometry(feature);
+            const line = b.lines.find((l) => l.id === feature.line);
+            const label = line
+                ? '№' + line.code + ' · вариант ' + line.variant
+                : (past ? 'Прежняя версия · ' : '') + title(feature, b);
+            const color = past
+                ? '#ea580c'
+                : line
+                  ? lineColor(line.code)
+                  : kind === 'routes'
+                    ? lineColor(feature.id)
+                    : '#00796a';
+            if (g?.type === 'Point') {
+                dot(g.coordinates, label, color, !showAll).on('click', () => {
+                    if (!past && !editing && data) choose(feature.id);
+                });
+            } else if (g?.type === 'LineString') {
+                const coords = g.coordinates.map(latLng);
+                coords.forEach((c) => bounds.extend(c));
+                L.polyline(coords, {
+                    color,
+                    weight: past ? 7 : 4,
+                    opacity: past ? 0.68 : 0.9,
+                    dashArray: past ? '8 7' : undefined,
+                })
+                    .addTo(features)
+                    .bindTooltip(caption(label))
+                    .on('click', () => {
+                        if (!past && !editing && data) choose(feature.id);
+                        else if (!past && line) onLine?.(line.id);
+                    });
+                if (!past && (!showAll || route)) {
+                    dot(g.coordinates[0], 'Начало', color, true);
+                    dot(g.coordinates[g.coordinates.length - 1], 'Конец', '#932c60', true);
+                    arrow(coords);
+                }
+            }
+        };
+        if (data) {
+            if (old)
+                for (const change of data.changes) {
+                    if (
+                        change.before &&
+                        (!selection || change.id === selection) &&
+                        JSON.stringify(change.before.geometry) !== JSON.stringify(change.after?.geometry)
+                    )
+                        draw(change.before, true);
+                }
+            (selected ? [selected] : data.features).forEach((f) => draw(f));
+            const positions = new Map(data.positions?.map((x) => [x.id, x]));
+            if (kind === 'depots' || kind === 'restrictions') {
+                for (const f of selected ? [selected] : data.features) {
+                    for (const [role, id] of [
+                        [kind === 'depots' ? 'Выезд' : 'Запрет от', String(f.from)],
+                        [kind === 'depots' ? 'Въезд' : 'Запрет до', String(f.to)],
+                    ]) {
+                        const xy = point(positions.get(id));
+                        if (xy) dot(xy, role + ' · ' + id, '#8e3f78', true);
+                    }
+                }
+            } else if (kind !== 'stops') {
+                for (const f of positions.values()) {
+                    if (
+                        selected &&
+                        !(Array.isArray(selected.path) ? selected.path : [selected.from, selected.to]).includes(f.id)
+                    )
+                        continue;
+                    const xy = point(f);
+                    if (xy) dot(xy, title(f, b), '#1453bd');
+                }
+            }
+        } else {
+            if (traces && !object) {
+                for (const line of b.lines) {
+                    const pieces = traces[line.id];
+                    if (!pieces?.length) continue;
+                    const color = lineColor(line.code);
+                    const label = '№' + line.code + ' · вариант ' + line.variant + ' · расчёт по OSM';
+                    const segments = pieces.map((p) => p.points.map(latLng));
+                    for (const segment of segments) for (const c of segment) bounds.extend(c);
+                    if (route)
+                        L.polyline(segments, {
+                            color: '#fff',
+                            weight: 9,
+                            opacity: 0.87,
+                            interactive: false,
+                            smoothFactor: 0,
+                        }).addTo(features);
+                    L.polyline(segments, {
+                        color,
+                        weight: route ? 6 : 3,
+                        opacity: route ? 0.97 : 0.76,
+                        smoothFactor: 0,
+                    })
+                        .addTo(features)
+                        .bindTooltip(caption(label), { sticky: true })
+                        .on('click', () => onLine?.(line.id));
+                    if (route)
+                        for (const part of pieces) {
+                            const i = part.index;
+                            const text = (idx: number) => stopNames.get(route.path[idx]) ?? '';
+                            dot(
+                                part.points[0],
+                                i + 1 + '. ' + text(i) + ' → ' + text(i + 1) + ' · ≈ ' + part.meters + ' м',
+                                color,
+                            ).on('click', () => onStop?.(route.path[i]));
+                            dot(part.points[part.points.length - 1], i + 2 + '. ' + text(i + 1), color).on(
+                                'click',
+                                () => onStop?.(route.path[i + 1]),
+                            );
+                        }
+                }
+            }
+            if (!route)
+                for (const item of overview ?? [])
+                    if (item.geometry) draw({ id: 'route-' + item.line, line: item.line, geometry: item.geometry });
+            if (route?.geometry) draw({ id: 'route-' + route.line, line: route.line, geometry: route.geometry });
+            const stops = new Map(b.stops.map((x) => [x.id, x]));
+            const ids = route?.path ?? [...stops.keys()];
+            ids.forEach((id, index) => {
+                const stop = stops.get(id);
+                if (!stop) return;
+                const label = (route ? index + 1 + '. ' : '') + stop.name;
+                const key = route?.platforms?.[index];
+                const platforms = (stop.platforms ?? []).filter((p) => !route || p.key === key);
+                const color =
+                    index === ids.length - 1 && route
+                        ? '#932c60'
+                        : currentLine
+                          ? lineColor(currentLine.code)
+                          : '#1453bd';
+                if (platforms.length) {
+                    for (const platform of platforms)
+                        dot(
+                            platform.coordinates,
+                            label +
+                                ' · ' +
+                                platform.direction +
+                                ' · ' +
+                                (platform.quality === 'verified' ? 'Проверено' : 'Оценка'),
+                            color,
+                        ).on('click', () => onStop?.(id));
+                } else if (stop.latitude != null && stop.longitude != null) {
+                    dot([stop.longitude, stop.latitude], label + ' · остановка без привязки к платформе', color).on(
+                        'click',
+                        () => onStop?.(id),
+                    );
+                }
+            });
+        }
+        if (showCandidates && !object) {
+            const snapped = new Set(route ? traces?.[route.line]?.flatMap((x) => [x.start, x.end]) : []);
+            const shown = new Set<string>();
+            candidates.forEach((list, i) =>
+                list.forEach((p) => {
+                    if (shown.has(p.id) || snapped.has(p.id)) return;
+                    shown.add(p.id);
+                    dot(
+                        p.points[0],
+                        i +
+                            1 +
+                            '. ' +
+                            p.name +
+                            ' · совпадение названия OSM · ' +
+                            p.date.slice(0, 10) +
+                            ' · ' +
+                            p.points[0].join(', '),
+                        '#b45309',
+                    ).on('click', () => {
+                        if (route) onStop?.(route.path[i]);
+                    });
+                }),
+            );
+        }
+        if (editing) {
+            if (latest.current) draftMarker.current = dot(latest.current, 'Уточнение', '#b12a33', true);
+            map.on('click', adjust);
+        }
+        const focus = L.latLngBounds([]);
+        if (object) {
+            for (const points of object.segments) {
+                const coords = points.map(latLng);
+                coords.forEach((c) => focus.extend(c));
+                if (coords.length === 1) dot(points[0], object.label, '#b54708', true);
+                else
+                    L.polyline(coords, { color: '#c24c08', weight: 5, opacity: 0.92 })
+                        .addTo(features)
+                        .bindTooltip(caption(object.label));
+                if (object.path) {
+                    dot(points[0], 'Откуда', '#00695c', true);
+                    dot(points[points.length - 1], 'Куда', '#932c60', true);
+                }
+            }
+        }
+        if (!bounds.isValid() && !focus.isValid() && !data) {
+            for (const s of b.stops) {
+                if (s.latitude != null && s.longitude != null) bounds.extend([s.latitude, s.longitude]);
+                for (const p of s.platforms ?? []) bounds.extend(latLng(p.coordinates));
+            }
+        }
+        const target = focus.isValid() ? focus : bounds;
+        const streetsOnly = !target.isValid();
+        if (streetsOnly && layer)
+            for (const [, , points] of layer.roads) for (const p of points) target.extend(latLng(p));
+        if (!target.isValid() && layer)
+            for (const p of layer.places ?? [])
+                if (p.kind === 'stop') for (const xy of p.points) target.extend(latLng(xy));
+        if (!target.isValid()) {
+            setReady(false);
+            notify('Нет координат для показа. Добавь подложку предприятия, платформы или геометрию маршрута.');
+            return clear;
+        }
+        let pointer: import('leaflet').Layer | undefined;
+        recenter.current = (part) => {
+            pointer?.remove();
+            const coords = part?.map(latLng);
+            map.fitBounds(coords ? L.latLngBounds(coords) : target, {
+                animate: false,
+                padding: [32, 32],
+                maxZoom: streetsOnly ? 15 : 17,
+            });
+            if (coords) {
+                pointer =
+                    coords.length === 1
+                        ? L.circleMarker(coords[0], {
+                              color: '#b45309',
+                              radius: 10,
+                              weight: 4,
+                              fillColor: '#fff',
+                              fillOpacity: 0.65,
+                          }).addTo(features)
+                        : arrow(coords);
+                host.scrollIntoView({ block: 'center' });
+            }
+        };
+
+        const nextFrame = JSON.stringify([
+            route?.line,
+            route?.edition,
+            selection,
+            object?.label,
+            object?.segments[0]?.[0],
+        ]);
+        if (frame.current !== nextFrame) {
+            recenter.current();
+            frame.current = nextFrame;
+        }
+        setReady(true);
+        return clear;
     }, [
+        surface,
+        sourceKey,
+        onLine,
+        onStop,
         b,
         data,
         selection,
@@ -752,8 +811,6 @@ export function GeoMap({
                         disabled={!ready}
                         aria-pressed={online}
                         onClick={() => {
-                            onlineMode.current = !online;
-                            changeBase.current(!online);
                             connect(!online);
                         }}
                     >
@@ -761,6 +818,17 @@ export function GeoMap({
                     </button>
                 </div>
             </div>
+            <div className={ready ? '' : 'map-wait'}>
+                <div ref={canvas} className="map-canvas" aria-label="Интерактивная карта сети" />
+            </div>
+            <small>
+                {pending ? 'Подготовка карты…' : calculating ? 'Поиск пути по дорожному графу…' : info}
+                {endpoint &&
+                    street?.key === sourceKey &&
+                    (street.cached
+                        ? ' · узлов OSM из реестра парка ' + street.cached
+                        : ' · каталог точек парка недоступен')}
+            </small>
             {work && !calculating && !traces && <p role="alert">Расчёт недоступен. Проверь дорожный граф.</p>}
             {legs && currentLine && route && !object && (
                 <>
@@ -843,6 +911,29 @@ export function GeoMap({
                     )}
                 </div>
             )}
+            {savePlatforms && route && currentLine && b.date && matched > 0 && (
+                <PlatformDraft
+                    key={JSON.stringify([route.line, route.edition, b.date, route.path])}
+                    context={{
+                        line: route.line,
+                        direction:
+                            '№' +
+                            currentLine.code +
+                            ' · вариант ' +
+                            currentLine.variant +
+                            ' · ' +
+                            stopNames.get(route.path[0]) +
+                            ' → ' +
+                            stopNames.get(route.path[route.path.length - 1]),
+                        date: b.date,
+                    }}
+                    path={route.path}
+                    names={stopNames}
+                    candidates={candidates}
+                    zoom={(point) => recenter.current([point])}
+                    save={savePlatforms}
+                />
+            )}
             {!data && layer && (
                 <MapLookup
                     key={(source ?? '') + '-' + (route?.line ?? '') + '-' + b.date}
@@ -851,17 +942,6 @@ export function GeoMap({
                     display={(obj) => setOverlay({ layer, route, object: obj })}
                 />
             )}
-            <div className={ready ? '' : 'map-wait'}>
-                <div ref={canvas} className="map-canvas" aria-label="Интерактивная карта сети" />
-            </div>
-            <small>
-                {info}
-                {endpoint &&
-                    street?.key === sourceKey &&
-                    (street.cached
-                        ? ' · узлов OSM из реестра парка ' + street.cached
-                        : ' · каталог точек парка недоступен')}
-            </small>
             {selected && data && (
                 <p>
                     <strong>{objectName(selected)}</strong> · {data.manifest.source} · {date(data.manifest.starts)} —{' '}

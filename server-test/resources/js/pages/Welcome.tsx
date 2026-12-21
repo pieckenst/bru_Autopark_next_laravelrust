@@ -568,7 +568,11 @@ function Console({ user }: { user: string }) {
                     Panel === Schedules ||
                     Panel === Catalog) && <MogilevData b={b} open={open} profile={Panel === Profile} />}
                 <Panel
-                    key={Panel === Routes ? b.depot_id : b.id}
+                    key={
+                        Panel === Routes
+                            ? [b.depot_id, b.id, b.date, b.role, b.office.permissions.join(',')].join(':')
+                            : b.id
+                    }
                     datasets={
                         can(b, 'catalog')
                             ? (map: import('react').ReactNode, layer?: 'stops' | 'routes' | 'matrix') => (

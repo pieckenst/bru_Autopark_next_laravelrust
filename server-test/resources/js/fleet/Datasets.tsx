@@ -129,7 +129,7 @@ function Changes({ rows }: { rows: Diff[] }) {
 
 function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (pack: Bundle) => void }) {
     const [against, setAgainst] = useState('');
-    const [state, show] = useState<{ data?: Preview; error?: string }>({});
+    const [state, show] = useState<{ reference?: string; data?: Preview; error?: string }>({});
     const m = item.manifest;
     const peers = (b.datasets ?? []).filter((x) => x.manifest.kind === m.kind && x.id !== item.id);
     const reference =
@@ -142,19 +142,25 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
         );
     useEffect(() => {
         let live = true;
-        show({});
-        request<Preview>(api + '/' + b.id + '/datasets/' + item.id + (reference ? '?against=' + reference : ''))
+        const controller = new AbortController();
+        request<Preview>(
+            api + '/' + b.id + '/datasets/' + item.id + (reference ? '?against=' + reference : ''),
+            undefined,
+            controller.signal,
+        )
             .then((data) => {
-                if (live) show({ data });
+                if (live) show({ data, reference });
             })
             .catch((e) => {
-                if (live) show({ error: e.message });
+                if (live) show({ error: e.message, reference });
             });
         return () => {
             live = false;
+            controller.abort();
         };
     }, [b.id, item.id, reference]);
-    const data = state.data;
+    const data = state.reference === reference ? state.data : undefined;
+    const problem = state.reference === reference ? state.error : undefined;
     const perform = (action: string, title: string) => (
         <button
             type="button"
@@ -188,7 +194,7 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
                 <h2>
                     {m.version} · {states[item.state]}
                 </h2>
-                <span className="badge">{item.count} объектов</span>
+                <small>Объектов · {item.count}</small>
             </div>
             <p>
                 {m.source} · получено {date(m.retrieved)} ·{' '}
@@ -247,13 +253,15 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
                     ))}
                 </select>
             </div>
-            {state.error && <p role="alert">{state.error}</p>}
-            {!data && !state.error && <p>Загрузка объектов…</p>}
+            {problem && <p role="alert">{problem}</p>}
+            {!data && !problem && <p role="status">Загрузка объектов…</p>}
+            {m.kind !== 'schedules' && state.data && (
+                <div hidden={!data}>
+                    <GeoMap b={b} data={state.data} submit={draft} />
+                </div>
+            )}
             {data && (
                 <>
-                    {m.kind !== 'schedules' && (
-                        <GeoMap key={item.id + '-' + reference} b={b} data={data} submit={draft} />
-                    )}
                     <Changes
                         key={reference}
                         rows={
@@ -325,7 +333,6 @@ export function Datasets({
     initialLayer,
     networkMap,
 }: Tools & { initialLayer?: Layer; networkMap?: import('react').ReactNode }) {
-    const [showNetwork, setNetwork] = useState(false);
     const active = useRef<AbortController | null>(null);
     const [uploads, setUploads] = useState(b.uploads ?? []);
     useLayoutEffect(() => () => active.current?.abort(), [importSignal]);
@@ -423,9 +430,12 @@ export function Datasets({
     }
     return (
         <>
-            <div className="row between heading">
-                <h2>Версии геоданных</h2>
-                <label className="row">
+            <div className="dataset-toolbar">
+                <div>
+                    <h2>Версии геоданных</h2>
+                    <small>JSON, GeoJSON или CSV с манифестом · до 24 МБ частями</small>
+                </div>
+                <label className="dataset-file">
                     <Upload />
                     Загрузить версию
                     <input
@@ -441,10 +451,7 @@ export function Datasets({
                     />
                 </label>
             </div>
-            <p>
-                JSON, GeoJSON или CSV с манифестом · до 24 МБ с передачей частями. Утверждение и восстановление доступны
-                администратору.
-            </p>
+
             {uploads.map((row) => (
                 <UploadPanel key={row.bundle} upload={row} busy={!!progress} assemble={assemble} open={open} />
             ))}
@@ -461,18 +468,14 @@ export function Datasets({
             )}
             {error && <p role="alert">{error}</p>}
             <div className="geo-registry">
-                <section className="panel">
+                <section className="panel version-index">
                     <h2>Версии наборов</h2>
-                    {networkMap && (
-                        <button aria-pressed={showNetwork || !current} onClick={() => setNetwork(true)}>
-                            Карта сети на дату смены
-                        </button>
-                    )}
+                    <small>Утверждение и восстановление доступны администратору.</small>
+                    {networkMap}
                     <select
                         aria-label="Тип набора"
                         value={filter}
                         onChange={(e) => {
-                            setNetwork(false);
                             choose(e.target.value as Layer | '');
                             select(undefined);
                         }}
@@ -489,9 +492,8 @@ export function Datasets({
                         <button
                             className="geo-version"
                             key={x.id}
-                            aria-pressed={!showNetwork && x.id === current?.id}
+                            aria-pressed={x.id === current?.id}
                             onClick={() => {
-                                setNetwork(false);
                                 select(x.id);
                             }}
                         >
@@ -507,12 +509,7 @@ export function Datasets({
                         </button>
                     ))}
                 </section>
-                {networkMap && (showNetwork || !current) ? (
-                    <div>
-                        {networkMap}
-                        {!current && <p>Для этого фильтра нет версий. Загрузи файл для проверки и публикации.</p>}
-                    </div>
-                ) : current ? (
+                {current ? (
                     <Inspection
                         key={current.id + current.state}
                         b={b}
@@ -532,21 +529,25 @@ export function Datasets({
                         }}
                     />
                 ) : (
-                    <section className="panel">
-                        <h2>Порядок ввода в действие</h2>
-                        <p>
-                            Сначала загрузи платформы с кодами, направлениями и координатами. Проверь замечания и
-                            утверди версию.
-                        </p>
-                        <p>
-                            Переезды, ворота и трассы ссылаются на коды платформ. При активации программа повторно
-                            проверит связи и даты.
-                        </p>
-                        <p>
-                            Трасса рейса проходит через обязательные остановки. Для холостого хода используются
-                            отдельные направленные пути.
-                        </p>
-                    </section>
+                    <div className="panel">
+                        <h3>Первая версия слоя</h3>
+                        <p>Выбери слой или загрузи файл для проверки.</p>
+                        <details className="setup-guide" open>
+                            <summary>Порядок ввода в действие</summary>
+                            <p>
+                                Сначала загрузи платформы с кодами, направлениями и координатами. Проверь замечания и
+                                утверди версию.
+                            </p>
+                            <p>
+                                Переезды, ворота и трассы ссылаются на коды платформ. При активации программа повторно
+                                проверит связи и даты.
+                            </p>
+                            <p>
+                                Трасса рейса проходит через обязательные остановки. Для холостого хода используются
+                                отдельные направленные пути.
+                            </p>
+                        </details>
+                    </div>
                 )}
             </div>
         </>

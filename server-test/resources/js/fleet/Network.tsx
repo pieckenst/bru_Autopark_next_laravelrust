@@ -1,15 +1,16 @@
-import { usePage, matches, RegistryBar } from './usePage';
+import { usePage, matches, RegistryBar, RegistrySearch } from './usePage';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { GeoMap, type RouteLayer } from './GeoMap';
-import { type ReactNode, useState, useMemo, useEffect, useRef } from 'react';
+import { type ReactNode, useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { lineColor } from './routeTrace';
 import { X, Plus, MapPin, Printer, Upload } from 'lucide-react';
 import { Timetable } from './Timetable';
 import { type Board, type Open, at, bus, can, clock, date, field, num, pick, status, stop } from './model';
 
 type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
-    Partial<Pick<Board, 'date' | 'network' | 'depot_id' | 'mogilev_populated'>> & {
+    Partial<Pick<Board, 'datasets' | 'crews' | 'trips' | 'date' | 'network' | 'depot_id' | 'mogilev_populated'>> & {
         office: Pick<Board['office'], 'permissions'>;
     };
 type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
@@ -78,7 +79,19 @@ function RouteMap({
     selected,
     change,
     importRoute,
+    query,
+    search,
+    lines,
+    versions,
+    open,
+    inspect,
 }: {
+    query: string;
+    search: (query: string) => void;
+    lines: Variant[];
+    versions: (id: number) => void;
+    open: Open;
+    inspect?: (layer: 'stops' | 'matrix') => void;
     b: NetworkBoard;
     selected?: Variant;
     change: (id: number) => void;
@@ -98,67 +111,237 @@ function RouteMap({
             s?.platforms?.some((p) => p.key === mapped.route.platforms?.[i])
         );
     }).length;
+    const [pin, setPin] = useState<{ line?: number; id: number }>();
+    const stationId = pin?.line === selected?.id ? pin?.id : undefined;
+    const setStation = useCallback(
+        (id?: number) => setPin(id ? { line: selected?.id, id } : undefined),
+        [selected?.id],
+    );
+    const covered = b.datasets?.some(
+        (d) =>
+            d.manifest.kind === 'stops' &&
+            d.state === 'active' &&
+            (!d.periods?.length || d.periods.some((p) => b.date && p.starts <= b.date && b.date <= p.ends)),
+    );
+    const station = stationId ? stopIndex.get(stationId) : undefined;
+    const active = useRef<HTMLButtonElement>(null);
+    const selectLine = useCallback(
+        (id: number) => {
+            setPin(undefined);
+            change(id);
+        },
+        [change],
+    );
+    useEffect(() => {
+        const el = active.current;
+        if (el?.parentElement && el.parentElement.clientHeight) {
+            el.parentElement.scrollTop = el.offsetTop;
+            el.parentElement.scrollLeft = el.offsetLeft;
+        }
+    }, [selected, query]);
+    const services = (b.trips ?? [])
+        .filter((t) => t.line_id === selected?.id && t.cancelled == null)
+        .sort((a, c) => a.start_min - c.start_min);
+    const transfers = selected
+        ? b.transfers.filter((t) => t.origin === selected.path.at(-1) || t.destination === selected.path[0])
+        : [];
     return (
-        <section className="panel route-view">
-            <label>
-                Направление на дату смены
-                <select value={selected?.id ?? 0} onChange={(e) => change(Number(e.target.value))}>
-                    <option value={0}>Вся сеть · трассы, остановки и платформы</option>
-                    {orderedVariants(b.lines).map((l) => (
-                        <option key={l.id} value={l.id}>
-                            {variantLabel(b, l)}
-                        </option>
-                    ))}
-                </select>
-            </label>
-            {selected && mapped && (
-                <>
-                    <h2>{variantLabel(b, selected)}</h2>
-                    <p>
-                        {edition
-                            ? (edition.detour ? 'Временный объезд' : 'Редакция пути') +
-                              ' №' +
-                              edition.id +
-                              ' · ' +
-                              date(edition.starts) +
-                              ' — ' +
-                              date(edition.ends)
-                            : 'Основной путь'}
-                        {mapped.version && ' · ' + mapped.version}
-                        {' · '}
-                        {sourceLabel(edition?.provenance)}
-                        {' · '}
-                        {distanceLabel(
-                            edition?.meters ?? selected.meters,
-                            edition ? edition.provenance?.quality !== 'verified' : estimatedLines(b).has(selected.id),
-                        )}
-                        {' · '}
-                        {edition?.duration_min != null ? edition.duration_min + ' мин' : 'Время движения не указано'}
-                    </p>
-                    <p role="status">
-                        Координаты в реестре парка · {located} из {mapped.route.path.length}
-                        {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
-                    </p>
-                    {!mapped.route.geometry && importRoute && (
-                        <button onClick={importRoute}>
-                            <Upload />
-                            Импорт трассы
+        <section className="route-workspace">
+            <div className="panel line-index">
+                <div className="registry-title">
+                    <h2>Направления</h2>
+                    <small>
+                        {lines.length} из {b.lines.length}
+                    </small>
+                </div>
+                <RegistrySearch label="Поиск направления" value={query} set={search} />
+                <div className="line-list" role="group" aria-label="Направления на карте">
+                    <button type="button" aria-pressed={!selected} onClick={() => selectLine(0)}>
+                        Вся сеть
+                    </button>
+                    {lines.map((l) => (
+                        <button
+                            type="button"
+                            key={l.id}
+                            title={variantLabel(b, l)}
+                            ref={l.id === selected?.id ? active : null}
+                            aria-pressed={l.id === selected?.id}
+                            onClick={() => selectLine(l.id)}
+                        >
+                            <b style={{ borderColor: lineColor(l.code) }}>
+                                №{l.code} · вариант {l.variant}
+                            </b>
+                            <span>{direction(b, l)}</span>
                         </button>
-                    )}
-                    <details key={selected.id} open={!mapped.route.geometry}>
-                        <summary>Порядок остановок</summary>
-                        <ol className="route-strip" tabIndex={0}>
-                            {mapped.route.path.map((id, i) => (
-                                <li key={i}>{stop(b, id)}</li>
+                    ))}
+                </div>
+                {!lines.length && <p>{query ? 'По запросу нет направлений.' : 'Нет направлений.'}</p>}
+                {selected && !lines.some((x) => x.id === selected.id) && (
+                    <button onClick={() => search('')}>Показать выбранное направление</button>
+                )}
+            </div>
+            <div className="panel route-view">
+                <div className="mobile-route-picker">
+                    <label>
+                        Направление на дату смены
+                        <select value={selected?.id ?? 0} onChange={(e) => selectLine(Number(e.target.value))}>
+                            <option value={0}>Вся сеть · трассы, остановки и платформы</option>
+                            {orderedVariants(
+                                selected && !lines.some((x) => x.id === selected.id) ? [selected, ...lines] : lines,
+                            ).map((l) => (
+                                <option key={l.id} value={l.id}>
+                                    {variantLabel(b, l)}
+                                </option>
                             ))}
-                        </ol>
+                        </select>
+                    </label>
+                    <details>
+                        <summary>Поиск направления · {lines.length}</summary>
+                        <RegistrySearch label="Номер или остановка" value={query} set={search} />
                     </details>
-                </>
-            )}
-            {!selected && !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
-                <p role="status">В парке пока нет координат остановок.</p>
-            )}
-            <GeoMap b={b} route={mapped?.route} overview={overview} />
+                </div>
+                <GeoMap
+                    b={b}
+                    savePlatforms={
+                        inspect && b.datasets && !covered
+                            ? (pack) =>
+                                  open(
+                                      'Сохранить версию платформ',
+                                      { type: 'dataset', change: { action: 'import', ...pack } },
+                                      [],
+                                      pack.manifest.version +
+                                          ' · ' +
+                                          quantity(pack.features.length, ['позиция', 'позиции', 'позиций']) +
+                                          ' OSM на ' +
+                                          date(pack.manifest.starts) +
+                                          '. Качество оценочное. Подтверждение и публикация выполняются отдельно.',
+                                  )
+                            : undefined
+                    }
+                    route={mapped?.route}
+                    overview={overview}
+                    onLine={selectLine}
+                    onStop={setStation}
+                />
+            </div>
+            <div className="panel route-properties">
+                {station && (
+                    <div className="station-properties">
+                        <div className="row between">
+                            <h3>{station.name}</h3>
+                            <button
+                                className="icon"
+                                aria-label="Закрыть сведения об остановке"
+                                onClick={() => setStation(undefined)}
+                            >
+                                <X />
+                            </button>
+                        </div>
+                        <small>{station.address || 'Адрес не указан'}</small>
+                        {station.platforms?.map((p) => (
+                            <p key={p.key}>
+                                {p.direction} · {p.coordinates.join(', ')} ·{' '}
+                                {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
+                            </p>
+                        ))}
+                        {!station.platforms?.length && (
+                            <p>
+                                {station.latitude != null && station.longitude != null
+                                    ? station.longitude + ', ' + station.latitude
+                                    : 'Нет координат в реестре'}
+                            </p>
+                        )}
+                        <button onClick={() => search(station.name)}>Направления через остановку</button>
+                    </div>
+                )}
+                {!selected && <p>Выбери направление в списке или нажми на линию на карте.</p>}
+                {selected && mapped && (
+                    <>
+                        <h2>{variantLabel(b, selected)}</h2>
+                        <p>
+                            {edition
+                                ? (edition.detour ? 'Временный объезд' : 'Редакция пути') +
+                                  ' №' +
+                                  edition.id +
+                                  ' · ' +
+                                  date(edition.starts) +
+                                  ' — ' +
+                                  date(edition.ends)
+                                : 'Основной путь'}
+                            {mapped.version && ' · ' + mapped.version}
+                            {' · '}
+                            {sourceLabel(edition?.provenance)}
+                            {' · '}
+                            {distanceLabel(
+                                edition?.meters ?? selected.meters,
+                                edition
+                                    ? edition.provenance?.quality !== 'verified'
+                                    : estimatedLines(b).has(selected.id),
+                            )}
+                            {' · '}
+                            {edition?.duration_min != null
+                                ? edition.duration_min + ' мин'
+                                : 'Время движения не указано'}
+                        </p>
+                        <p role="status">
+                            Координаты в реестре парка · {located} из {mapped.route.path.length}
+                            {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
+                        </p>
+                        <div className="button-group">
+                            {inspect && <button onClick={() => inspect('stops')}>Платформы</button>}
+                            {inspect && <button onClick={() => inspect('matrix')}>Матрица</button>}
+                            {!mapped.route.geometry && importRoute && (
+                                <button onClick={importRoute}>
+                                    <Upload />
+                                    Импорт трассы
+                                </button>
+                            )}
+                        </div>
+                        <details key={selected.id} open>
+                            <summary>Порядок остановок</summary>
+                            <ol className="route-strip" tabIndex={0}>
+                                {mapped.route.path.map((id, i) => (
+                                    <li key={id + '-' + i}>
+                                        <button aria-pressed={stationId === id} onClick={() => setStation(id)}>
+                                            {stop(b, id)}
+                                        </button>
+                                    </li>
+                                ))}
+                            </ol>
+                        </details>
+                    </>
+                )}
+                {!selected &&
+                    !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
+                        <p role="status">В парке пока нет координат остановок.</p>
+                    )}
+                {selected && (
+                    <>
+                        <details>
+                            <summary>Рейсы смены · {services.length}</summary>
+                            {!services.length && <p>На выбранную дату рейсы не запланированы.</p>}
+                            {services.map((t) => (
+                                <p key={t.id}>
+                                    {clock(t.start_min)} — {clock(t.end_min)} · {status({ crews: b.crews ?? [] }, t)}
+                                </p>
+                            ))}
+                        </details>
+                        <details>
+                            <summary>Связи конечных · {transfers.length}</summary>
+                            {!transfers.length && <p>Нет сведений о переездах.</p>}
+                            {transfers.map((t) => (
+                                <p key={t.origin + '-' + t.destination}>
+                                    {stop(b, t.origin)} → {stop(b, t.destination)} ·{' '}
+                                    {distanceLabel(t.meters, t.provenance?.quality !== 'verified')} · {t.minutes} мин
+                                </p>
+                            ))}
+                        </details>
+                        <button type="button" onClick={() => versions(selected.id)}>
+                            Версии и объезды
+                        </button>
+                    </>
+                )}
+            </div>
         </section>
     );
 }
@@ -278,8 +461,13 @@ export function Routes({
         setView('datasets');
         window.scrollTo({ top: 0 });
     }
-    const [mapId, locate] = useState(0);
+    const [mapId, locate] = useState<number>();
     const focusTarget = useRef<HTMLDivElement>(null);
+    function openMap(id = mapId ?? 0) {
+        locate(id);
+        setView('map');
+        requestAnimationFrame(() => focusTarget.current?.scrollIntoView({ block: 'start' }));
+    }
     const [current, select] = useState<number>();
     const focused = b.lines.find((l) => l.id === current);
     const [stopQuery, setStopQuery] = useState('');
@@ -293,7 +481,7 @@ export function Routes({
         .sort((a, c) => a.name.localeCompare(c.name, 'ru'))
         .filter((s) => matches(stopQuery, s.name, s.code, s.address));
     useEffect(() => {
-        if (view === 'map' || current != null) focusTarget.current?.focus();
+        if (view === 'map' || current != null) focusTarget.current?.focus({ preventScroll: true });
     }, [view, current]);
     const directions = usePage(filtered, query, 12);
     const stationPage = usePage(filteredStops, stopQuery, 12);
@@ -304,49 +492,75 @@ export function Routes({
     const transfers = usePage(roads, roadQuery, 12);
     return (
         <>
-            <div className="row between heading">
+            <div className="network-heading">
                 <h1>Маршруты</h1>
-            </div>
-            <div className="subtabs no-print">
-                <button aria-pressed={view === 'registry'} onClick={() => setView('registry')}>
-                    Реестр
-                </button>
-                <button aria-pressed={view === 'map'} onClick={() => setView('map')}>
-                    <MapPin />
-                    Карта
-                </button>
-                {(edit || !!b.network?.batches.length) && (
-                    <button aria-pressed={view === 'source'} onClick={() => setView('source')}>
-                        {edit ? 'Источники и импорт' : 'Источники'}
+                <div className="subtabs no-print">
+                    <button
+                        aria-pressed={view === 'registry'}
+                        onClick={() => {
+                            if (mapId) directions.reveal(filtered.findIndex((x) => x.id === mapId));
+                            setView('registry');
+                        }}
+                    >
+                        Реестр
                     </button>
-                )}
-                {edit && datasets && (
-                    <button aria-pressed={view === 'datasets'} onClick={() => manageLayer()}>
-                        Геоданные
+                    <button aria-pressed={view === 'map'} onClick={() => openMap()}>
+                        <MapPin />
+                        Карта
                     </button>
-                )}
+                    {(edit || !!b.network?.batches.length) && (
+                        <button aria-pressed={view === 'source'} onClick={() => setView('source')}>
+                            {edit ? 'Источники и импорт' : 'Источники'}
+                        </button>
+                    )}
+                    {edit && datasets && (
+                        <button aria-pressed={view === 'datasets'} onClick={() => manageLayer()}>
+                            Геоданные
+                        </button>
+                    )}
+                </div>
             </div>
-            {view === 'datasets' && edit && datasets ? (
-                datasets(
-                    <RouteMap b={b} selected={b.lines.find((x) => x.id === mapId)} change={locate} />,
-                    hint?.board === b ? hint.layer : undefined,
-                )
-            ) : view === 'source' ? (
-                <Imports key={b.date} b={b} open={open} />
-            ) : view === 'map' ? (
-                <div ref={focusTarget} tabIndex={-1}>
+            {mapId !== undefined && (
+                <div hidden={view !== 'map'} ref={view === 'map' ? focusTarget : undefined} tabIndex={-1}>
                     <RouteMap
+                        open={open}
                         b={b}
+                        lines={filtered}
+                        query={query}
+                        search={setQuery}
+                        versions={(id) => {
+                            select(id);
+                            setView('registry');
+                        }}
+                        inspect={edit && datasets ? manageLayer : undefined}
                         importRoute={edit && datasets ? () => manageLayer('routes') : undefined}
                         selected={b.lines.find((x) => x.id === mapId)}
                         change={locate}
                     />
                 </div>
-            ) : (
+            )}
+            {view === 'datasets' && edit && datasets ? (
+                datasets(
+                    <button onClick={() => openMap()}>
+                        <MapPin />
+                        Вернуться к {mapId ? 'направлению' : 'карте сети'}
+                    </button>,
+                    hint?.board === b ? hint.layer : undefined,
+                )
+            ) : view === 'source' ? (
+                <Imports key={b.date} b={b} open={open} />
+            ) : view === 'map' ? null : (
                 <>
                     {focused && (
                         <div ref={focusTarget} tabIndex={-1}>
-                            <button onClick={() => select(undefined)}>Закрыть версии</button>
+                            <button
+                                onClick={() => {
+                                    select(undefined);
+                                    if (mapId === focused.id) openMap(focused.id);
+                                }}
+                            >
+                                Закрыть версии
+                            </button>
                             <Editions key={focused.id} b={b} open={open} line={focused} />
                         </div>
                     )}
@@ -409,7 +623,7 @@ export function Routes({
                                 </thead>
                                 <tbody>
                                     {directions.rows.map((l) => (
-                                        <tr key={l.id}>
+                                        <tr key={l.id} aria-selected={l.id === mapId}>
                                             <td data-label="Маршрут">
                                                 <b>№{l.code}</b>
                                             </td>
@@ -433,15 +647,19 @@ export function Routes({
                                                 <div className="button-group">
                                                     <button
                                                         onClick={() => {
-                                                            locate(l.id);
-                                                            setView('map');
+                                                            openMap(l.id);
                                                         }}
                                                         aria-label={'Карта · ' + variantLabel(b, l)}
                                                     >
                                                         <MapPin />
                                                         Карта
                                                     </button>
-                                                    <button onClick={() => select(current === l.id ? undefined : l.id)}>
+                                                    <button
+                                                        onClick={() => {
+                                                            select(current === l.id ? undefined : l.id);
+                                                            if (mapId !== undefined) locate(l.id);
+                                                        }}
+                                                    >
                                                         {current === l.id ? 'Закрыть' : 'Версии и объезды'}
                                                     </button>
                                                 </div>
