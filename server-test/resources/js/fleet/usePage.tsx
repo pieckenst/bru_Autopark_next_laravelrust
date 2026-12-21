@@ -55,6 +55,9 @@ export function usePage<T>(items: T[], filter: string, size = 30) {
     const start = index * limit;
     return {
         rows: items.slice(start, start + limit),
+        reveal: (row: number) => {
+            if (row >= 0 && row < items.length) move({ filter, index: Math.floor(row / limit) });
+        },
         navigation: items.length > size && (
             <div className="row no-print pager">
                 <label>
@@ -125,10 +128,12 @@ export function RegistryBar({
     children?: ReactNode;
 }) {
     return (
-        <div className="registry-bar no-print" role="group" aria-label={label + ' и управление'}>
-            <RegistrySearch label={label} value={query} set={search} />
-            {pager}
-            <div className="button-group">{children}</div>
+        <div className="registry-container no-print">
+            <div className="registry-bar no-print" role="group" aria-label={label + ' и управление'}>
+                <RegistrySearch label={label} value={query} set={search} />
+                {pager}
+                <div className="button-group">{children}</div>
+            </div>
         </div>
     );
 }

@@ -259,7 +259,7 @@ export function Dialog({
                         {error}
                     </p>
                 )}
-                <div className="row end">
+                <div className="form-actions">
                     <button type="button" disabled={busy} onClick={close}>
                         Отмена
                     </button>

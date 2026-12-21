@@ -1,4 +1,4 @@
-import { usePage } from './usePage';
+import { matches, RegistryBar, usePage } from './usePage';
 import { useState } from 'react';
 import { Plus, CalendarDays } from 'lucide-react';
 import {
@@ -118,11 +118,7 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
     const previewRows = result?.rows.filter((r) => !conflictsOnly || r.status === 'conflict') ?? [];
     const current = result?.revision === b.revision;
     const label = (id: number) => options.find(([key]) => key === id)?.[1] ?? '—';
-    const filtered = b.timetable.filter(
-        (t) =>
-            (t.active || archived) &&
-            (t.label + ' ' + label(t.line_id)).toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')),
-    );
+    const filtered = b.timetable.filter((t) => (t.active || archived) && matches(query, t.label, label(t.line_id)));
     const templates = usePage(filtered, query + String(archived), 50);
     function clear() {
         setResult(undefined);
@@ -156,41 +152,27 @@ export function Timetable({ b, open, options }: { b: CalendarBoard; open: Open; 
     return (
         <>
             <section className="panel">
-                <div className="row between">
-                    <h2>Календарь движения</h2>
-                    <div className="row">
-                        <input
-                            type="search"
-                            aria-label="Поиск шаблона"
-                            placeholder="Рейс или маршрут"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                        />
-                        <label className="toggle">
-                            <input
-                                type="checkbox"
-                                checked={archived}
-                                onChange={(e) => showArchived(e.target.checked)}
-                            />{' '}
-                            Архив
-                        </label>
-                        {edit && (
-                            <button disabled={!options.length} onClick={() => seriesForm(b, open, options)}>
-                                <Plus /> Интервальный ряд
-                            </button>
-                        )}
-                        {edit && (
-                            <button
-                                className="primary"
-                                disabled={!options.length}
-                                onClick={() => templateForm(b, open, options)}
-                            >
-                                <Plus /> Шаблон
-                            </button>
-                        )}
-                    </div>
-                </div>
-                {templates.navigation}
+                <h2>Календарь движения</h2>
+                <RegistryBar label="Поиск шаблона" query={query} search={setQuery} pager={templates.navigation}>
+                    <label className="toggle">
+                        <input type="checkbox" checked={archived} onChange={(e) => showArchived(e.target.checked)} />{' '}
+                        Архив
+                    </label>
+                    {edit && (
+                        <button disabled={!options.length} onClick={() => seriesForm(b, open, options)}>
+                            <Plus /> Интервальный ряд
+                        </button>
+                    )}
+                    {edit && (
+                        <button
+                            className="primary"
+                            disabled={!options.length}
+                            onClick={() => templateForm(b, open, options)}
+                        >
+                            <Plus /> Шаблон
+                        </button>
+                    )}
+                </RegistryBar>
                 <div className="scroll">
                     <table>
                         <thead>

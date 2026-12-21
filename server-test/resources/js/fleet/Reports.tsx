@@ -1,3 +1,4 @@
+import { RegistryBar, matches, usePage } from './usePage';
 import { sourceLabel } from './Geography';
 import { coverageNote, timeSource, estimatedService, mileage, sumMileage } from './mileage';
 import { Audit } from './Audit';
@@ -388,6 +389,7 @@ export function Reports({ b }: Tools) {
     );
 }
 const actions: Record<string, string> = {
+    dataset: 'Версии геоданных',
     vehicle: 'Карточка автобуса',
     populate_mogilev: 'Заполнение парка Могилёва',
     network: 'Маршрутная сеть',
@@ -437,37 +439,26 @@ export function History({ b }: Tools) {
     const items = b.history.filter(
         (x) =>
             (!action || x.action === action) &&
-            [x.name, actions[x.action], stamp(x.created_at), JSON.stringify(x.payload)]
-                .join(' ')
-                .toLowerCase()
-                .includes(query.trim().toLowerCase()),
+            matches(query, x.name, actions[x.action] ?? x.action, stamp(x.created_at), JSON.stringify(x.payload)),
     );
+    const page = usePage(items, JSON.stringify([query, action]), 20);
     return (
         <>
             <h1>Журнал операций</h1>
-            <div className="row between">
-                <p>Последние 100 операций смены · найдено {items.length}</p>
-                <div className="row">
-                    <input
-                        type="search"
-                        aria-label="Поиск по журналу"
-                        value={query}
-                        placeholder="Автор, дата или текст"
-                        onChange={(e) => filter(e.target.value)}
-                    />
-                    <select aria-label="Вид операции" value={action} onChange={(e) => set(e.target.value)}>
-                        <option value="">Все действия</option>
-                        {Array.from(new Set(b.history.map((x) => x.action))).map((a) => (
-                            <option key={a} value={a}>
-                                {actions[a] ?? a}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-            </div>
+            <p>Последние 100 операций смены · найдено {items.length}</p>
+            <RegistryBar label="Поиск по журналу" query={query} search={filter} pager={page.navigation}>
+                <select aria-label="Вид операции" value={action} onChange={(e) => set(e.target.value)}>
+                    <option value="">Все действия</option>
+                    {Array.from(new Set(b.history.map((x) => x.action))).map((a) => (
+                        <option key={a} value={a}>
+                            {actions[a] ?? a}
+                        </option>
+                    ))}
+                </select>
+            </RegistryBar>
             <section className="panel">
-                {items.length === 0 && <p>Записей пока нет.</p>}
-                {items.map((x) => (
+                {!items.length && <p>{b.history.length ? 'По заданным условиям записей нет.' : 'Записей пока нет.'}</p>}
+                {page.rows.map((x) => (
                     <details key={x.id}>
                         <summary>
                             <b>{actions[x.action] ?? x.action}</b> · {x.name} · {stamp(x.created_at)}

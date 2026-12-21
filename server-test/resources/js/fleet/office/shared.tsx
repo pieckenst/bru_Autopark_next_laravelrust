@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { RegistrySearch, matches, usePage } from '../usePage';
+import { RegistryBar, RegistrySearch, matches, usePage } from '../usePage';
 import { Audit } from '../Audit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Download, Printer } from 'lucide-react';
@@ -242,26 +242,21 @@ export function Register({
                     <h2>{title}</h2>
                     <small>{meta}</small>
                 </div>
-                <div className="row no-print">
-                    <Search value={search} set={setSearch} />
-                    <button
-                        onClick={() =>
-                            download(
-                                [[title, meta], head, ...filtered, ...(note ? [[note]] : [])],
-                                title + '-' + b.date,
-                            )
-                        }
-                    >
-                        <Download />
-                        CSV
-                    </button>
-                    <button onClick={() => window.print()}>
-                        <Printer />
-                        Печать / PDF
-                    </button>
-                </div>
             </div>
-            {page.navigation}
+            <RegistryBar label="Поиск" query={search} search={setSearch} pager={page.navigation}>
+                <button
+                    onClick={() =>
+                        download([[title, meta], head, ...filtered, ...(note ? [[note]] : [])], title + '-' + b.date)
+                    }
+                >
+                    <Download />
+                    CSV
+                </button>
+                <button onClick={() => window.print()}>
+                    <Printer />
+                    Печать / PDF
+                </button>
+            </RegistryBar>
             <Grid head={head} rows={printing ? filtered : page.rows} />
             {note && <p>{note}</p>}
         </section>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { usePage } from './usePage';
+import { usePage, matches, RegistryBar } from './usePage';
 import { PlanMileage } from './PlanMileage';
 import {
     type PlanRow,
@@ -11,7 +11,7 @@ import {
     sumMileage,
 } from './mileage';
 import { addTrip } from './Network';
-import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, Search, TriangleAlert } from 'lucide-react';
+import { ArrowRight, Plus, LockKeyhole, LockKeyholeOpen, Waypoints, TriangleAlert } from 'lucide-react';
 import {
     type Tools,
     type Board,
@@ -237,10 +237,7 @@ export function Dispatch({ b, open }: Tools) {
     const problems = b.trips.filter((t) => trouble(status(b, t)));
     const active = b.trips.filter((t) => t.cancelled == null);
     const filtered = b.trips.filter((t) =>
-        [line(t), stop(b, t.origin), stop(b, t.destination), bus(b, t.crew_id), status(b, t)]
-            .join(' ')
-            .toLowerCase()
-            .includes(query.toLowerCase()),
+        matches(query, line(t), stop(b, t.origin), stop(b, t.destination), bus(b, t.crew_id), status(b, t)),
     );
     const page = usePage(filtered, query, 15);
     return (
@@ -295,28 +292,20 @@ export function Dispatch({ b, open }: Tools) {
             )}
             <Timeline b={b} />
             <section className="panel">
-                <div className="row between">
-                    <h2>
-                        Рейсы <small>{filtered.length}</small>
-                    </h2>
-                    <div className="row">
-                        {page.navigation}
-                        <label className="search">
-                            <Search />
-                            <input
-                                placeholder="Поиск по рейсам"
-                                value={query}
-                                onChange={(e) => filter(e.target.value)}
-                            />
-                        </label>
-                        {can(b, 'dispatcher') && (
-                            <button onClick={() => addTrip(b, open)}>
-                                <Plus />
-                                Рейс
-                            </button>
-                        )}
-                    </div>
-                </div>
+                <h2>
+                    Рейсы <small>{filtered.length}</small>
+                </h2>
+                <RegistryBar label="Поиск по рейсам" query={query} search={filter} pager={page.navigation}>
+                    {can(b, 'dispatcher') && (
+                        <button onClick={() => addTrip(b, open)}>
+                            <Plus />
+                            Рейс
+                        </button>
+                    )}
+                </RegistryBar>
+                {!filtered.length && (
+                    <p>{query.trim() ? 'Рейсы по запросу не найдены.' : 'На смену рейсы не назначены.'}</p>
+                )}
                 <div className="scroll">
                     <table>
                         <thead>
