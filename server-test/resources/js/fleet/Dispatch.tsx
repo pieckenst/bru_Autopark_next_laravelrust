@@ -304,7 +304,7 @@ export function Dispatch({ b, open }: Tools) {
                     )}
                 </RegistryBar>
                 {!filtered.length && (
-                    <p>{query.trim() ? 'Рейсы по запросу не найдены.' : 'На смену рейсы не назначены.'}</p>
+                    <p>{b.trips.length ? 'Рейсы по запросу не найдены.' : 'На смену рейсы не назначены.'}</p>
                 )}
                 <div className="scroll">
                     <table>
@@ -364,9 +364,6 @@ export function Dispatch({ b, open }: Tools) {
                     </table>
                 </div>
                 {page.navigation}
-                {!filtered.length && (
-                    <p>{b.trips.length ? 'Совпадений нет' : 'Добавь рейсы и экипажи, затем рассчитай назначения.'}</p>
-                )}
             </section>
         </>
     );
