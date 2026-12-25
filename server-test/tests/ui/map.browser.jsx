@@ -97,7 +97,15 @@ async function run() {
     flushSync(() => root.render(<Routes b={{ ...b, has_osm_stops: true }} open={() => {}} datasets={() => null} />));
     button('Карта').click();
     await wait(() => find('.mobile-route-picker select'), 'Нет выбора направления');
-    change(find('.mobile-route-picker select'), '2');
+    const mobile = window.innerWidth <= 760;
+    const picker = find('.mobile-route-picker select');
+    const line = find('.line-list button[title]');
+    check(
+        mobile ? picker.clientWidth > 0 && !line.clientWidth : line.clientWidth > 0 && !picker.clientWidth,
+        'Конфликт списков направлений',
+    );
+    if (mobile) change(picker, '2');
+    else line.click();
     await wait(
         () => find('.platform-draft select:not(:disabled)'),
         'Активный пакет закрыл черновик другого направления',
@@ -110,9 +118,7 @@ async function run() {
     check(find('.map-canvas').clientWidth > 0 && find('.map-canvas').clientHeight > 0, 'Нулевой размер карты');
 }
 function finish(message) {
-    const output = document.createElement('output');
-    output.textContent = message;
-    document.body.replaceChildren(output);
+    window.parent.postMessage({ type: 'map-result', message }, '*');
 }
 run()
     .then(() => finish('map-ok'))

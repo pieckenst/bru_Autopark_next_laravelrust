@@ -27,6 +27,7 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                 publicDir: false,
                 logLevel: 'error',
                 plugins: [react(), tailwind()],
+                oxc: { jsx: { development: false } },
                 define: { 'process.env.NODE_ENV': JSON.stringify('production') },
                 build: {
                     outDir: dir,
@@ -40,9 +41,29 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                 },
             });
             const page = join(dir, 'index.html');
+            const fixture =
+                '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="check.css"><body><main></main><script src="check.js"></script>';
             await writeFile(
                 page,
-                '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="check.css"><body><main></main><script src="check.js"></script>',
+                `<!doctype html><meta charset="utf-8"><body style="margin:0">
+                <script>
+                const widths = [1440, 390, 320];
+                function next(){
+                    const frame = document.createElement('iframe');
+                    frame.width = widths.shift();
+                    frame.height = 900;
+                    frame.srcdoc = ${JSON.stringify(fixture).replaceAll('</script>', '<\\/script>')};
+                    document.body.append(frame);
+                    window.onmessage = event => {
+                        if(event.source !== frame.contentWindow || event.data?.type !== 'map-result') return;
+                        const result = document.createElement('output');
+                        result.textContent = frame.width + ' ' + event.data.message;
+                        frame.replaceWith(result);
+                        if(widths.length) next();
+                    };
+                }
+                next();
+                </script>`,
             );
             const { stdout } = await promisify(execFile)(
                 chrome,
@@ -59,7 +80,7 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                 ],
                 { timeout: 25000 },
             );
-            expect(stdout).toContain('<output>map-ok</output>');
+            for (const width of [1440, 390, 320]) expect(stdout).toContain('<output>' + width + ' map-ok</output>');
         } finally {
             await rm(dir, { recursive: true, force: true, maxRetries: 3 });
         }
