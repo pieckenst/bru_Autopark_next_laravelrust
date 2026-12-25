@@ -1,9 +1,9 @@
-import { platformDraft } from './PlatformDraft';
+import { PlatformDraft, platformDraft } from './PlatformDraft';
 import { pathIssue } from './MapLookup';
 import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTrace';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { localBackdrop } from './GeoMap';
+import { GeoMap, hasPosition, localBackdrop } from './GeoMap';
 import { mappedRoute, addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
 import { readGeography, RouteShape } from './Geography';
 import type { Board, Trip } from './model';
@@ -317,4 +317,52 @@ it('создаёт оценочный черновик только по выб�
     expect(platformDraft({ ...ctx, line: 8 }, 'v2', [choice]).features[0].id).not.toEqual(pack.features[0].id);
     expect(() => platformDraft(ctx, 'v2', [choice, { ...choice, stop: 3 }])).toThrow();
     expect(() => platformDraft(ctx, 'v2', [])).toThrow();
+});
+
+it('считает привязки по конкретной платформе и не отбрасывает нулевые координаты', () => {
+    const platform = {
+        key: 'in',
+        coordinates: [30, 53] as [number, number],
+        dataset: 1,
+        direction: 'К вокзалу',
+        quality: 'verified',
+    };
+    const stop = { ...b.stops[0], platforms: [platform] };
+    expect(hasPosition(stop, 'in')).toBe(true);
+    expect(hasPosition(stop, 'out')).toBe(false);
+    expect(hasPosition(stop)).toBe(false);
+    expect(hasPosition({ ...stop, latitude: 0 })).toBe(false);
+    expect(hasPosition({ ...stop, latitude: 0, longitude: 0 })).toBe(true);
+    expect(hasPosition(undefined, 'in')).toBe(false);
+});
+
+it('предлагает повторную остановку с пропуском один раз, даже если первое вхождение уже привязано', () => {
+    const place = {
+        id: 'node/17',
+        kind: 'stop' as const,
+        date: '2026-12-20T14:00:00Z',
+        name: 'Парк',
+        points: [[27, 53] as [number, number]],
+    };
+    const html = renderToStaticMarkup(
+        <PlatformDraft
+            context={{ line: 7, direction: 'В парк', date: b.date }}
+            path={[1, 2, 1, 1]}
+            names={new Map([[1, 'Парк']])}
+            candidates={[[], [], [place], [place]]}
+            disabled={true}
+            zoom={vi.fn()}
+            save={vi.fn()}
+        />,
+    );
+    expect(html).toContain('3. Парк');
+    expect(html.match(/<select/g)).toHaveLength(1);
+    expect(html).toContain('<select disabled');
+});
+
+it('пока карта не готова, сохраняет заголовок и блокирует команды карты', () => {
+    const html = renderToStaticMarkup(<GeoMap b={b} data={null} />);
+    expect(html).toContain('<h3>Карта сети</h3>');
+    expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2);
+    expect(html).not.toContain('Объект карты');
 });

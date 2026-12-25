@@ -2,7 +2,7 @@ import { usePage, matches, RegistryBar, RegistrySearch } from './usePage';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
-import { GeoMap, type RouteLayer } from './GeoMap';
+import { GeoMap, hasPosition, type RouteLayer } from './GeoMap';
 import { type ReactNode, useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { lineColor } from './routeTrace';
 import { X, Plus, MapPin, Printer, Upload } from 'lucide-react';
@@ -104,24 +104,14 @@ function RouteMap({
         [b, selected],
     );
     const stopIndex = new Map(b.stops.map((x) => [x.id, x]));
-    const located = mapped?.route.path.filter((id, i) => {
-        const s = stopIndex.get(id);
-        return (
-            (s?.latitude != null && s.longitude != null) ||
-            s?.platforms?.some((p) => p.key === mapped.route.platforms?.[i])
-        );
-    }).length;
+    const located = mapped?.route.path.filter((id, i) =>
+        hasPosition(stopIndex.get(id), mapped.route.platforms?.[i]),
+    ).length;
     const [pin, setPin] = useState<{ line?: number; id: number }>();
     const stationId = pin?.line === selected?.id ? pin?.id : undefined;
     const setStation = useCallback(
         (id?: number) => setPin(id ? { line: selected?.id, id } : undefined),
         [selected?.id],
-    );
-    const covered = b.datasets?.some(
-        (d) =>
-            d.manifest.kind === 'stops' &&
-            d.state === 'active' &&
-            (!d.periods?.length || d.periods.some((p) => b.date && p.starts <= b.date && b.date <= p.ends)),
     );
     const station = stationId ? stopIndex.get(stationId) : undefined;
     const active = useRef<HTMLButtonElement>(null);
@@ -203,7 +193,7 @@ function RouteMap({
                 <GeoMap
                     b={b}
                     savePlatforms={
-                        inspect && b.datasets && !covered
+                        inspect && b.datasets && mapped && located !== mapped.route.path.length
                             ? (pack) =>
                                   open(
                                       'Сохранить версию платформ',

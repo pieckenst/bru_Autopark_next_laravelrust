@@ -60,6 +60,7 @@ export function PlatformDraft({
     names,
     candidates,
     zoom,
+    disabled,
     save,
 }: {
     context: Context;
@@ -67,14 +68,18 @@ export function PlatformDraft({
     names: Map<number, string>;
     candidates: Position[][];
     zoom: (point: XY) => void;
+    disabled: boolean;
     save: (pack: Bundle) => void;
 }) {
     const [chosen, setChosen] = useState<Record<number, string>>({});
     const [version, setVersion] = useState('');
     const [error, warn] = useState('');
+    const offered = new Set<number>();
     const options = path.flatMap((stop, i) => {
         const positions = (candidates[i] ?? []).filter((p) => /^node\/[1-9]\d*$/.test(p.id));
-        return positions.length && path.indexOf(stop) === i ? [{ stop, i, positions }] : [];
+        if (!positions.length || offered.has(stop)) return [];
+        offered.add(stop);
+        return [{ stop, i, positions }];
     });
     const choices = options.flatMap(({ stop, positions }) => {
         const place = positions.find((p) => p.id === chosen[stop]);
@@ -95,6 +100,7 @@ export function PlatformDraft({
                     <label key={stop}>
                         {i + 1}. {names.get(stop)}
                         <select
+                            disabled={disabled}
                             value={chosen[stop] ?? ''}
                             onChange={(e) => {
                                 const id = e.target.value;

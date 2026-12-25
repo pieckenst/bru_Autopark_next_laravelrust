@@ -78,6 +78,13 @@ export type RouteLayer = {
     platforms?: string[] | null;
     geometry?: import('./Geography').Shape | null;
 };
+export function hasPosition(stop: Board['stops'][number] | undefined, platform?: string) {
+    return (
+        (stop?.latitude != null && stop.longitude != null) ||
+        (platform != null && !!stop?.platforms?.some((p) => p.key === platform))
+    );
+}
+
 export function localBackdrop(b: MapBoard) {
     if (b.has_private_map && b.id) return api + '/' + b.id + '/road-map';
     if (b.has_local_map && b.depot_id) return '/local-map/depot-' + b.depot_id + '.json';
@@ -241,7 +248,8 @@ export function GeoMap({
     overview?: RouteLayer[];
     b: MapBoard;
     route?: RouteLayer;
-    data?: Preview;
+    // null suspends a comparison while its replacement is loading. undefined is the route map.
+    data?: Preview | null;
     submit?: (pack: Bundle) => void;
 }) {
     const canvas = useRef<HTMLDivElement>(null);
@@ -249,6 +257,13 @@ export function GeoMap({
     const [old, compare] = useState(true);
     const [online, connect] = useState(false);
     const [position, setPosition] = useState<XY>();
+    const [preview, setPreview] = useState(data);
+    if (preview !== data) {
+        setPreview(data);
+        choose('');
+        setPosition(undefined);
+        compare(true);
+    }
     const [info, notify] = useState('Подготовка карты…');
     const source = localBackdrop(b);
     const endpoint = b.has_osm_stops && b.id ? api + '/' + b.id + '/osm-stops' : undefined;
@@ -315,13 +330,7 @@ export function GeoMap({
             layer,
             route.path.map((id, i) => {
                 const s = byId.get(id);
-                if (
-                    !s ||
-                    (s.latitude != null && s.longitude != null) ||
-                    s.platforms?.some((p) => p.key === route.platforms?.[i])
-                )
-                    return '';
-                return s.name;
+                return s && !hasPosition(s, route.platforms?.[i]) ? s.name : '';
             }),
         );
     }, [b, route, layer]);
@@ -386,14 +395,15 @@ export function GeoMap({
         base: HTMLElement;
         key: string;
     }>();
-    const frame = useRef<string>('');
+    const frame = useRef<{ key: string; preview?: Preview } | null>(null);
+    const interactive = ready && surface?.key === sourceKey && !pending && !calculating && data !== null;
     useEffect(() => {
         const host = canvas.current;
         if (!host) return;
         let live = true;
         let dispose = () => {};
         setReady(false);
-        frame.current = '';
+        frame.current = null;
         void import('leaflet')
             .then((L) => {
                 if (!live) return;
@@ -483,7 +493,7 @@ export function GeoMap({
 
     useEffect(() => {
         const host = canvas.current;
-        if (!host || !surface || surface.key !== sourceKey || pending || calculating) return;
+        if (!host || !surface || surface.key !== sourceKey || pending || calculating || data === null) return;
         const { map, L } = surface;
         const features = L.layerGroup().addTo(map);
         const adjust = (e: import('leaflet').LeafletMouseEvent) =>
@@ -767,9 +777,9 @@ export function GeoMap({
             object?.label,
             object?.segments[0]?.[0],
         ]);
-        if (frame.current !== nextFrame) {
+        if (frame.current?.key !== nextFrame || frame.current.preview !== data) {
             recenter.current();
-            frame.current = nextFrame;
+            frame.current = { key: nextFrame, preview: data };
         }
         setReady(true);
         return clear;
@@ -803,12 +813,12 @@ export function GeoMap({
             <div className="row between">
                 <h3>Карта сети</h3>
                 <div className="button-group">
-                    <button type="button" disabled={!ready} onClick={() => recenter.current()}>
+                    <button type="button" disabled={!interactive} onClick={() => recenter.current()}>
                         В границы
                     </button>
                     <button
                         type="button"
-                        disabled={!ready}
+                        disabled={!interactive}
                         aria-pressed={online}
                         onClick={() => {
                             connect(!online);
@@ -859,7 +869,10 @@ export function GeoMap({
                                 return (
                                     <li key={i}>
                                         {leg ? (
-                                            <button disabled={!ready} onClick={() => recenter.current(leg.points)}>
+                                            <button
+                                                disabled={!interactive}
+                                                onClick={() => recenter.current(leg.points)}
+                                            >
                                                 {caption} · ≈ {leg.meters} м
                                             </button>
                                         ) : (
@@ -930,11 +943,12 @@ export function GeoMap({
                     path={route.path}
                     names={stopNames}
                     candidates={candidates}
+                    disabled={!interactive}
                     zoom={(point) => recenter.current([point])}
                     save={savePlatforms}
                 />
             )}
-            {!data && layer && (
+            {data === undefined && layer && (
                 <MapLookup
                     key={(source ?? '') + '-' + (route?.line ?? '') + '-' + b.date}
                     layer={layer}

@@ -1,0 +1,119 @@
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { Map as LeafletMap } from 'leaflet';
+import '../../resources/css/app.css';
+import { Datasets } from '../../resources/js/fleet/Datasets';
+import { Routes } from '../../resources/js/fleet/Network';
+
+const date = '2026-12-20';
+const datasets = [1, 2, 3].map((id) => ({
+    id,
+    count: 1,
+    history: [],
+    checksum: String(id),
+    state: id === 1 ? 'active' : 'archived',
+    manifest: {
+        kind: 'stops',
+        version: 'v' + id,
+        starts: date,
+        ends: date,
+        retrieved: date,
+        source: 'OSM',
+        license: 'ODbL',
+        quality: 'estimate',
+        routing: { line: 1 },
+    },
+}));
+const b = {
+    id: 7,
+    date,
+    role: 'admin',
+    office: { permissions: [] },
+    datasets,
+    lines: [{ id: 2, code: '2', variant: 1, path: [1, 2], meters: 1500 }],
+    transfers: [],
+    stops: [
+        { id: 1, name: 'Парк', latitude: 53, longitude: 30 },
+        { id: 2, name: 'Вокзал' },
+    ],
+};
+const root = createRoot(document.querySelector('main'));
+const maps = [];
+LeafletMap.addInitHook(function () {
+    maps.push(this);
+});
+function check(ok, label) {
+    if (!ok) throw Error(label);
+}
+const find = (selector) => document.querySelector(selector);
+const button = (text) => Array.from(document.querySelectorAll('button')).find((x) => x.textContent.trim() === text);
+const delay = () => new Promise((resolve) => setTimeout(resolve, 25));
+async function wait(condition, message) {
+    for (let i = 0; i < 100; i++) {
+        if (condition()) return;
+        await delay();
+    }
+    throw Error(message);
+}
+function change(select, value) {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function run() {
+    let release;
+    window.fetch = async (url) => {
+        if (url.endsWith('/osm-stops'))
+            return Response.json([
+                { id: 'node/3', name: 'Вокзал', kind: 'stop', date: date + 'T12:00:00Z', points: [[30.1, 53.1]] },
+            ]);
+        const against = Number(new URL(url, 'https://local.invalid').searchParams.get('against'));
+        if (against === 3)
+            await new Promise((resolve) => {
+                release = resolve;
+            });
+        const point = { id: 'same', stop: 1, geometry: { type: 'Point', coordinates: [against === 3 ? 31 : 30, 53] } };
+        return Response.json({ against, manifest: datasets[0].manifest, features: [point], changes: [] });
+    };
+    flushSync(() => root.render(<Datasets b={b} open={() => {}} />));
+    const selector = 'select[aria-label="Объект карты"]';
+    await wait(() => find(selector) && !button('В границы').disabled, 'Первая версия не открылась');
+    change(find(selector), 'same');
+    await wait(() => button('Уточнить координаты'), 'Не выбран объект');
+    button('Уточнить координаты').click();
+    await wait(() => find('.map-form'), 'Нет формы корректировки');
+    change(find('select[aria-label="Сравнить с версией"]'), '3');
+    await wait(() => release && !find(selector), 'Старый объект остался в DOM');
+    check(!find('.map-form') && button('В границы').disabled, 'Старая правка доступна при загрузке');
+    release();
+    await wait(
+        () => find(selector) && !button('В границы').disabled && Math.abs(maps[0].getCenter().lng - 31) < 0.01,
+        'Карта не перешла к новым границам',
+    );
+    check(
+        maps.length === 1 && !find(selector).value && !find('.map-form'),
+        'Сменился экземпляр карты или перенеслась правка',
+    );
+    flushSync(() => root.render(<Routes b={{ ...b, has_osm_stops: true }} open={() => {}} datasets={() => null} />));
+    button('Карта').click();
+    await wait(() => find('.mobile-route-picker select'), 'Нет выбора направления');
+    change(find('.mobile-route-picker select'), '2');
+    await wait(
+        () => find('.platform-draft select:not(:disabled)'),
+        'Активный пакет закрыл черновик другого направления',
+    );
+    check(
+        find('.platform-draft').textContent.includes('Вокзал') &&
+            document.querySelectorAll('.platform-draft select').length === 1,
+        'Лишние платформы',
+    );
+    check(find('.map-canvas').clientWidth > 0 && find('.map-canvas').clientHeight > 0, 'Нулевой размер карты');
+}
+function finish(message) {
+    const output = document.createElement('output');
+    output.textContent = message;
+    document.body.replaceChildren(output);
+}
+run()
+    .then(() => finish('map-ok'))
+    .catch((error) => finish(String(error)));

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
-import { Planning, serviceChanges } from './Dispatch';
+import { Dispatch, Planning, serviceChanges } from './Dispatch';
 import { report } from './Reports';
 import { PlanMileage, mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';
@@ -373,4 +373,18 @@ it('различает обмен рейсов при неизменном по�
     ]);
     expect(serviceChanges(first, next.slice(1))).toBeNull();
     expect(serviceChanges(first, first)).toEqual([]);
+});
+
+it('показывает одно пояснение для пустой смены без сообщения о поиске', () => {
+    const b = {
+        role: 'viewer',
+        office: { permissions: [], service: [] },
+        incidents: [],
+        trips: [],
+        crews: [],
+        plans: [],
+    } as unknown as Board;
+    const html = renderToStaticMarkup(<Dispatch b={b} open={() => undefined} />);
+    expect(html.match(/На смену рейсы не назначены/g)).toHaveLength(1);
+    expect(html).not.toContain('Рейсы по запросу не найдены');
 });

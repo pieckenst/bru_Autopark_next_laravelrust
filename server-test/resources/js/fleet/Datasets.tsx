@@ -129,38 +129,35 @@ function Changes({ rows }: { rows: Diff[] }) {
 
 function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (pack: Bundle) => void }) {
     const [against, setAgainst] = useState('');
-    const [state, show] = useState<{ reference?: string; data?: Preview; error?: string }>({});
+    const [state, show] = useState<{ requestKey?: string; data?: Preview; error?: string }>({});
     const m = item.manifest;
     const peers = (b.datasets ?? []).filter((x) => x.manifest.kind === m.kind && x.id !== item.id);
     const reference =
-        against ||
+        (peers.some((p) => String(p.id) === against) && against) ||
         String(
             peers.find((x) => x.periods?.some((p) => p.starts <= m.starts && m.starts <= p.ends))?.id ??
                 peers.find((x) => x.state === 'archived')?.id ??
                 peers[0]?.id ??
                 '',
         );
+    const requestKey = api + '/' + b.id + '/datasets/' + item.id + (reference ? '?against=' + reference : '');
     useEffect(() => {
         let live = true;
         const controller = new AbortController();
-        request<Preview>(
-            api + '/' + b.id + '/datasets/' + item.id + (reference ? '?against=' + reference : ''),
-            undefined,
-            controller.signal,
-        )
+        request<Preview>(requestKey, undefined, controller.signal)
             .then((data) => {
-                if (live) show({ data, reference });
+                if (live) show({ data, requestKey });
             })
             .catch((e) => {
-                if (live) show({ error: e.message, reference });
+                if (live) show({ error: e.message, requestKey });
             });
         return () => {
             live = false;
             controller.abort();
         };
-    }, [b.id, item.id, reference]);
-    const data = state.reference === reference ? state.data : undefined;
-    const problem = state.reference === reference ? state.error : undefined;
+    }, [requestKey]);
+    const data = state.requestKey === requestKey ? state.data : undefined;
+    const problem = state.requestKey === requestKey ? state.error : undefined;
     const perform = (action: string, title: string) => (
         <button
             type="button"
@@ -255,9 +252,9 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
             </div>
             {problem && <p role="alert">{problem}</p>}
             {!data && !problem && <p role="status">Загрузка объектов…</p>}
-            {m.kind !== 'schedules' && state.data && (
+            {m.kind !== 'schedules' && (
                 <div hidden={!data}>
-                    <GeoMap b={b} data={state.data} submit={draft} />
+                    <GeoMap b={b} data={data ?? null} submit={draft} />
                 </div>
             )}
             {data && (
