@@ -4,6 +4,12 @@ from pathlib import Path
 import re
 
 
+def mask(match):
+    value = match[0]
+    end = len(value.rstrip(";；:："))
+    return " " * end + value[end:]
+
+
 def findings(text):
     fence = None
     for number, line in enumerate(text.splitlines(), 1):
@@ -16,7 +22,7 @@ def findings(text):
             fence = opening[1]
             continue
         visible = re.sub(r"(\x60+).*?\1|https?://[^\s<>]+|\b\d{1,2}:\d{2}(?::\d{2})?\b",
-                         lambda m: " " * len(m[0].rstrip(";；")) + m[0][len(m[0].rstrip(";；")):], line)
+                         mask, line)
         for match in re.finditer(r"[;；:：]", visible):
             yield number, match.start() + 1, match[0], line.strip()
 
