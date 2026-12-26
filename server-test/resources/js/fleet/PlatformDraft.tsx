@@ -21,6 +21,8 @@ export function platformDraft(context: Context, version: string, choices: Choice
             !coordinate(place.points[0])
         )
             throw new Error('Проверь исходный узел остановки.');
+        if (!place.received || !validStamp(place.received + 'T00:00:00Z'))
+            throw new Error('В реестре нет даты получения узла OSM.');
         if (nodes.has(place.id) || stops.has(stop))
             throw new Error('Одна позиция может соответствовать только одной остановке направления.');
         nodes.add(place.id);
@@ -30,11 +32,11 @@ export function platformDraft(context: Context, version: string, choices: Choice
             stop,
             direction: context.direction,
             geometry: { type: 'Point', coordinates: place.points[0] },
-            observation: { id: place.id, at: place.date, name: place.name },
+            observation: { id: place.id, at: place.date, received: place.received, name: place.name },
         };
     });
     const retrieved = features
-        .map((x) => x.observation.at.slice(0, 10))
+        .map((x) => x.observation.received)
         .sort()
         .at(-1)!;
     return {
@@ -113,7 +115,8 @@ export function PlatformDraft({
                             <option value="">Не связывать</option>
                             {positions.map((p) => (
                                 <option key={p.id} value={p.id}>
-                                    {p.id} · {p.points[0].join(', ')} · {p.date.slice(0, 10)}
+                                    {p.id} · {p.points[0].join(', ')} · снимок {p.date.slice(0, 10)} · получено{' '}
+                                    {p.received ?? 'не указано'}
                                 </option>
                             ))}
                         </select>

@@ -4,7 +4,7 @@ import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTra
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { GeoMap, hasPosition, localBackdrop } from './GeoMap';
-import { mappedRoute, addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
+import { routeAccessKey, mappedRoute, addTrip, orderedVariants, Routes, Schedules, scheduledTrips } from './Network';
 import { readGeography, RouteShape } from './Geography';
 import type { Board, Trip } from './model';
 
@@ -295,6 +295,7 @@ it('создаёт оценочный черновик только по выб�
         stop: 1,
         place: {
             id: 'node/4',
+            received: '2026-12-22',
             kind: 'stop' as const,
             date: '2026-12-20T14:00:00Z',
             name: 'Парк',
@@ -305,18 +306,26 @@ it('создаёт оценочный черновик только по выб�
     expect(pack.manifest).toMatchObject({
         starts: ctx.date,
         ends: ctx.date,
-        retrieved: '2026-12-20',
+        retrieved: '2026-12-22',
         quality: 'estimate',
         version: 'v1',
     });
     expect(pack.features[0]).toMatchObject({
         stop: 1,
         geometry: { coordinates: [27, 53] },
-        observation: { id: 'node/4' },
+        observation: { id: 'node/4', at: '2026-12-20T14:00:00Z', received: '2026-12-22' },
     });
     expect(platformDraft({ ...ctx, line: 8 }, 'v2', [choice]).features[0].id).not.toEqual(pack.features[0].id);
     expect(() => platformDraft(ctx, 'v2', [choice, { ...choice, stop: 3 }])).toThrow();
     expect(() => platformDraft(ctx, 'v2', [])).toThrow();
+    expect(() =>
+        platformDraft(ctx, 'unknown', [{ ...choice, place: { ...choice.place, received: undefined } }]),
+    ).toThrow();
+});
+it('сохраняет карту при перестановке прав и очищает при отзыве', () => {
+    const k = (permissions: string[]) => routeAccessKey({ ...b, id: 4, depot_id: 1, office: { permissions } });
+    expect(k(['catalog', 'dispatcher'])).toEqual(k(['dispatcher', 'catalog', 'catalog']));
+    expect(k(['catalog', 'dispatcher'])).not.toEqual(k(['dispatcher']));
 });
 
 it('считает привязки по конкретной платформе и не отбрасывает нулевые координаты', () => {

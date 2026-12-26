@@ -44,6 +44,7 @@ pub async fn osm_stops(Authenticated(user): Authenticated<User>, Params(id): Par
     let data = db::query!(
         r#"SELECT coalesce((SELECT jsonb_agg(jsonb_build_object(
         'id','node/'||p.node_id,'kind','stop','name',p.name,
+        'received',to_char(p.received_at AT TIME ZONE 'UTC','YYYY-MM-DD'),
         'date',to_char(p.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
         'points',jsonb_build_array(p.geometry->'coordinates')) ORDER BY p.node_id)
         FROM (SELECT DISTINCT ON (node_id) * FROM geo_osm_stops WHERE depot_id=s.depot_id

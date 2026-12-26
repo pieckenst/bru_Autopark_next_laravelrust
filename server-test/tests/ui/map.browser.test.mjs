@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -9,6 +10,22 @@ import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
 import { build } from 'vite';
 import { it, expect } from 'vite-plus/test';
+
+// Some Windows Chromium distributions do not implement --dump-dom.
+async function browserDom(executablePath, file) {
+    const { chromium } = createRequire(import.meta.url)('playwright-core');
+    const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true });
+    try {
+        const tab = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+        await tab.goto(pathToFileURL(file).href);
+        await tab.waitForFunction(() => document.querySelectorAll('output').length === 5, undefined, {
+            timeout: 35000,
+        });
+        return { stdout: await tab.content() };
+    } finally {
+        await browser.close();
+    }
+}
 
 const chrome =
     process.env.CHROME_BIN ||
@@ -65,21 +82,24 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                 next();
                 </script>`,
             );
-            const { stdout } = await promisify(execFile)(
-                chrome,
-                [
-                    '--headless',
-                    '--disable-gpu',
-                    '--no-first-run',
-                    '--disable-background-networking',
-                    '--user-data-dir=' + join(dir, 'profile'),
-                    '--window-size=1440,1000',
-                    '--virtual-time-budget=22000',
-                    '--dump-dom',
-                    pathToFileURL(page).href,
-                ],
-                { timeout: 35000 },
-            );
+            const { stdout } =
+                process.env.CHROME_PLAYWRIGHT === '1'
+                    ? await browserDom(chrome, page)
+                    : await promisify(execFile)(
+                          chrome,
+                          [
+                              '--headless',
+                              '--disable-gpu',
+                              '--no-first-run',
+                              '--disable-background-networking',
+                              '--user-data-dir=' + join(dir, 'profile'),
+                              '--window-size=1440,1000',
+                              '--virtual-time-budget=22000',
+                              '--dump-dom',
+                              pathToFileURL(page).href,
+                          ],
+                          { timeout: 35000 },
+                      );
             for (const width of [1440, 900, 390, 360, 320])
                 expect(stdout).toContain('<output>' + width + ' map-ok</output>');
         } finally {

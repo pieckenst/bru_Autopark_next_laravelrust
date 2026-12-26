@@ -2402,8 +2402,37 @@ dialog form[aria-busy='true'] button.primary {
     }
 }
 @media (max-width: 760px) {
+    .network-heading {
+        margin-block: 0;
+        gap: 8px;
+    }
     .network-heading .subtabs {
         width: 100%;
+        display: flex;
+        gap: 6px;
+    }
+    .network-heading .subtabs button {
+        flex: 1 1 auto;
+        padding-inline: 8px;
+        min-width: 0;
+        min-height: 42px;
+    }
+    .network-heading .subtabs button {
+        text-transform: capitalize;
+    }
+    .network-heading .source-prefix,
+    .route-view .source-prefix,
+    .mobile-route-picker .picker-label {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+    .route-view .geo-map .row.between .button-group button {
+        flex: 1 1 auto;
+        width: auto;
+        min-height: 42px;
     }
     .network-heading h1 {
         font-size: 1.45rem;

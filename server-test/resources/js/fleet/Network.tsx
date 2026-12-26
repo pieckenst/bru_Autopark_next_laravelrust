@@ -4,7 +4,7 @@ import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';
 import { GeoMap, hasPosition, type RouteLayer } from './GeoMap';
-import { type ReactNode, useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { type ReactNode, useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { lineColor } from './routeTrace';
 import { X, Plus, MapPin, Printer, Upload } from 'lucide-react';
 import { Timetable } from './Timetable';
@@ -14,6 +14,9 @@ type NetworkBoard = Pick<Board, 'lines' | 'stops' | 'transfers' | 'role'> &
     Partial<Pick<Board, 'datasets' | 'crews' | 'trips' | 'date' | 'network' | 'depot_id' | 'mogilev_populated'>> & {
         office: Pick<Board['office'], 'permissions'>;
     };
+export function routeAccessKey(b: NetworkBoard & { id: number }) {
+    return JSON.stringify([b.depot_id, b.id, b.date, b.role, [...new Set(b.office.permissions)].sort()]);
+}
 type ScheduleBoard = NetworkBoard & Pick<Board, 'id' | 'revision' | 'date' | 'depot' | 'trips' | 'crews' | 'timetable'>;
 type Variant = Board['lines'][number];
 
@@ -178,7 +181,7 @@ function RouteMap({
             <div className="panel route-view">
                 <div className="mobile-route-picker">
                     <label>
-                        Направление на дату смены
+                        <span className="picker-label">Направление на дату смены</span>
                         <select value={selected?.id ?? 0} onChange={(e) => selectLine(Number(e.target.value))}>
                             <option value={0}>Вся сеть · трассы, остановки и платформы</option>
                             {orderedVariants(
@@ -286,10 +289,18 @@ function RouteMap({
                                 {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
                             </p>
                             <div className="button-group">
-                                {inspect && <button onClick={() => inspect('stops')}>Платформы</button>}
-                                {inspect && <button onClick={() => inspect('matrix')}>Матрица</button>}
+                                {inspect && (
+                                    <button data-route-action="stops" onClick={() => inspect('stops')}>
+                                        Платформы
+                                    </button>
+                                )}
+                                {inspect && (
+                                    <button data-route-action="matrix" onClick={() => inspect('matrix')}>
+                                        Матрица
+                                    </button>
+                                )}
                                 {!mapped.route.geometry && importRoute && (
-                                    <button onClick={importRoute}>
+                                    <button data-route-action="import" onClick={importRoute}>
                                         <Upload />
                                         Импорт трассы
                                     </button>
@@ -336,7 +347,7 @@ function RouteMap({
                                     </p>
                                 ))}
                             </details>
-                            <button type="button" onClick={() => versions(selected.id)}>
+                            <button data-route-action="versions" type="button" onClick={() => versions(selected.id)}>
                                 Версии и объезды
                             </button>
                         </>
@@ -462,13 +473,28 @@ export function Routes({
     const workspace = useRef<HTMLDivElement>(null);
     const drawer = useRef<HTMLElement>(null);
     const registry = useRef<HTMLDivElement>(null);
-    function showTool(next?: Tool) {
-        setTool(next);
-        requestAnimationFrame(() => {
-            const target = next ? drawer.current : workspace.current;
+    const origin = useRef<{ button: HTMLElement; action?: string } | undefined>(undefined);
+    useLayoutEffect(() => {
+        if (drawer.current) {
+            drawer.current?.focus({ preventScroll: true });
+            drawer.current?.scrollIntoView({ block: 'nearest' });
+        } else if (origin.current) {
+            const { button, action } = origin.current;
+            const target = button.isConnected
+                ? button
+                : (action && workspace.current?.querySelector<HTMLElement>('[data-route-action="' + action + '"]')) ||
+                  workspace.current;
             target?.focus({ preventScroll: true });
-            target?.scrollIntoView({ block: 'start' });
-        });
+            target?.scrollIntoView({ block: 'nearest' });
+            origin.current = undefined;
+        }
+    }, [tool, layer]);
+    function showTool(next?: Tool) {
+        if (next && !tool && document.activeElement instanceof HTMLElement) {
+            const button = document.activeElement;
+            origin.current = { button, action: button.dataset.routeAction };
+        }
+        setTool(next);
     }
     function manageLayer(kind?: 'stops' | 'routes' | 'matrix') {
         setLayer(kind);
@@ -551,10 +577,17 @@ export function Routes({
                     </button>
                     {(edit || !!b.network?.batches.length) && (
                         <button
+                            aria-label={edit ? 'Источники и импорт' : 'Источники'}
                             aria-pressed={tool === 'sources'}
                             onClick={() => showTool(tool === 'sources' ? undefined : 'sources')}
                         >
-                            {edit ? 'Источники и импорт' : 'Источники'}
+                            {edit ? (
+                                <>
+                                    <span className="source-prefix">Источники и </span>импорт
+                                </>
+                            ) : (
+                                'Источники'
+                            )}
                         </button>
                     )}
                     {edit && datasets && (

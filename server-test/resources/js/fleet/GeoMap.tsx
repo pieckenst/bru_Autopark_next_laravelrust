@@ -834,7 +834,13 @@ export function GeoMap({
                             connect(!online);
                         }}
                     >
-                        {online ? 'Локальная карта' : 'Подключить OpenStreetMap'}
+                        {online ? (
+                            'Локальная карта'
+                        ) : (
+                            <>
+                                <span className="source-prefix">Подключить </span>OpenStreetMap
+                            </>
+                        )}
                     </button>
                 </div>
             </div>

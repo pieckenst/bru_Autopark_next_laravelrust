@@ -66,7 +66,14 @@ async function run() {
     window.fetch = async (url) => {
         if (url.endsWith('/osm-stops'))
             return Response.json([
-                { id: 'node/3', name: 'Вокзал', kind: 'stop', date: date + 'T12:00:00Z', points: [[30.1, 53.1]] },
+                {
+                    id: 'node/3',
+                    name: 'Вокзал',
+                    kind: 'stop',
+                    date: date + 'T12:00:00Z',
+                    received: date,
+                    points: [[30.1, 53.1]],
+                },
             ]);
         if (offline) throw new TypeError('offline');
         const against = Number(new URL(url, 'https://local.invalid').searchParams.get('against'));
@@ -113,6 +120,7 @@ async function run() {
     find('.platform-draft').open = true;
     change(find('.platform-draft select'), 'node/3');
     maps[0].setView([53.05, 30.05], 13, { animate: false });
+    button('Платформы').focus();
     button('Платформы').click();
     const selector = 'select[aria-label="Объект карты"]';
     await wait(() => find(selector) && !button('В границы').disabled, 'Первая версия не открылась');
@@ -148,7 +156,8 @@ async function run() {
     offline = false;
     button('Повторить загрузку объектов').click();
     await wait(() => find(selector) && !button('Повторить загрузку объектов'), 'Повтор загрузки не сработал');
-    find('button[aria-label="Закрыть панель"]').click();
+    find('.route-tools').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(() => !find('.route-tools') && document.activeElement === button('Платформы'), 'Не восстановлен фокус');
     await wait(
         () => !find(selector) && !find('.route-tools') && Math.abs(maps[0].getCenter().lng - 30.05) < 0.001,
         'Не восстановилась область маршрута',

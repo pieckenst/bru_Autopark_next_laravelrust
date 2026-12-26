@@ -3831,11 +3831,18 @@ async fn public_stop_candidates_preserve_observations_without_publication(app: A
             .await?;
         assert_eq!(added, Some(expected));
     }
+    let received =
+        db::query!("SELECT to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD') FROM geo_osm_stops WHERE node_id=77")
+            .scalar::<String>()
+            .await?
+            .unwrap();
     app.get(format!("/api/v1/shifts/{sid}/osm-stops"))
         .acting_as(&user)
         .await
         .assert_ok()
         .assert_json_path("0.id", "node/77")
+        .assert_json_path("0.date", "2026-01-02T00:00:00Z")
+        .assert_json_path("0.received", received)
         .assert_json_path("0.points.0.0", 27);
     db::transaction(async |tx| {
         tx.query(

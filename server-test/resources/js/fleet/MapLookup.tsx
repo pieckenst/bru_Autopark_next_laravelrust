@@ -4,7 +4,14 @@ import { coordinate } from './datasetFiles';
 import { RegistrySearch, usePage } from './usePage';
 
 export type XY = [number, number];
-type Place = { id: string; kind: 'stop' | 'building' | 'street'; name: string; date: string; points: XY[] };
+type Place = {
+    id: string;
+    kind: 'stop' | 'building' | 'street';
+    received?: string;
+    name: string;
+    date: string;
+    points: XY[];
+};
 type External = { id: number; name: string; date: string; ref: string; segments: XY[][]; gaps: number };
 type Link = {
     start: number;

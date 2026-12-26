@@ -35,7 +35,7 @@ import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
-import { Routes, Schedules } from '../fleet/Network';
+import { routeAccessKey, Routes, Schedules } from '../fleet/Network';
 import { Datasets, type MapInspection } from '../fleet/Datasets';
 import { Ledger } from '../fleet/Ledger';
 import { Reports, History } from '../fleet/Reports';
@@ -568,11 +568,7 @@ function Console({ user }: { user: string }) {
                     Panel === Schedules ||
                     Panel === Catalog) && <MogilevData b={b} open={open} profile={Panel === Profile} />}
                 <Panel
-                    key={
-                        Panel === Routes
-                            ? [b.depot_id, b.id, b.date, b.role, b.office.permissions.join(',')].join(':')
-                            : b.id
-                    }
+                    key={Panel === Routes ? routeAccessKey(b) : b.id}
                     datasets={
                         can(b, 'catalog')
                             ? (onPreview: (value?: MapInspection) => void, layer?: 'stops' | 'routes' | 'matrix') => (
