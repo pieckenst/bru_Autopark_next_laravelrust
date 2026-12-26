@@ -46,3 +46,15 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
+
+## Качество интерфейса Автопарка
+
+Для изменений React, TypeScript интерфейса, Inertia, CSS, рабочих сценариев, карт, навигации, печати и отображения прав обязательно применяй [autopark-ui-quality](.agents/skills/autopark-ui-quality/SKILL.md) вместе с применимыми навыками Laravel Rust. Сверяйся с [DESIGN.md](DESIGN.md). Перед завершением просматривай реальные снимки изменённых экранов, проверяй действия и дополняй [реестр регрессий](docs/ui-quality-regressions.md).
+
+Для новой серверной функциональности с пользовательским сценарием тоже применять навык до выбора места в навигации. Сначала определить предметную операцию, найти существующий компонент и прочитать только применимые справки. Для каждой завершённой интерфейсной правки выполнить критерии приёмки из навыка, а при невозможности проверить — отметить блокер. Не объявлять сценарий выполненным по одной сборке, статическому тесту или отсутствию горизонтального переполнения.
+
+**Маршрутная сеть:** карта, маршруты, реестры объектов, геоданные, версии, источники и обычный импорт образуют единую рабочую область. Одна действующая карта, одно состояние выбора и контекстные панели; отдельные полноразмерные представления registry/map/source/datasets, скрытая карта и второй GeoMap не удовлетворяют требованию объединения. Специализированное массовое администрирование допустимо только при обоснованной отдельной задаче и проверке прав. Проверить сквозной сценарий из [справки карт](.agents/skills/autopark-ui-quality/references/maps-and-geodata.md) перед заявлением о завершении.
+
+## Документация проекта ПАС
+
+При подготовке и проверке пояснительной записки, математической постановки и материалов для защиты по ПАС применяй [autopark-bru-documentation](.agents/skills/autopark-bru-documentation/SKILL.md). Не распространяй требования к вёрстке записки на код, эксплуатационные инструкции и интерфейс.

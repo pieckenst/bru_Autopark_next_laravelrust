@@ -1,0 +1,4 @@
+interface:
+    display_name: 'Автопарк · Документация БРУ'
+    short_description: 'Редактура записки по ПАС и сверка с реализацией Автопарка'
+    default_prompt: 'Примени $autopark-bru-documentation для проверки текста записки, источников и соответствия коду.'
