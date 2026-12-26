@@ -200,7 +200,7 @@ function Inspection({
     const admin = b.role === 'admin';
     const issues = item.validation?.issues ?? [];
     return (
-        <section className="panel geo-inspection">
+        <section tabIndex={-1} className="panel geo-inspection">
             <div className="row between">
                 <h2>
                     {m.version} · {states[item.state]}
@@ -267,7 +267,13 @@ function Inspection({
             {problem && (
                 <div role="alert">
                     <p>{problem}</p>
-                    <button type="button" onClick={() => retry((n) => n + 1)}>
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.currentTarget.closest<HTMLElement>('.geo-inspection')?.focus({ preventScroll: true });
+                            retry((n) => n + 1);
+                        }}
+                    >
                         Повторить загрузку объектов
                     </button>
                 </div>

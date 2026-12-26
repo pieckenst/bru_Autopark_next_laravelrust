@@ -154,9 +154,11 @@ async function run() {
     );
     check(!find(selector) && !find('.map-form'), 'Объекты остались при ошибке');
     offline = false;
+    button('Повторить загрузку объектов').focus();
     button('Повторить загрузку объектов').click();
     await wait(() => find(selector) && !button('Повторить загрузку объектов'), 'Повтор загрузки не сработал');
-    find('.route-tools').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    check(find('.route-tools').contains(document.activeElement), 'Потерян фокус после повтора');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(() => !find('.route-tools') && document.activeElement === button('Платформы'), 'Не восстановлен фокус');
     await wait(
         () => !find(selector) && !find('.route-tools') && Math.abs(maps[0].getCenter().lng - 30.05) < 0.001,
