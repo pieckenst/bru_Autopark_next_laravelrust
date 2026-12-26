@@ -169,14 +169,42 @@ function advance(g: BusGraph, starts: Anchor[], ends: Anchor[], limit: number) {
     };
 }
 
+// Revisit only the last leg. Keep its exact incoming state, including turn history.
+// Bound work on ambiguous names rather than treating an unconstrained restart as a path.
+function alternative(g: BusGraph, starts: Anchor[], via: Anchor[], ends: Anchor[], limit: number) {
+    type Path = NonNullable<ReturnType<typeof advance>>;
+    let best: { first: Path; second: Path } | undefined;
+    for (const candidate of via.slice(0, 16)) {
+        const first = advance(g, starts, [candidate], limit);
+        if (!first) continue;
+        const second = advance(g, [first.anchor], ends, limit);
+        if (second && (!best || first.meters + second.meters < best.first.meters + best.second.meters))
+            best = { first, second };
+    }
+    return best;
+}
+
 // A failed leg starts a new fragment. A successful leg preserves incoming turn history.
 export function trace(g: BusGraph, names: string[], limit = 2500) {
     const legs: TraceLeg[] = [];
     let previous: Anchor[] = [];
+    let incoming: Anchor[] = [];
+    let via: Anchor[] = [];
     for (let i = 0; i < names.length; i++) {
         const key = nameKey(names[i]);
         const candidates = Object.hasOwn(g.matches, key) ? g.matches[key] : [];
-        const match = previous.length && candidates.length ? advance(g, previous, candidates, limit) : undefined;
+        let match = previous.length && candidates.length ? advance(g, previous, candidates, limit) : undefined;
+        if (!match && candidates.length && via.length > 1 && legs.at(-1)?.index === i - 2) {
+            const replacement = alternative(g, incoming, via, candidates, limit);
+            if (replacement) {
+                const { anchor, ...leg } = replacement.first;
+                legs[legs.length - 1] = { index: i - 2, ...leg };
+                previous = [anchor];
+                match = replacement.second;
+            }
+        }
+        incoming = previous;
+        via = candidates;
         if (match) {
             const { anchor, ...leg } = match;
             legs.push({ index: i - 1, ...leg });
