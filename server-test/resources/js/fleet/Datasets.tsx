@@ -136,6 +136,7 @@ function Inspection({
     onPreview,
 }: Tools & MapLink & { item: Dataset; draft: (pack: Bundle) => void }) {
     const [against, setAgainst] = useState('');
+    const [attempt, retry] = useState(0);
     const [state, show] = useState<{ requestKey?: string; data?: Preview; error?: string }>({});
     const m = item.manifest;
     const peers = (b.datasets ?? []).filter((x) => x.manifest.kind === m.kind && x.id !== item.id);
@@ -151,6 +152,7 @@ function Inspection({
     useEffect(() => {
         let live = true;
         const controller = new AbortController();
+        show({ requestKey });
         request<Preview>(requestKey, undefined, controller.signal)
             .then((data) => {
                 if (live) show({ data, requestKey });
@@ -162,14 +164,14 @@ function Inspection({
             live = false;
             controller.abort();
         };
-    }, [requestKey]);
+    }, [requestKey, attempt]);
     const data = state.requestKey === requestKey ? state.data : undefined;
+    const problem = state.requestKey === requestKey ? state.error : undefined;
     useLayoutEffect(() => {
-        if (m.kind === 'schedules' || !onPreview) return;
+        if (m.kind === 'schedules' || !onPreview || problem) return;
         onPreview({ data: data ?? null, submit: draft });
         return () => onPreview(undefined);
-    }, [data, draft, m.kind, onPreview, requestKey]);
-    const problem = state.requestKey === requestKey ? state.error : undefined;
+    }, [data, draft, m.kind, onPreview, problem]);
     const perform = (action: string, title: string) => (
         <button
             type="button"
@@ -262,7 +264,14 @@ function Inspection({
                     ))}
                 </select>
             </div>
-            {problem && <p role="alert">{problem}</p>}
+            {problem && (
+                <div role="alert">
+                    <p>{problem}</p>
+                    <button type="button" onClick={() => retry((n) => n + 1)}>
+                        Повторить загрузку объектов
+                    </button>
+                </div>
+            )}
             {!data && !problem && <p role="status">Загрузка объектов…</p>}
             {data && (
                 <>

@@ -62,11 +62,13 @@ function change(select, value) {
 
 async function run() {
     let release;
+    let offline = false;
     window.fetch = async (url) => {
         if (url.endsWith('/osm-stops'))
             return Response.json([
                 { id: 'node/3', name: 'Вокзал', kind: 'stop', date: date + 'T12:00:00Z', points: [[30.1, 53.1]] },
             ]);
+        if (offline) throw new TypeError('offline');
         const against = Number(new URL(url, 'https://local.invalid').searchParams.get('against'));
         if (against === 3)
             await new Promise((resolve) => {
@@ -136,6 +138,16 @@ async function run() {
         'Вторая карта или скрытый слой',
     );
     check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'Горизонтальная прокрутка при сравнении');
+    offline = true;
+    change(find('select[aria-label="Сравнить с версией"]'), '2');
+    await wait(
+        () => button('Повторить загрузку объектов') && !button('В границы').disabled,
+        'Ошибка сравнения заблокировала карту',
+    );
+    check(!find(selector) && !find('.map-form'), 'Объекты остались при ошибке');
+    offline = false;
+    button('Повторить загрузку объектов').click();
+    await wait(() => find(selector) && !button('Повторить загрузку объектов'), 'Повтор загрузки не сработал');
     find('button[aria-label="Закрыть панель"]').click();
     await wait(
         () => !find(selector) && !find('.route-tools') && Math.abs(maps[0].getCenter().lng - 30.05) < 0.001,
@@ -151,6 +163,19 @@ async function run() {
         maps.length === 1 && find('.map-canvas').clientWidth > 0 && find('tr[aria-selected="true"]'),
         'Потеряны карта или выбор в реестре',
     );
+    button('Геоданные').click();
+    await wait(() => find(selector), 'Не открылись геоданные');
+    release = undefined;
+    change(find('select[aria-label="Сравнить с версией"]'), '3');
+    await wait(() => release, 'Нет отложенного запроса');
+    flushSync(() => root.render(<Routes b={{ ...board, role: 'viewer', datasets: undefined }} open={open} />));
+    release();
+    await delay();
+    check(
+        !find(selector) && !find('.route-tools') && !find('.platform-draft') && !button('Геоданные'),
+        'Запоздалый ответ вернул инструменты после отзыва прав',
+    );
+    check(maps.length === 1 && !button('В границы').disabled, 'Карта недоступна после смены прав');
 }
 function finish(message) {
     window.parent.postMessage({ type: 'map-result', message }, '*');
