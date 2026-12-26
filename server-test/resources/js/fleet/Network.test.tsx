@@ -1,4 +1,5 @@
-import { PlatformDraft, platformDraft } from './PlatformDraft';
+import { decodeSet, encodeSet } from './datasetFiles';
+import { PlatformDraft, platformDraft, mergePlatforms, activePlatforms } from './PlatformDraft';
 import { pathIssue } from './MapLookup';
 import { lineColor, nameKey, validGraph, trace, type BusGraph } from './routeTrace';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -345,7 +346,7 @@ it('считает привязки по конкретной платформе
     expect(hasPosition(undefined, 'in')).toBe(false);
 });
 
-it('предлагает повторную остановку с пропуском один раз, даже если первое вхождение уже привязано', () => {
+it('разделяет пропуски повторной остановки и не предлагает привязанное первое вхождение', () => {
     const place = {
         id: 'node/17',
         kind: 'stop' as const,
@@ -365,7 +366,9 @@ it('предлагает повторную остановку с пропуск
         />,
     );
     expect(html).toContain('3. Парк');
-    expect(html.match(/<select/g)).toHaveLength(1);
+    expect(html).toContain('4. Парк');
+    expect(html).not.toContain('1. Парк');
+    expect(html.match(/<select/g)).toHaveLength(2);
     expect(html).toContain('<select disabled');
 });
 
@@ -384,4 +387,50 @@ it('сразу открывает одну карту рядом с реестр
     expect(html).toContain('class="network-registers"');
     expect(html).not.toContain('Вернуться к карте');
     expect(datasets).not.toHaveBeenCalled();
+});
+
+it('объединяет встречные платформы, сохраняя исходные объекты и даты', () => {
+    const ctx = { date: '2026-12-20', line: 9, direction: 'В парк' };
+    const place = {
+        id: 'node/11',
+        date: '2026-12-18T12:00:00Z',
+        received: '2026-12-19',
+        kind: 'stop' as const,
+        name: 'Центр',
+        points: [[30, 53] as [number, number]],
+    };
+    const a = { ...ctx, stop: 3, ordinal: 1, place };
+    const z = {
+        ...a,
+        line: 8,
+        direction: 'Из парка',
+        place: { ...place, id: 'node/12', points: [[30.1, 53] as [number, number]] },
+    };
+    const base = { ...platformDraft(ctx, 'a', [{ stop: 4, place: { ...place, id: 'node/10' } }]), checksum: 'abc' };
+    const snapshot = structuredClone(base);
+    const pack = mergePlatforms(1, ctx.date, 'b', [a, z], base);
+    expect(pack.features).toHaveLength(3);
+    expect(pack.features[0]).toEqual(snapshot.features[0]);
+    expect(pack.features[1]).toMatchObject({ line: 9, ordinal: 1, stop: 3, observation: { id: 'node/11' } });
+    expect(pack.features[2]).toMatchObject({ line: 8, ordinal: 1, stop: 3, observation: { id: 'node/12' } });
+    expect(pack.manifest.parent).toEqual({ version: 'a', checksum: 'abc' });
+    expect(base).toEqual(snapshot);
+    for (const format of ['json', 'geojson', 'csv'] as const) expect(decodeSet(encodeSet(pack, format))).toEqual(pack);
+    const dataset = {
+        ...base,
+        state: 'active' as const,
+        id: 5,
+        count: 1,
+        history: [],
+        periods: [
+            { starts: '2026-12-19', ends: '2026-12-19' },
+            { starts: '2026-12-21', ends: '2026-12-22' },
+        ],
+    };
+    expect(activePlatforms([dataset], ctx.date)).toBeUndefined();
+    expect(activePlatforms([dataset], '2026-12-21')).toEqual(dataset);
+    expect(() => mergePlatforms(1, ctx.date, 'b', [a, { ...z, place }], base)).toThrow();
+    expect(() => mergePlatforms(1, ctx.date, 'b', [a, { ...z, line: a.line }], base)).toThrow();
+    expect(() => mergePlatforms(1, ctx.date, 'b', [{ ...a, date: '2026-12-21' }], base)).toThrow();
+    expect(() => mergePlatforms(1, ctx.date, 'b', [a], pack)).toThrow();
 });

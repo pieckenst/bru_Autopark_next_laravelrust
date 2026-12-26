@@ -3873,3 +3873,58 @@ async fn public_stop_candidates_preserve_observations_without_publication(app: A
     assert_eq!(count, Some(0));
     Ok(())
 }
+
+#[laravel::test]
+async fn merged_platforms_must_preserve_the_service_day_base(app: Application) -> laravel::Result<()> {
+    let mut c = Client::new(&app).await?;
+    let b = c.board().await;
+    let points = platforms(&b);
+    let first = publish_geo(&mut c, geo_import("stops", "base", points.clone())).await;
+    let current = c.board().await;
+    let mut partial = geo_import("stops", "partial", json!([points[0]]));
+    let m = &mut partial["change"]["manifest"];
+    m["starts"] = current["date"].clone();
+    m["ends"] = current["date"].clone();
+    m["routing"] = json!({"platform_merge":1,"depot":current["depot_id"]});
+    m["parent"] = json!({"version":"base","checksum":current["datasets"][0]["checksum"]});
+    c.post(partial.clone(), 422).await;
+    partial["change"]["features"] = points.clone();
+    partial["change"]["features"][0]["direction"] = json!("Изменено");
+    c.post(partial.clone(), 422).await;
+    partial["change"]["features"] = points.clone();
+    let sid = c.sid;
+    let received = db::query!(
+        "INSERT INTO geo_osm_stops(depot_id,node_id,observed_at,name,geometry)
+        SELECT depot_id,99,'2025-01-01 10:00+00','Парк',jsonb_build_object('type','Point','coordinates',ARRAY[30,53])
+        FROM shifts WHERE id={sid} RETURNING to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD')"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    let l = &current["lines"][0];
+    partial["change"]["manifest"]["retrieved"] = json!(received);
+    partial["change"]["features"].as_array_mut().unwrap().push(json!({
+        "id":"new","stop":l["path"][0],"direction":"К вокзалу","line":l["id"],"ordinal":1,
+        "observation":{"id":"node/99","at":"2025-01-01T10:00:00Z","received":received,"name":"Парк"},
+        "geometry":{"type":"Point","coordinates":[30,53]}}));
+    let mut forged = partial.clone();
+    forged["change"]["manifest"]["retrieved"] = json!("2024-01-01");
+    c.post(forged, 422).await;
+    let mut missing = partial.clone();
+    missing["change"]["features"].as_array_mut().unwrap().remove(0);
+    c.post(missing, 422).await;
+    let mut stale = partial.clone();
+    stale["change"]["manifest"]["parent"]["checksum"] = json!("stale");
+    c.post(stale, 422).await;
+    let mut wrong = partial.clone();
+    wrong["change"]["features"][4]["ordinal"] = json!(999);
+    c.post(wrong, 422).await;
+    assert_eq!(c.board().await["datasets"][0]["id"], first);
+    let id = c.ok(partial.clone()).await["dataset"].as_i64().unwrap();
+    assert_eq!(c.ok(geo_step(id, "check")).await["issues"], json!([]));
+    let other = publish_geo(&mut c, geo_import("stops", "replacement", points)).await;
+    c.post(geo_step(id, "activate"), 422).await;
+    assert_eq!(c.ok(partial).await["dataset"], id);
+    assert_eq!(c.board().await["datasets"][0]["id"], other);
+    Ok(())
+}

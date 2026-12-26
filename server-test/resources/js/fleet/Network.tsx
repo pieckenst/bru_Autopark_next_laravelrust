@@ -201,7 +201,7 @@ function RouteMap({
                 <GeoMap
                     b={b}
                     savePlatforms={
-                        inspect && b.datasets && mapped && located !== mapped.route.path.length
+                        inspect && b.datasets && mapped
                             ? (pack) =>
                                   open(
                                       'Сохранить версию платформ',
@@ -210,7 +210,7 @@ function RouteMap({
                                       pack.manifest.version +
                                           ' · ' +
                                           quantity(pack.features.length, ['позиция', 'позиции', 'позиций']) +
-                                          ' OSM на ' +
+                                          ' на ' +
                                           date(pack.manifest.starts) +
                                           '. Качество оценочное. Подтверждение и публикация выполняются отдельно.',
                                   )

@@ -1,4 +1,4 @@
-import { PlatformDraft } from './PlatformDraft';
+import { PlatformDraft, activePlatforms, usePlatformSelection } from './PlatformDraft';
 import { lineColor, type Traces } from './routeTrace';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LatLngTuple } from 'leaflet';
@@ -69,6 +69,7 @@ type MapBoard = Pick<Board, 'lines' | 'stops'> &
             | 'date'
             | 'id'
             | 'has_osm_stops'
+            | 'datasets'
         >
     >;
 export type RouteLayer = {
@@ -131,9 +132,12 @@ export function correctedVersion(
         Math.abs(xy[1]) > 90
     )
         throw new Error('Проверь код версии, источник, дату и координаты WGS84.');
+    const routing = { ...data.manifest.routing };
+    delete routing.platform_merge;
     return {
         manifest: {
             ...data.manifest,
+            routing,
             version: version.trim(),
             retrieved,
             source: source.trim(),
@@ -252,6 +256,7 @@ export function GeoMap({
     data?: Preview | null;
     submit?: (pack: Bundle) => void;
 }) {
+    const selectionDraft = usePlatformSelection();
     const canvas = useRef<HTMLDivElement>(null);
     const [selection, choose] = useState('');
     const [old, compare] = useState(true);
@@ -942,12 +947,16 @@ export function GeoMap({
                     )}
                 </div>
             )}
-            {savePlatforms && route && currentLine && b.date && matched > 0 && (
+            {savePlatforms && route && currentLine && b.date && (matched > 0 || selectionDraft.picks.length > 0) && (
                 <div hidden={data !== undefined}>
                     <PlatformDraft
-                        key={JSON.stringify([route.line, route.edition, b.date, route.path])}
+                        selection={selectionDraft}
+                        shift={b.id}
+                        depot={b.depot_id}
+                        base={activePlatforms(b.datasets ?? [], b.date)}
                         context={{
                             line: route.line,
+                            edition: route.edition,
                             direction:
                                 '№' +
                                 currentLine.code +

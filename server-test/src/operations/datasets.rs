@@ -149,6 +149,68 @@ fn structure(kind: &str, f: &Value, replay: bool) -> laravel::Result<()> {
     )
 }
 
+// Only the additive platform workflow carries this marker. Ordinary imports and
+// historical exports retain their original semantics.
+async fn check_platform_merge(ctx: &Context, manifest: &Value, entries: &Value) -> laravel::Result<()> {
+    let Some(marker) = manifest["routing"].get("platform_merge") else {
+        return Ok(());
+    };
+    let d = ctx.depot;
+    let sid = ctx.sid;
+    ensure(
+        marker == 1
+            && manifest["routing"]["depot"] == d
+            && manifest["kind"] == "stops"
+            && manifest["quality"] == "estimate"
+            && manifest["starts"] == manifest["ends"],
+        "Проверь парк, период и качество сводного набора платформ",
+    )?;
+    let valid = db::query!(
+        "WITH input AS (SELECT {manifest}::jsonb AS m), base AS (
+          SELECT g.id,g.checksum,g.version,g.manifest->>'retrieved' AS received FROM geo_sets g,input
+          WHERE g.depot_id={d} AND g.kind='stops' AND g.coverage @> (m->>'starts')::date
+        ), items AS (SELECT value AS body,value->>'id' AS key FROM jsonb_array_elements({entries}::jsonb)),
+        original AS (SELECT f.key,f.body FROM geo_features f JOIN base ON base.id=f.dataset),
+        additions AS (SELECT i.body AS f FROM items i LEFT JOIN original o USING(key) WHERE o.key IS NULL),
+        paths AS (
+          SELECT l.id,e.id AS edition,CASE WHEN e.id IS NULL THEN p.stops ELSE
+            ARRAY[p.stops[1]] || ARRAY(SELECT (v->>'stop')::bigint FROM jsonb_array_elements(e.points) v)
+                || ARRAY[p.stops[cardinality(p.stops)]] END AS path
+          FROM lines l JOIN shifts s ON s.depot_id=l.depot_id AND s.id={sid}
+          CROSS JOIN LATERAL route_edition(l.id,s.service_date) e
+          CROSS JOIN LATERAL (SELECT array_agg(stop_id ORDER BY ordinal) AS stops FROM line_stops WHERE line_id=l.id) p
+          WHERE l.depot_id={d})
+        SELECT EXISTS(SELECT FROM shifts WHERE id={sid} AND depot_id={d} AND service_date=(m->>'starts')::date)
+          AND (m->'parent'->>'checksum') IS NOT DISTINCT FROM (SELECT checksum FROM base)
+          AND (m->'parent'->>'version') IS NOT DISTINCT FROM (SELECT version FROM base)
+          AND NOT EXISTS(SELECT FROM original o LEFT JOIN items i USING(key) WHERE i.body IS DISTINCT FROM o.body)
+          AND EXISTS(SELECT FROM additions)
+          AND m->>'retrieved'=greatest((SELECT received FROM base),
+              (SELECT max(f->'observation'->>'received') FROM additions))
+          AND NOT EXISTS(SELECT FROM items WHERE body->'line' IS NOT NULL AND body->'ordinal' IS NOT NULL
+              GROUP BY body->'line',body->'edition',body->'ordinal' HAVING count(*)>1)
+          AND NOT EXISTS(SELECT FROM additions GROUP BY f->'line',f->'ordinal' HAVING count(*)>1)
+          AND NOT EXISTS(SELECT FROM additions GROUP BY f->'observation'->>'id' HAVING count(*)>1)
+          AND NOT EXISTS(SELECT FROM additions
+            LEFT JOIN paths p ON p.id::text=f->>'line'
+            LEFT JOIN geo_osm_stops n ON n.depot_id={d} AND 'node/'||n.node_id=f->'observation'->>'id'
+              AND to_char(n.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')=f->'observation'->>'at'
+            WHERE p.id IS NULL OR to_jsonb(p.id) IS DISTINCT FROM f->'line' OR to_jsonb(p.edition) IS DISTINCT FROM f->'edition'
+              OR NOT EXISTS(SELECT FROM unnest(p.path) WITH ORDINALITY a(stop,ord)
+                WHERE to_jsonb(ord)=f->'ordinal' AND to_jsonb(stop)=f->'stop')
+              OR n.node_id IS NULL OR n.geometry IS DISTINCT FROM f->'geometry'
+              OR n.name IS DISTINCT FROM f->'observation'->>'name'
+              OR to_char(n.received_at AT TIME ZONE 'UTC','YYYY-MM-DD') IS DISTINCT FROM f->'observation'->>'received')
+          FROM input"
+    )
+    .scalar::<bool>()
+    .await?;
+    ensure(
+        valid == Some(true),
+        "Проверь базовую версию, дату смены, порядок остановок и исходные узлы. Нельзя удалять или менять позиции исходной сети.",
+    )
+}
+
 async fn load(
     ctx: &Context,
     manifest: &Value,
@@ -211,6 +273,14 @@ async fn load(
         structure(kind, f, replay)?;
     }
     let entries = json!(features);
+    if manifest["routing"].get("platform_merge").is_some()
+        && db::query!("SELECT NOT EXISTS(SELECT FROM geo_sets WHERE depot_id={d} AND manifest={manifest}::jsonb)")
+            .scalar::<bool>()
+            .await?
+            == Some(true)
+    {
+        check_platform_merge(ctx, manifest, &entries).await?;
+    }
     let id = db::query!("SELECT geo_load({d},{uid},{manifest},{entries},{checksum}::text)")
         .scalar::<i64>()
         .await?
@@ -344,6 +414,15 @@ pub(super) async fn record(ctx: &Context, change: &Change) -> laravel::Result<Va
         }
     }
     if next == "active" {
+        if let Some(pack) = db::query!(
+            "SELECT jsonb_build_object('manifest',manifest,'entries',ARRAY(SELECT body FROM geo_features WHERE dataset={id}))
+             FROM geo_sets WHERE id={id} AND depot_id={d} AND jsonb_exists(manifest->'routing','platform_merge')"
+        ).scalar::<Value>().await? {
+            check_platform_merge(ctx,&pack["manifest"],&pack["entries"]).await?;
+            ensure(db::query!("SELECT NOT EXISTS(SELECT FROM geo_sets g JOIN geo_sets t ON t.id={id}
+                WHERE g.depot_id={d} AND g.kind='stops' AND g.coverage @> t.starts AND g.manifest->>'quality'='verified')")
+                .scalar::<bool>().await?==Some(true),"Оценочная версия не может заменить проверенные платформы")?;
+        }
         let compatible = db::query!("SELECT geo_publish({id},{uid})").scalar::<bool>().await?;
         ensure(
             compatible == Some(true),

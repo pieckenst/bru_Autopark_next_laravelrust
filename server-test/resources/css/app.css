@@ -2572,3 +2572,37 @@ dialog form[aria-busy='true'] button.primary {
         overscroll-behavior: contain;
     }
 }
+
+.platform-changes {
+    max-height: 16rem;
+    overflow: auto;
+}
+.platform-changes > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--action-gap);
+    padding-block: 10px;
+    border-bottom: 1px solid var(--border);
+}
+.platform-changes button {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+@media (max-width: 480px) {
+    .platform-changes > div {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .platform-changes button {
+        align-self: flex-end;
+    }
+}
+.platform-changes span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.platform-changes small {
+    display: block;
+    margin-top: 4px;
+}
