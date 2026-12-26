@@ -1,3 +1,4 @@
+import type { MapInspection } from './Datasets';
 import { usePage, matches, RegistryBar, RegistrySearch } from './usePage';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
@@ -85,7 +86,11 @@ function RouteMap({
     versions,
     open,
     inspect,
+    tools,
+    preview,
 }: {
+    tools?: ReactNode;
+    preview?: MapInspection;
     query: string;
     search: (query: string) => void;
     lines: Variant[];
@@ -136,7 +141,7 @@ function RouteMap({
         ? b.transfers.filter((t) => t.origin === selected.path.at(-1) || t.destination === selected.path[0])
         : [];
     return (
-        <section className="route-workspace">
+        <section className={tools ? 'route-workspace with-tools' : 'route-workspace'}>
             <div className="panel line-index">
                 <div className="registry-title">
                     <h2>Направления</h2>
@@ -208,130 +213,136 @@ function RouteMap({
                                   )
                             : undefined
                     }
+                    data={preview?.data}
+                    submit={preview?.submit}
                     route={mapped?.route}
                     overview={overview}
                     onLine={selectLine}
                     onStop={setStation}
                 />
             </div>
-            <div className="panel route-properties">
-                {station && (
-                    <div className="station-properties">
-                        <div className="row between">
-                            <h3>{station.name}</h3>
-                            <button
-                                className="icon"
-                                aria-label="Закрыть сведения об остановке"
-                                onClick={() => setStation(undefined)}
-                            >
-                                <X />
-                            </button>
-                        </div>
-                        <small>{station.address || 'Адрес не указан'}</small>
-                        {station.platforms?.map((p) => (
-                            <p key={p.key}>
-                                {p.direction} · {p.coordinates.join(', ')} ·{' '}
-                                {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
-                            </p>
-                        ))}
-                        {!station.platforms?.length && (
-                            <p>
-                                {station.latitude != null && station.longitude != null
-                                    ? station.longitude + ', ' + station.latitude
-                                    : 'Нет координат в реестре'}
-                            </p>
-                        )}
-                        <button onClick={() => search(station.name)}>Направления через остановку</button>
-                    </div>
-                )}
-                {!selected && <p>Выбери направление в списке или нажми на линию на карте.</p>}
-                {selected && mapped && (
-                    <>
-                        <h2>{variantLabel(b, selected)}</h2>
-                        <p>
-                            {edition
-                                ? (edition.detour ? 'Временный объезд' : 'Редакция пути') +
-                                  ' №' +
-                                  edition.id +
-                                  ' · ' +
-                                  date(edition.starts) +
-                                  ' — ' +
-                                  date(edition.ends)
-                                : 'Основной путь'}
-                            {mapped.version && ' · ' + mapped.version}
-                            {' · '}
-                            {sourceLabel(edition?.provenance)}
-                            {' · '}
-                            {distanceLabel(
-                                edition?.meters ?? selected.meters,
-                                edition
-                                    ? edition.provenance?.quality !== 'verified'
-                                    : estimatedLines(b).has(selected.id),
-                            )}
-                            {' · '}
-                            {edition?.duration_min != null
-                                ? edition.duration_min + ' мин'
-                                : 'Время движения не указано'}
-                        </p>
-                        <p role="status">
-                            Координаты в реестре парка · {located} из {mapped.route.path.length}
-                            {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
-                        </p>
-                        <div className="button-group">
-                            {inspect && <button onClick={() => inspect('stops')}>Платформы</button>}
-                            {inspect && <button onClick={() => inspect('matrix')}>Матрица</button>}
-                            {!mapped.route.geometry && importRoute && (
-                                <button onClick={importRoute}>
-                                    <Upload />
-                                    Импорт трассы
+            {tools ?? (
+                <div className="panel route-properties">
+                    {station && (
+                        <div className="station-properties">
+                            <div className="row between">
+                                <h3>{station.name}</h3>
+                                <button
+                                    className="icon"
+                                    aria-label="Закрыть сведения об остановке"
+                                    onClick={() => setStation(undefined)}
+                                >
+                                    <X />
                                 </button>
+                            </div>
+                            <small>{station.address || 'Адрес не указан'}</small>
+                            {station.platforms?.map((p) => (
+                                <p key={p.key}>
+                                    {p.direction} · {p.coordinates.join(', ')} ·{' '}
+                                    {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
+                                </p>
+                            ))}
+                            {!station.platforms?.length && (
+                                <p>
+                                    {station.latitude != null && station.longitude != null
+                                        ? station.longitude + ', ' + station.latitude
+                                        : 'Нет координат в реестре'}
+                                </p>
                             )}
+                            <button onClick={() => search(station.name)}>Направления через остановку</button>
                         </div>
-                        <details key={selected.id} open>
-                            <summary>Порядок остановок</summary>
-                            <ol className="route-strip" tabIndex={0}>
-                                {mapped.route.path.map((id, i) => (
-                                    <li key={id + '-' + i}>
-                                        <button aria-pressed={stationId === id} onClick={() => setStation(id)}>
-                                            {stop(b, id)}
-                                        </button>
-                                    </li>
-                                ))}
-                            </ol>
-                        </details>
-                    </>
-                )}
-                {!selected &&
-                    !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
-                        <p role="status">В парке пока нет координат остановок.</p>
                     )}
-                {selected && (
-                    <>
-                        <details>
-                            <summary>Рейсы смены · {services.length}</summary>
-                            {!services.length && <p>На выбранную дату рейсы не запланированы.</p>}
-                            {services.map((t) => (
-                                <p key={t.id}>
-                                    {clock(t.start_min)} — {clock(t.end_min)} · {status({ crews: b.crews ?? [] }, t)}
-                                </p>
-                            ))}
-                        </details>
-                        <details>
-                            <summary>Связи конечных · {transfers.length}</summary>
-                            {!transfers.length && <p>Нет сведений о переездах.</p>}
-                            {transfers.map((t) => (
-                                <p key={t.origin + '-' + t.destination}>
-                                    {stop(b, t.origin)} → {stop(b, t.destination)} ·{' '}
-                                    {distanceLabel(t.meters, t.provenance?.quality !== 'verified')} · {t.minutes} мин
-                                </p>
-                            ))}
-                        </details>
-                        <button type="button" onClick={() => versions(selected.id)}>
-                            Версии и объезды
-                        </button>
-                    </>
-                )}
-            </div>
+                    {!selected && <p>Выбери направление в списке или нажми на линию на карте.</p>}
+                    {selected && mapped && (
+                        <>
+                            <h2>{variantLabel(b, selected)}</h2>
+                            <p>
+                                {edition
+                                    ? (edition.detour ? 'Временный объезд' : 'Редакция пути') +
+                                      ' №' +
+                                      edition.id +
+                                      ' · ' +
+                                      date(edition.starts) +
+                                      ' — ' +
+                                      date(edition.ends)
+                                    : 'Основной путь'}
+                                {mapped.version && ' · ' + mapped.version}
+                                {' · '}
+                                {sourceLabel(edition?.provenance)}
+                                {' · '}
+                                {distanceLabel(
+                                    edition?.meters ?? selected.meters,
+                                    edition
+                                        ? edition.provenance?.quality !== 'verified'
+                                        : estimatedLines(b).has(selected.id),
+                                )}
+                                {' · '}
+                                {edition?.duration_min != null
+                                    ? edition.duration_min + ' мин'
+                                    : 'Время движения не указано'}
+                            </p>
+                            <p role="status">
+                                Координаты в реестре парка · {located} из {mapped.route.path.length}
+                                {!mapped.route.geometry && ' · Геометрия трассы отсутствует в версии парка.'}
+                            </p>
+                            <div className="button-group">
+                                {inspect && <button onClick={() => inspect('stops')}>Платформы</button>}
+                                {inspect && <button onClick={() => inspect('matrix')}>Матрица</button>}
+                                {!mapped.route.geometry && importRoute && (
+                                    <button onClick={importRoute}>
+                                        <Upload />
+                                        Импорт трассы
+                                    </button>
+                                )}
+                            </div>
+                            <details key={selected.id} open>
+                                <summary>Порядок остановок</summary>
+                                <ol className="route-strip" tabIndex={0}>
+                                    {mapped.route.path.map((id, i) => (
+                                        <li key={id + '-' + i}>
+                                            <button aria-pressed={stationId === id} onClick={() => setStation(id)}>
+                                                {stop(b, id)}
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ol>
+                            </details>
+                        </>
+                    )}
+                    {!selected &&
+                        !b.stops.some((s) => s.platforms?.length || (s.latitude != null && s.longitude != null)) && (
+                            <p role="status">В парке пока нет координат остановок.</p>
+                        )}
+                    {selected && (
+                        <>
+                            <details>
+                                <summary>Рейсы смены · {services.length}</summary>
+                                {!services.length && <p>На выбранную дату рейсы не запланированы.</p>}
+                                {services.map((t) => (
+                                    <p key={t.id}>
+                                        {clock(t.start_min)} — {clock(t.end_min)} ·{' '}
+                                        {status({ crews: b.crews ?? [] }, t)}
+                                    </p>
+                                ))}
+                            </details>
+                            <details>
+                                <summary>Связи конечных · {transfers.length}</summary>
+                                {!transfers.length && <p>Нет сведений о переездах.</p>}
+                                {transfers.map((t) => (
+                                    <p key={t.origin + '-' + t.destination}>
+                                        {stop(b, t.origin)} → {stop(b, t.destination)} ·{' '}
+                                        {distanceLabel(t.meters, t.provenance?.quality !== 'verified')} · {t.minutes}{' '}
+                                        мин
+                                    </p>
+                                ))}
+                            </details>
+                            <button type="button" onClick={() => versions(selected.id)}>
+                                Версии и объезды
+                            </button>
+                        </>
+                    )}
+                </div>
+            )}
         </section>
     );
 }
@@ -439,27 +450,38 @@ export function Routes({
 }: {
     b: NetworkBoard;
     open: Open;
-    datasets?: (map: ReactNode, layer?: 'stops' | 'routes' | 'matrix') => ReactNode;
+    datasets?: (onPreview: (value?: MapInspection) => void, layer?: 'stops' | 'routes' | 'matrix') => ReactNode;
 }) {
     const [query, setQuery] = useState('');
-    const [view, setView] = useState<'registry' | 'map' | 'source' | 'datasets'>(
-        !b.lines.length && b.network?.batches.length ? 'source' : 'registry',
-    );
-    const [hint, hintLayer] = useState<{ board: NetworkBoard; layer?: 'stops' | 'routes' | 'matrix' }>();
-    function manageLayer(layer?: 'stops' | 'routes' | 'matrix') {
-        hintLayer({ board: b, layer });
-        setView('datasets');
-        window.scrollTo({ top: 0 });
+    type Tool = 'sources' | 'versions' | 'layers';
+    const [tool, setTool] = useState<Tool>();
+    const [layer, setLayer] = useState<'stops' | 'routes' | 'matrix'>();
+    const [preview, setPreview] = useState<MapInspection>();
+    const [mapId, locate] = useState(0);
+    const selected = b.lines.find((l) => l.id === mapId);
+    const workspace = useRef<HTMLDivElement>(null);
+    const drawer = useRef<HTMLElement>(null);
+    const registry = useRef<HTMLDivElement>(null);
+    function showTool(next?: Tool) {
+        setTool(next);
+        requestAnimationFrame(() => {
+            const target = next ? drawer.current : workspace.current;
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'start' });
+        });
     }
-    const [mapId, locate] = useState<number>();
-    const focusTarget = useRef<HTMLDivElement>(null);
-    function openMap(id = mapId ?? 0) {
+    function manageLayer(kind?: 'stops' | 'routes' | 'matrix') {
+        setLayer(kind);
+        showTool('layers');
+    }
+    function openMap(id: number) {
         locate(id);
-        setView('map');
-        requestAnimationFrame(() => focusTarget.current?.scrollIntoView({ block: 'start' }));
+        showTool();
     }
-    const [current, select] = useState<number>();
-    const focused = b.lines.find((l) => l.id === current);
+    function versions(id: number) {
+        locate(id);
+        showTool('versions');
+    }
     const [stopQuery, setStopQuery] = useState('');
     const estimates = estimatedLines(b);
     const edit = can(b, 'catalog');
@@ -470,9 +492,6 @@ export function Routes({
     const filteredStops = [...b.stops]
         .sort((a, c) => a.name.localeCompare(c.name, 'ru'))
         .filter((s) => matches(stopQuery, s.name, s.code, s.address));
-    useEffect(() => {
-        if (view === 'map' || current != null) focusTarget.current?.focus({ preventScroll: true });
-    }, [view, current]);
     const directions = usePage(filtered, query, 12);
     const stationPage = usePage(filteredStops, stopQuery, 12);
     const [roadQuery, findRoad] = useState('');
@@ -480,403 +499,400 @@ export function Routes({
         matches(roadQuery, index.get(x.origin), index.get(x.destination), sourceLabel(x.provenance)),
     );
     const transfers = usePage(roads, roadQuery, 12);
+    const inspecting = tool === 'layers' && edit && !!datasets;
+    const panel = inspecting ? (
+        datasets(setPreview, layer)
+    ) : tool === 'sources' && (edit || !!b.network?.batches.length) ? (
+        <Imports key={b.date} b={b} open={open} />
+    ) : tool === 'versions' && selected ? (
+        <Editions key={selected.id} b={b} open={open} line={selected} />
+    ) : null;
+    const tools = panel ? (
+        <section
+            key={tool === 'layers' ? (layer ?? 'all') : tool}
+            ref={drawer}
+            tabIndex={-1}
+            className="panel route-tools"
+            aria-label="Инструменты направления"
+            onKeyDown={(e) => {
+                if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
+                    e.stopPropagation();
+                    showTool();
+                }
+            }}
+        >
+            <div className="row between">
+                <strong>{selected ? variantLabel(b, selected) : 'Вся сеть'}</strong>
+                <button type="button" aria-label="Закрыть панель" onClick={() => showTool()}>
+                    <X />
+                </button>
+            </div>
+            {panel}
+        </section>
+    ) : undefined;
+    function change(id: number) {
+        locate(id);
+        directions.reveal(filtered.findIndex((x) => x.id === id));
+        if (tool) showTool();
+    }
     return (
         <>
             <div className="network-heading">
                 <h1>Маршруты</h1>
                 <div className="subtabs no-print">
                     <button
-                        aria-pressed={view === 'registry'}
                         onClick={() => {
                             if (mapId) directions.reveal(filtered.findIndex((x) => x.id === mapId));
-                            setView('registry');
+                            registry.current?.focus({ preventScroll: true });
+                            registry.current?.scrollIntoView({ block: 'start' });
                         }}
                     >
                         Реестр
                     </button>
-                    <button aria-pressed={view === 'map'} onClick={() => openMap()}>
-                        <MapPin />
-                        Карта
-                    </button>
                     {(edit || !!b.network?.batches.length) && (
-                        <button aria-pressed={view === 'source'} onClick={() => setView('source')}>
+                        <button
+                            aria-pressed={tool === 'sources'}
+                            onClick={() => showTool(tool === 'sources' ? undefined : 'sources')}
+                        >
                             {edit ? 'Источники и импорт' : 'Источники'}
                         </button>
                     )}
                     {edit && datasets && (
-                        <button aria-pressed={view === 'datasets'} onClick={() => manageLayer()}>
+                        <button aria-pressed={inspecting} onClick={() => (inspecting ? showTool() : manageLayer())}>
                             Геоданные
                         </button>
                     )}
                 </div>
             </div>
-            {mapId !== undefined && (
-                <div hidden={view !== 'map'} ref={view === 'map' ? focusTarget : undefined} tabIndex={-1}>
-                    <RouteMap
-                        open={open}
-                        b={b}
-                        lines={filtered}
-                        query={query}
-                        search={setQuery}
-                        versions={(id) => {
-                            select(id);
-                            setView('registry');
-                        }}
-                        inspect={edit && datasets ? manageLayer : undefined}
-                        importRoute={edit && datasets ? () => manageLayer('routes') : undefined}
-                        selected={b.lines.find((x) => x.id === mapId)}
-                        change={locate}
-                    />
-                </div>
-            )}
-            {view === 'datasets' && edit && datasets ? (
-                datasets(
-                    <button onClick={() => openMap()}>
-                        <MapPin />
-                        Вернуться к {mapId ? 'направлению' : 'карте сети'}
-                    </button>,
-                    hint?.board === b ? hint.layer : undefined,
-                )
-            ) : view === 'source' ? (
-                <Imports key={b.date} b={b} open={open} />
-            ) : view === 'map' ? null : (
-                <>
-                    {focused && (
-                        <div ref={focusTarget} tabIndex={-1}>
-                            <button
-                                onClick={() => {
-                                    select(undefined);
-                                    if (mapId === focused.id) openMap(focused.id);
-                                }}
-                            >
-                                Закрыть версии
+            <div ref={workspace} className="route-surface no-print" tabIndex={-1}>
+                <RouteMap
+                    open={open}
+                    b={b}
+                    lines={filtered}
+                    query={query}
+                    search={setQuery}
+                    versions={versions}
+                    inspect={edit && datasets ? manageLayer : undefined}
+                    importRoute={edit && datasets ? () => manageLayer('routes') : undefined}
+                    selected={selected}
+                    change={change}
+                    tools={tools}
+                    preview={inspecting ? preview : undefined}
+                />
+            </div>
+            <div className="network-registers" ref={registry} tabIndex={-1}>
+                <section className="panel network-panel">
+                    <div className="registry-title">
+                        <h2>Маршруты и направления</h2>
+                        <small>
+                            {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])} ·{' '}
+                            {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
+                            {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
+                        </small>
+                    </div>
+                    <RegistryBar label="Поиск маршрута" query={query} search={setQuery} pager={directions.navigation}>
+                        {edit && (
+                            <button onClick={() => showTool('sources')}>
+                                <Upload /> Импорт маршрутов
                             </button>
-                            <Editions key={focused.id} b={b} open={open} line={focused} />
-                        </div>
-                    )}
-                    <section className="panel network-panel">
-                        <div className="registry-title">
-                            <h2>Маршруты и направления</h2>
-                            <small>
-                                {quantity(new Set(lines.map((l) => l.code)).size, ['маршрут', 'маршрута', 'маршрутов'])}{' '}
-                                · {quantity(lines.length, ['направление', 'направления', 'направлений'])} ·{' '}
-                                {quantity(b.stops.length, ['остановка', 'остановки', 'остановок'])}
-                            </small>
-                        </div>
-                        <RegistryBar
-                            label="Поиск маршрута"
-                            query={query}
-                            search={setQuery}
-                            pager={directions.navigation}
-                        >
-                            {edit && (
-                                <button onClick={() => setView('source')}>
-                                    <Upload /> Импорт маршрутов
-                                </button>
-                            )}
-                            {edit && (
-                                <button
-                                    className="primary"
-                                    onClick={() =>
-                                        open(
-                                            'Направление',
-                                            { type: 'line' },
-                                            [
-                                                field('code', 'Номер маршрута'),
-                                                {
-                                                    kind: 'path',
-                                                    name: 'path',
-                                                    label: 'Остановки по порядку',
-                                                    options: stops,
-                                                },
-                                                num('meters', 'Протяжённость, м'),
-                                            ],
-                                            'Повторный номер создаст следующий вариант маршрута.',
-                                        )
-                                    }
-                                    disabled={stops.length < 2}
-                                >
-                                    <Plus /> Направление
-                                </button>
-                            )}
-                        </RegistryBar>
-                        <div className="scroll">
-                            <table className="directions">
-                                <thead>
-                                    <tr>
-                                        <th>Маршрут</th>
-                                        <th>Вариант</th>
-                                        <th>Расстояние</th>
-                                        <th>Направление и остановки</th>
-                                        <th className="action-heading no-print">Действия</th>
+                        )}
+                        {edit && (
+                            <button
+                                className="primary"
+                                onClick={() =>
+                                    open(
+                                        'Направление',
+                                        { type: 'line' },
+                                        [
+                                            field('code', 'Номер маршрута'),
+                                            {
+                                                kind: 'path',
+                                                name: 'path',
+                                                label: 'Остановки по порядку',
+                                                options: stops,
+                                            },
+                                            num('meters', 'Протяжённость, м'),
+                                        ],
+                                        'Повторный номер создаст следующий вариант маршрута.',
+                                    )
+                                }
+                                disabled={stops.length < 2}
+                            >
+                                <Plus /> Направление
+                            </button>
+                        )}
+                    </RegistryBar>
+                    <div className="scroll">
+                        <table className="directions">
+                            <thead>
+                                <tr>
+                                    <th>Маршрут</th>
+                                    <th>Вариант</th>
+                                    <th>Расстояние</th>
+                                    <th>Направление и остановки</th>
+                                    <th className="action-heading no-print">Действия</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {directions.rows.map((l) => (
+                                    <tr key={l.id} aria-selected={l.id === mapId}>
+                                        <td data-label="Маршрут">
+                                            <b>№{l.code}</b>
+                                        </td>
+                                        <td data-label="Вариант">{l.variant}</td>
+                                        <td data-label="Расстояние">
+                                            {distanceLabel(
+                                                l.meters,
+                                                l.edition
+                                                    ? l.edition.provenance?.quality !== 'verified'
+                                                    : estimates.has(l.id),
+                                            )}
+                                            {l.edition?.detour && <small>Объезд</small>}
+                                        </td>
+                                        <td data-label="Направление">
+                                            <div className="route-description">
+                                                <b>{direction(b, l)}</b>
+                                                <StopSequence line={l} b={b} />
+                                            </div>
+                                        </td>
+                                        <td data-label="Операции" className="no-print">
+                                            <div className="button-group">
+                                                <button
+                                                    onClick={() => {
+                                                        openMap(l.id);
+                                                    }}
+                                                    aria-label={'Карта · ' + variantLabel(b, l)}
+                                                >
+                                                    <MapPin />
+                                                    Карта
+                                                </button>
+                                                <button
+                                                    onClick={() => {
+                                                        if (tool === 'versions' && mapId === l.id) showTool();
+                                                        else versions(l.id);
+                                                    }}
+                                                >
+                                                    {tool === 'versions' && mapId === l.id
+                                                        ? 'Закрыть'
+                                                        : 'Версии и объезды'}
+                                                </button>
+                                            </div>
+                                        </td>
                                     </tr>
-                                </thead>
-                                <tbody>
-                                    {directions.rows.map((l) => (
-                                        <tr key={l.id} aria-selected={l.id === mapId}>
-                                            <td data-label="Маршрут">
-                                                <b>№{l.code}</b>
-                                            </td>
-                                            <td data-label="Вариант">{l.variant}</td>
-                                            <td data-label="Расстояние">
-                                                {distanceLabel(
-                                                    l.meters,
-                                                    l.edition
-                                                        ? l.edition.provenance?.quality !== 'verified'
-                                                        : estimates.has(l.id),
-                                                )}
-                                                {l.edition?.detour && <small>Объезд</small>}
-                                            </td>
-                                            <td data-label="Направление">
-                                                <div className="route-description">
-                                                    <b>{direction(b, l)}</b>
-                                                    <StopSequence line={l} b={b} />
-                                                </div>
-                                            </td>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    {!filtered.length && (
+                        <p>{lines.length ? 'По запросу маршруты не найдены.' : 'Маршруты ещё не внесены в реестр.'}</p>
+                    )}
+                </section>
+                <section className="panel network-panel">
+                    <div className="registry-title">
+                        <h2>Справочник остановок</h2>
+                        <small>
+                            {quantity(filteredStops.length, ['остановка', 'остановки', 'остановок'])} · с координатами{' '}
+                            {
+                                filteredStops.filter(
+                                    (x) => x.platforms?.length || (x.latitude != null && x.longitude != null),
+                                ).length
+                            }
+                        </small>
+                    </div>
+                    <RegistryBar
+                        label="Поиск остановки"
+                        query={stopQuery}
+                        search={setStopQuery}
+                        pager={stationPage.navigation}
+                    >
+                        {edit && datasets && (
+                            <button onClick={() => manageLayer('stops')}>
+                                <Upload /> Импорт геоданных
+                            </button>
+                        )}
+                        {edit && (
+                            <button
+                                className="primary"
+                                onClick={() => open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])}
+                            >
+                                <Plus /> Остановка
+                            </button>
+                        )}
+                    </RegistryBar>
+                    <div className="scroll">
+                        <table className="stations">
+                            <thead>
+                                <tr>
+                                    <th>Остановка</th>
+                                    <th>Маршруты</th>
+                                    {edit && <th className="action-heading no-print">Действия</th>}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {stationPage.rows.map((s) => (
+                                    <tr key={s.id}>
+                                        <td data-label="Остановка">
+                                            <b>{s.name}</b>
+                                            <small>
+                                                {[
+                                                    s.code,
+                                                    s.address,
+                                                    s.zone,
+                                                    s.accessible == null
+                                                        ? null
+                                                        : s.accessible
+                                                          ? 'Доступна'
+                                                          : 'Нет безбарьерной посадки',
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' · ')}
+                                            </small>
+                                            {s.latitude != null && s.longitude != null && (
+                                                <a
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    href={
+                                                        'https://www.openstreetmap.org/?mlat=' +
+                                                        s.latitude +
+                                                        '&mlon=' +
+                                                        s.longitude +
+                                                        '#map=17/' +
+                                                        s.latitude +
+                                                        '/' +
+                                                        s.longitude
+                                                    }
+                                                >
+                                                    {s.latitude}, {s.longitude}
+                                                </a>
+                                            )}
+                                            <small>
+                                                {s.latitude == null
+                                                    ? s.platforms?.length
+                                                        ? 'Координаты платформ'
+                                                        : 'Нет координат'
+                                                    : sourceLabel(s.provenance)}
+                                            </small>
+                                            {s.platforms?.map((p) => (
+                                                <small key={p.key}>
+                                                    {p.key} · {p.direction} · {p.coordinates[1]}, {p.coordinates[0]} ·
+                                                    набор №{p.dataset} ·{' '}
+                                                    {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
+                                                </small>
+                                            ))}
+                                        </td>
+                                        <td className="served-lines" data-label="Маршруты">
+                                            <StationLines station={s} lines={serving.get(s.id) ?? []} b={b} />
+                                        </td>
+                                        {edit && (
                                             <td data-label="Операции" className="no-print">
                                                 <div className="button-group">
-                                                    <button
-                                                        onClick={() => {
-                                                            openMap(l.id);
-                                                        }}
-                                                        aria-label={'Карта · ' + variantLabel(b, l)}
-                                                    >
-                                                        <MapPin />
-                                                        Карта
-                                                    </button>
-                                                    <button
-                                                        onClick={() => {
-                                                            select(current === l.id ? undefined : l.id);
-                                                            if (mapId !== undefined) locate(l.id);
-                                                        }}
-                                                    >
-                                                        {current === l.id ? 'Закрыть' : 'Версии и объезды'}
-                                                    </button>
+                                                    <button onClick={() => stopForm(s, open)}>Реквизиты</button>
                                                 </div>
                                             </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                        {!filtered.length && (
-                            <p>
-                                {lines.length ? 'По запросу маршруты не найдены.' : 'Маршруты ещё не внесены в реестр.'}
-                            </p>
+                                        )}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    {!filteredStops.length && (
+                        <p>
+                            {b.stops.length
+                                ? 'По запросу остановки не найдены.'
+                                : 'Остановки ещё не внесены в справочник.'}
+                        </p>
+                    )}
+                </section>
+                <section className="panel network-panel road-register">
+                    <div className="registry-title">
+                        <h2>Переезды между остановками</h2>
+                        <small>
+                            Проверено {roads.filter((x) => x.provenance?.quality === 'verified').length} из{' '}
+                            {roads.length}
+                            {b.date && ' · на ' + date(b.date)}
+                        </small>
+                    </div>
+                    <RegistryBar
+                        label="Поиск переезда"
+                        query={roadQuery}
+                        search={findRoad}
+                        pager={transfers.navigation}
+                    >
+                        {edit && datasets && (
+                            <button onClick={() => manageLayer('matrix')}>
+                                <Upload /> Импорт геоданных
+                            </button>
                         )}
-                    </section>
-                    <section className="panel network-panel">
-                        <div className="registry-title">
-                            <h2>Справочник остановок</h2>
-                            <small>
-                                {quantity(filteredStops.length, ['остановка', 'остановки', 'остановок'])} · с
-                                координатами{' '}
-                                {
-                                    filteredStops.filter(
-                                        (x) => x.platforms?.length || (x.latitude != null && x.longitude != null),
-                                    ).length
+                        {edit && (
+                            <button
+                                className="primary"
+                                onClick={() =>
+                                    open(
+                                        'Дорожный переезд',
+                                        { type: 'transfer' },
+                                        [
+                                            pick('origin', 'Откуда', stops),
+                                            pick('destination', 'Куда', stops, stops[1]?.[0]),
+                                            num('minutes', 'Время, мин'),
+                                            num('meters', 'Расстояние, м'),
+                                            ...sourceFields(true),
+                                        ],
+                                        'Новая версия действует с даты выбранной смены до следующей версии. Обратный путь задаётся отдельно. Проверяй проезд автобуса по направлению.',
+                                    )
                                 }
-                            </small>
-                        </div>
-                        <RegistryBar
-                            label="Поиск остановки"
-                            query={stopQuery}
-                            search={setStopQuery}
-                            pager={stationPage.navigation}
-                        >
-                            {edit && datasets && (
-                                <button onClick={() => manageLayer('stops')}>
-                                    <Upload /> Импорт геоданных
-                                </button>
-                            )}
-                            {edit && (
-                                <button
-                                    className="primary"
-                                    onClick={() =>
-                                        open('Новая остановка', { type: 'stop' }, [field('name', 'Название')])
-                                    }
-                                >
-                                    <Plus /> Остановка
-                                </button>
-                            )}
-                        </RegistryBar>
-                        <div className="scroll">
-                            <table className="stations">
-                                <thead>
-                                    <tr>
-                                        <th>Остановка</th>
-                                        <th>Маршруты</th>
-                                        {edit && <th className="action-heading no-print">Действия</th>}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {stationPage.rows.map((s) => (
-                                        <tr key={s.id}>
-                                            <td data-label="Остановка">
-                                                <b>{s.name}</b>
-                                                <small>
-                                                    {[
-                                                        s.code,
-                                                        s.address,
-                                                        s.zone,
-                                                        s.accessible == null
-                                                            ? null
-                                                            : s.accessible
-                                                              ? 'Доступна'
-                                                              : 'Нет безбарьерной посадки',
-                                                    ]
-                                                        .filter(Boolean)
-                                                        .join(' · ')}
-                                                </small>
-                                                {s.latitude != null && s.longitude != null && (
-                                                    <a
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        href={
-                                                            'https://www.openstreetmap.org/?mlat=' +
-                                                            s.latitude +
-                                                            '&mlon=' +
-                                                            s.longitude +
-                                                            '#map=17/' +
-                                                            s.latitude +
-                                                            '/' +
-                                                            s.longitude
-                                                        }
-                                                    >
-                                                        {s.latitude}, {s.longitude}
-                                                    </a>
-                                                )}
-                                                <small>
-                                                    {s.latitude == null
-                                                        ? s.platforms?.length
-                                                            ? 'Координаты платформ'
-                                                            : 'Нет координат'
-                                                        : sourceLabel(s.provenance)}
-                                                </small>
-                                                {s.platforms?.map((p) => (
-                                                    <small key={p.key}>
-                                                        {p.key} · {p.direction} · {p.coordinates[1]}, {p.coordinates[0]}{' '}
-                                                        · набор №{p.dataset} ·{' '}
-                                                        {p.quality === 'verified' ? 'Проверено' : 'Оценка'}
-                                                    </small>
-                                                ))}
-                                            </td>
-                                            <td className="served-lines" data-label="Маршруты">
-                                                <StationLines station={s} lines={serving.get(s.id) ?? []} b={b} />
-                                            </td>
-                                            {edit && (
-                                                <td data-label="Операции" className="no-print">
-                                                    <div className="button-group">
-                                                        <button onClick={() => stopForm(s, open)}>Реквизиты</button>
-                                                    </div>
-                                                </td>
-                                            )}
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                        {!filteredStops.length && (
-                            <p>
-                                {b.stops.length
-                                    ? 'По запросу остановки не найдены.'
-                                    : 'Остановки ещё не внесены в справочник.'}
-                            </p>
+                                disabled={stops.length < 2}
+                            >
+                                <Plus /> Переезд
+                            </button>
                         )}
-                    </section>
-                    <section className="panel network-panel road-register">
-                        <div className="registry-title">
-                            <h2>Переезды между остановками</h2>
-                            <small>
-                                Проверено {roads.filter((x) => x.provenance?.quality === 'verified').length} из{' '}
-                                {roads.length}
-                                {b.date && ' · на ' + date(b.date)}
-                            </small>
-                        </div>
-                        <RegistryBar
-                            label="Поиск переезда"
-                            query={roadQuery}
-                            search={findRoad}
-                            pager={transfers.navigation}
-                        >
-                            {edit && datasets && (
-                                <button onClick={() => manageLayer('matrix')}>
-                                    <Upload /> Импорт геоданных
-                                </button>
-                            )}
-                            {edit && (
-                                <button
-                                    className="primary"
-                                    onClick={() =>
-                                        open(
-                                            'Дорожный переезд',
-                                            { type: 'transfer' },
-                                            [
-                                                pick('origin', 'Откуда', stops),
-                                                pick('destination', 'Куда', stops, stops[1]?.[0]),
-                                                num('minutes', 'Время, мин'),
-                                                num('meters', 'Расстояние, м'),
-                                                ...sourceFields(true),
-                                            ],
-                                            'Новая версия действует с даты выбранной смены до следующей версии. Обратный путь задаётся отдельно. Проверяй проезд автобуса по направлению.',
-                                        )
-                                    }
-                                    disabled={stops.length < 2}
-                                >
-                                    <Plus /> Переезд
-                                </button>
-                            )}
-                        </RegistryBar>
-                        <small>Для подачи и возврата нужны отдельные направления.</small>
-                        <div className="scroll">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>Откуда</th>
-                                        <th>Куда</th>
-                                        <th>Время</th>
-                                        <th>Расстояние</th>
-                                        <th>Источник и качество</th>
+                    </RegistryBar>
+                    <small>Для подачи и возврата нужны отдельные направления.</small>
+                    <div className="scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Откуда</th>
+                                    <th>Куда</th>
+                                    <th>Время</th>
+                                    <th>Расстояние</th>
+                                    <th>Источник и качество</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {transfers.rows.map((x) => (
+                                    <tr key={x.origin + '-' + x.destination}>
+                                        <td data-label="Откуда">{stop(b, x.origin)}</td>
+                                        <td data-label="Куда">{stop(b, x.destination)}</td>
+                                        <td data-label="Время">{x.minutes} мин</td>
+                                        <td data-label="Расстояние">
+                                            {distanceLabel(x.meters, x.provenance?.quality !== 'verified')}
+                                        </td>
+                                        <td data-label="Источник и качество">
+                                            {sourceLabel(x.provenance)}
+                                            <small>
+                                                {x.dataset
+                                                    ? 'Набор №' +
+                                                      x.dataset +
+                                                      ' · ' +
+                                                      x.feature +
+                                                      ' · ' +
+                                                      (x.time_basis === 'gps' ? 'измерение GPS' : 'расчётное время') +
+                                                      (x.starts ? ' · С ' + date(x.starts) : '')
+                                                    : x.starts
+                                                      ? 'С ' + date(x.starts) + ' · версия ' + x.version
+                                                      : 'Исходные данные'}
+                                                {!x.provenance && ' · не проверено'}
+                                            </small>
+                                        </td>
                                     </tr>
-                                </thead>
-                                <tbody>
-                                    {transfers.rows.map((x) => (
-                                        <tr key={x.origin + '-' + x.destination}>
-                                            <td data-label="Откуда">{stop(b, x.origin)}</td>
-                                            <td data-label="Куда">{stop(b, x.destination)}</td>
-                                            <td data-label="Время">{x.minutes} мин</td>
-                                            <td data-label="Расстояние">
-                                                {distanceLabel(x.meters, x.provenance?.quality !== 'verified')}
-                                            </td>
-                                            <td data-label="Источник и качество">
-                                                {sourceLabel(x.provenance)}
-                                                <small>
-                                                    {x.dataset
-                                                        ? 'Набор №' +
-                                                          x.dataset +
-                                                          ' · ' +
-                                                          x.feature +
-                                                          ' · ' +
-                                                          (x.time_basis === 'gps'
-                                                              ? 'измерение GPS'
-                                                              : 'расчётное время') +
-                                                          (x.starts ? ' · С ' + date(x.starts) : '')
-                                                        : x.starts
-                                                          ? 'С ' + date(x.starts) + ' · версия ' + x.version
-                                                          : 'Исходные данные'}
-                                                    {!x.provenance && ' · не проверено'}
-                                                </small>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                        {!b.transfers.length && <p>Перегоны между остановками не заданы.</p>}
-                        {!!b.transfers.length && !roads.length && <p>Переезды не найдены.</p>}
-                    </section>
-                </>
-            )}
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    {!b.transfers.length && <p>Перегоны между остановками не заданы.</p>}
+                    {!!b.transfers.length && !roads.length && <p>Переезды не найдены.</p>}
+                </section>
+            </div>
         </>
     );
 }

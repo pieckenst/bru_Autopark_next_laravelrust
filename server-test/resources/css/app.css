@@ -2492,3 +2492,54 @@ dialog form[aria-busy='true'] button.primary {
         width: 100%;
     }
 }
+
+.route-surface,
+.network-registers,
+.route-tools {
+    scroll-margin-top: 78px;
+    min-width: 0;
+}
+.route-workspace.with-tools .line-index {
+    display: none;
+}
+.route-workspace.with-tools .mobile-route-picker {
+    display: block;
+}
+.route-tools > .row:first-child {
+    margin-bottom: 12px;
+}
+.route-tools > .row:first-child strong {
+    flex: 1;
+    min-width: 0;
+}
+.route-tools .geo-registry {
+    grid-template-columns: minmax(0, 1fr);
+}
+.route-tools .panel {
+    padding: 12px 0 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    border-top: 1px solid var(--border);
+}
+.route-tools .version-index {
+    max-height: 28dvh;
+    overflow: auto;
+}
+.route-tools :is(input, select, label, .row, .dataset-toolbar) {
+    max-width: 100%;
+    min-width: 0;
+}
+.route-tools .dataset-toolbar {
+    flex-wrap: wrap;
+}
+@media (min-width: 761px) {
+    .route-workspace.with-tools {
+        grid-template-columns: minmax(0, 1fr) minmax(320px, 42%);
+    }
+    .route-tools {
+        max-height: calc(100dvh - 156px);
+        overflow: auto;
+        overscroll-behavior: contain;
+    }
+}

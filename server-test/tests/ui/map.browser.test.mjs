@@ -47,7 +47,7 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                 page,
                 `<!doctype html><meta charset="utf-8"><body style="margin:0">
                 <script>
-                const widths = [1440, 390, 320];
+                const widths = [1440, 900, 390, 360, 320];
                 function next(){
                     const frame = document.createElement('iframe');
                     frame.width = widths.shift();
@@ -74,16 +74,17 @@ it.skipIf(!chrome && !process.env.GITHUB_ACTIONS)(
                     '--disable-background-networking',
                     '--user-data-dir=' + join(dir, 'profile'),
                     '--window-size=1440,1000',
-                    '--virtual-time-budget=12000',
+                    '--virtual-time-budget=22000',
                     '--dump-dom',
                     pathToFileURL(page).href,
                 ],
-                { timeout: 25000 },
+                { timeout: 35000 },
             );
-            for (const width of [1440, 390, 320]) expect(stdout).toContain('<output>' + width + ' map-ok</output>');
+            for (const width of [1440, 900, 390, 360, 320])
+                expect(stdout).toContain('<output>' + width + ' map-ok</output>');
         } finally {
             await rm(dir, { recursive: true, force: true, maxRetries: 3 });
         }
     },
-    45000,
+    55000,
 );

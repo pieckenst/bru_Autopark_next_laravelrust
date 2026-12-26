@@ -366,3 +366,13 @@ it('пока карта не готова, сохраняет заголовок
     expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2);
     expect(html).not.toContain('Объект карты');
 });
+
+it('сразу открывает одну карту рядом с реестром и не монтирует инспектор без запроса', () => {
+    const datasets = vi.fn();
+    const html = renderToStaticMarkup(<Routes b={{ ...b, role: 'admin' }} open={vi.fn()} datasets={datasets} />);
+    expect(html.match(/class="map-canvas"/g)).toHaveLength(1);
+    expect(html).toContain('class="route-workspace"');
+    expect(html).toContain('class="network-registers"');
+    expect(html).not.toContain('Вернуться к карте');
+    expect(datasets).not.toHaveBeenCalled();
+});

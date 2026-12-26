@@ -1,5 +1,4 @@
-import { GeoMap } from './GeoMap';
-import { useState, useEffect, useRef, useLayoutEffect } from 'react';
+import { useCallback, useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { Upload, Download } from 'lucide-react';
 import { api, date, request, type Board, type Tools } from './model';
 import {
@@ -35,6 +34,8 @@ export type Dataset = {
     validation?: { at: string; issues: { id: string; problem: string }[] } | null;
     history: { state: Status; coverage?: string | null; actor: number; at: string }[];
 };
+export type MapInspection = { data: Preview | null; submit: (pack: Bundle) => void };
+type MapLink = { onPreview?: (inspection?: MapInspection) => void };
 type Diff = { id: string; before: Feature | null; after: Feature | null };
 type Preview = Bundle & { against: number | null; changes: Diff[] };
 const kindOf = (row: Diff) => (!row.before ? 'Добавлены' : !row.after ? 'Удалены' : 'Изменены');
@@ -127,7 +128,13 @@ function Changes({ rows }: { rows: Diff[] }) {
     );
 }
 
-function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (pack: Bundle) => void }) {
+function Inspection({
+    b,
+    open,
+    item,
+    draft,
+    onPreview,
+}: Tools & MapLink & { item: Dataset; draft: (pack: Bundle) => void }) {
     const [against, setAgainst] = useState('');
     const [state, show] = useState<{ requestKey?: string; data?: Preview; error?: string }>({});
     const m = item.manifest;
@@ -157,6 +164,11 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
         };
     }, [requestKey]);
     const data = state.requestKey === requestKey ? state.data : undefined;
+    useLayoutEffect(() => {
+        if (m.kind === 'schedules' || !onPreview) return;
+        onPreview({ data: data ?? null, submit: draft });
+        return () => onPreview(undefined);
+    }, [data, draft, m.kind, onPreview, requestKey]);
     const problem = state.requestKey === requestKey ? state.error : undefined;
     const perform = (action: string, title: string) => (
         <button
@@ -252,11 +264,6 @@ function Inspection({ b, open, item, draft }: Tools & { item: Dataset; draft: (p
             </div>
             {problem && <p role="alert">{problem}</p>}
             {!data && !problem && <p role="status">Загрузка объектов…</p>}
-            {m.kind !== 'schedules' && (
-                <div hidden={!data}>
-                    <GeoMap b={b} data={data ?? null} submit={draft} />
-                </div>
-            )}
             {data && (
                 <>
                     <Changes
@@ -328,8 +335,8 @@ export function Datasets({
     open,
     importSignal,
     initialLayer,
-    networkMap,
-}: Tools & { initialLayer?: Layer; networkMap?: import('react').ReactNode }) {
+    onPreview,
+}: Tools & MapLink & { initialLayer?: Layer }) {
     const active = useRef<AbortController | null>(null);
     const [uploads, setUploads] = useState(b.uploads ?? []);
     useLayoutEffect(() => () => active.current?.abort(), [importSignal]);
@@ -351,6 +358,21 @@ export function Datasets({
     const [id, select] = useState<number>();
     const [error, warn] = useState('');
     const [pending, prepare] = useState<Bundle>();
+    const draft = useCallback(
+        (pack: Bundle) => {
+            if (new TextEncoder().encode(JSON.stringify(pack)).length > 1400000) {
+                prepare(pack);
+                return;
+            }
+            open(
+                'Загрузить уточнённую версию',
+                { type: 'dataset', change: { action: 'import', ...pack } },
+                [],
+                pack.manifest.version + ' · Сохранится отдельная версия без активации.',
+            );
+        },
+        [open],
+    );
     const [progress, track] = useState('');
     async function upload(pack: Bundle) {
         const signal = begin();
@@ -468,7 +490,6 @@ export function Datasets({
                 <section className="panel version-index">
                     <h2>Версии наборов</h2>
                     <small>Утверждение и восстановление доступны администратору.</small>
-                    {networkMap}
                     <select
                         aria-label="Тип набора"
                         value={filter}
@@ -512,18 +533,8 @@ export function Datasets({
                         b={b}
                         open={open}
                         item={current}
-                        draft={(pack) => {
-                            if (new TextEncoder().encode(JSON.stringify(pack)).length > 1400000) {
-                                prepare(pack);
-                                return;
-                            }
-                            open(
-                                'Загрузить уточнённую версию',
-                                { type: 'dataset', change: { action: 'import', ...pack } },
-                                [],
-                                pack.manifest.version + ' · Сохранится отдельная версия без активации.',
-                            );
-                        }}
+                        onPreview={onPreview}
+                        draft={draft}
                     />
                 ) : (
                     <div className="panel">

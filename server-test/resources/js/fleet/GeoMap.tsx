@@ -272,7 +272,8 @@ export function GeoMap({
     const layer = street?.key === sourceKey ? street.layer : undefined;
     const pending = !!(source || endpoint) && street?.key !== sourceKey;
     const [overlay, setOverlay] = useState<{ layer: Backdrop; route?: RouteLayer; object?: Overlay }>();
-    const object = overlay?.layer === layer && overlay?.route === route ? overlay?.object : undefined;
+    const object =
+        data === undefined && overlay?.layer === layer && overlay?.route === route ? overlay?.object : undefined;
 
     const recenter = useRef<(part?: XY[]) => void>(() => {});
     const [ready, setReady] = useState(false);
@@ -335,16 +336,16 @@ export function GeoMap({
         );
     }, [b, route, layer]);
     const work = useMemo(() => {
-        if (data || !layer?.passenger) return;
+        if (!layer?.passenger) return;
         const stops = new Map(b.stops.map((s) => [s.id, s.name]));
         const lines = (route ? [route] : (overview ?? []))
             .filter((l) => !l.geometry && !l.edition)
             .map((l) => ({ id: l.line, names: l.path.map((id) => stops.get(id) ?? '') }));
         return lines.length ? { graph: layer.passenger, lines } : undefined;
-    }, [b, route, overview, layer, data]);
+    }, [b, route, overview, layer]);
     const [result, setResult] = useState<{ work: typeof work; traces?: Traces }>();
-    const calculating = !!work && result?.work !== work;
-    const traces = work && result?.work === work ? result.traces : undefined;
+    const calculating = data === undefined && !!work && result?.work !== work;
+    const traces = data === undefined && work && result?.work === work ? result.traces : undefined;
     useEffect(() => {
         if (!work) return;
         let active = true;
@@ -368,7 +369,7 @@ export function GeoMap({
     }, [work]);
     const currentLine = route && b.lines.find((l) => l.id === route.line);
     const legs = traces && route ? traces[route.line] : undefined;
-    const showCandidates = toggle ?? !legs?.length;
+    const showCandidates = data === undefined && (toggle ?? !legs?.length);
     const matched = candidates.filter((list) => list.length > 0).length;
     const names = new Map(
         data?.positions?.map((x) => [x.id, typeof x.stop === 'number' ? stopNames.get(x.stop) : undefined]),
@@ -396,6 +397,7 @@ export function GeoMap({
         key: string;
     }>();
     const frame = useRef<{ key: string; preview?: Preview } | null>(null);
+    const routeView = useRef<{ key: string; center: LatLngTuple; zoom: number } | null>(null);
     const interactive = ready && surface?.key === sourceKey && !pending && !calculating && data !== null;
     useEffect(() => {
         const host = canvas.current;
@@ -404,6 +406,7 @@ export function GeoMap({
         let dispose = () => {};
         setReady(false);
         frame.current = null;
+        routeView.current = null;
         void import('leaflet')
             .then((L) => {
                 if (!live) return;
@@ -778,7 +781,14 @@ export function GeoMap({
             object?.segments[0]?.[0],
         ]);
         if (frame.current?.key !== nextFrame || frame.current.preview !== data) {
-            recenter.current();
+            if (data && frame.current && !frame.current.preview) {
+                const { lat, lng } = map.getCenter();
+                routeView.current = { key: frame.current.key, center: [lat, lng], zoom: map.getZoom() };
+            }
+            const restore = !data && routeView.current;
+            if (restore && restore.key === nextFrame) map.setView(restore.center, restore.zoom, { animate: false });
+            else recenter.current();
+            if (!data) routeView.current = null;
             frame.current = { key: nextFrame, preview: data };
         }
         setReady(true);
@@ -839,7 +849,9 @@ export function GeoMap({
                         ? ' · узлов OSM из реестра парка ' + street.cached
                         : ' · каталог точек парка недоступен')}
             </small>
-            {work && !calculating && !traces && <p role="alert">Расчёт недоступен. Проверь дорожный граф.</p>}
+            {data === undefined && work && !calculating && !traces && (
+                <p role="alert">Расчёт недоступен. Проверь дорожный граф.</p>
+            )}
             {legs && currentLine && route && !object && (
                 <>
                     <p className="trace-summary" role="status">
@@ -891,7 +903,7 @@ export function GeoMap({
                     {Object.values(traces).length}. Цвет соответствует номеру маршрута. Трассы требуют сверки.
                 </small>
             )}
-            {matched > 0 && !object && (
+            {data === undefined && matched > 0 && !object && (
                 <label className="candidate-check">
                     <input
                         type="checkbox"
@@ -925,28 +937,30 @@ export function GeoMap({
                 </div>
             )}
             {savePlatforms && route && currentLine && b.date && matched > 0 && (
-                <PlatformDraft
-                    key={JSON.stringify([route.line, route.edition, b.date, route.path])}
-                    context={{
-                        line: route.line,
-                        direction:
-                            '№' +
-                            currentLine.code +
-                            ' · вариант ' +
-                            currentLine.variant +
-                            ' · ' +
-                            stopNames.get(route.path[0]) +
-                            ' → ' +
-                            stopNames.get(route.path[route.path.length - 1]),
-                        date: b.date,
-                    }}
-                    path={route.path}
-                    names={stopNames}
-                    candidates={candidates}
-                    disabled={!interactive}
-                    zoom={(point) => recenter.current([point])}
-                    save={savePlatforms}
-                />
+                <div hidden={data !== undefined}>
+                    <PlatformDraft
+                        key={JSON.stringify([route.line, route.edition, b.date, route.path])}
+                        context={{
+                            line: route.line,
+                            direction:
+                                '№' +
+                                currentLine.code +
+                                ' · вариант ' +
+                                currentLine.variant +
+                                ' · ' +
+                                stopNames.get(route.path[0]) +
+                                ' → ' +
+                                stopNames.get(route.path[route.path.length - 1]),
+                            date: b.date,
+                        }}
+                        path={route.path}
+                        names={stopNames}
+                        candidates={candidates}
+                        disabled={!interactive}
+                        zoom={(point) => recenter.current([point])}
+                        save={savePlatforms}
+                    />
+                </div>
             )}
             {data === undefined && layer && (
                 <MapLookup

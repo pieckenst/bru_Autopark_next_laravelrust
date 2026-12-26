@@ -36,7 +36,7 @@ import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
 import { Routes, Schedules } from '../fleet/Network';
-import { Datasets } from '../fleet/Datasets';
+import { Datasets, type MapInspection } from '../fleet/Datasets';
 import { Ledger } from '../fleet/Ledger';
 import { Reports, History } from '../fleet/Reports';
 
@@ -575,12 +575,12 @@ function Console({ user }: { user: string }) {
                     }
                     datasets={
                         can(b, 'catalog')
-                            ? (map: import('react').ReactNode, layer?: 'stops' | 'routes' | 'matrix') => (
+                            ? (onPreview: (value?: MapInspection) => void, layer?: 'stops' | 'routes' | 'matrix') => (
                                   <Datasets
                                       key={context?.generation}
                                       b={b}
                                       open={open}
-                                      networkMap={map}
+                                      onPreview={onPreview}
                                       initialLayer={layer}
                                       importSignal={context?.signal}
                                   />
