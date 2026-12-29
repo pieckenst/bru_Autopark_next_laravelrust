@@ -1,5 +1,5 @@
 import { matches } from '../fleet/usePage';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useEffect, useState, useRef } from 'react';
 import {
     Activity,
@@ -21,14 +21,13 @@ import {
     Ticket,
     Wallet,
     Wrench,
-    ArrowRight,
     Users,
     Building2,
     Clock3,
     ShieldCheck,
     CircleUserRound,
 } from 'lucide-react';
-import { RustArtwork } from '../welcome/artwork';
+import { Login } from '../welcome/Login';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
 import { MogilevData } from '../fleet/Mogilev';
@@ -52,63 +51,6 @@ function Brand() {
             </span>
             Автопарк
         </strong>
-    );
-}
-function Login() {
-    const f = useForm({ email: '', password: '' });
-    return (
-        <main className="login">
-            <section>
-                <form
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        f.post('/login', { onFinish: () => f.reset('password') });
-                    }}
-                >
-                    <Brand />
-                    <div>
-                        <h1>Вход в систему</h1>
-                        <p>Управление пассажирскими перевозками</p>
-                    </div>
-                    <label>
-                        Электронная почта
-                        <input
-                            type="email"
-                            autoComplete="username"
-                            required
-                            value={f.data.email}
-                            onChange={(e) => f.setData('email', e.target.value)}
-                        />
-                    </label>
-                    <label>
-                        Пароль
-                        <input
-                            type="password"
-                            autoComplete="current-password"
-                            required
-                            value={f.data.password}
-                            onChange={(e) => f.setData('password', e.target.value)}
-                        />
-                    </label>
-                    {f.hasErrors && (
-                        <p className="alert" role="alert">
-                            Проверь почту и пароль.
-                        </p>
-                    )}
-                    <button className="primary" disabled={f.processing}>
-                        Войти <ArrowRight />
-                    </button>
-                </form>
-                <div className="cover" aria-hidden="true">
-                    <RustArtwork />
-                    <div className="route-line">
-                        <i /> Парк <span />
-                        <i /> Западная <span />
-                        <i /> Восточная
-                    </div>
-                </div>
-            </section>
-        </main>
     );
 }
 const pages = [
@@ -601,7 +543,7 @@ function Console({ user }: { user: string }) {
 export default function Welcome({ user }: { user: string | null }) {
     return (
         <>
-            <Head title="Автопарк" />
+            <Head title={user ? 'Автопарк' : 'Вход в систему · Автопарк'} />
             {user ? <Console user={user} /> : <Login />}
         </>
     );
