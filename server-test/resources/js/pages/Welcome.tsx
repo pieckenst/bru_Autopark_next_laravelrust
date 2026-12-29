@@ -1,10 +1,7 @@
-import { matches } from '../fleet/usePage';
 import { Head, router } from '@inertiajs/react';
 import { useEffect, useState, useRef } from 'react';
 import {
     Activity,
-    Search,
-    X,
     BusFront,
     CalendarDays,
     ChartNoAxesCombined,
@@ -30,6 +27,7 @@ import {
 import { Login } from '../welcome/Login';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
+import { SectionFinder } from '../fleet/SectionFinder';
 import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch, Planning } from '../fleet/Dispatch';
@@ -101,142 +99,6 @@ const sectionGroups = [
     ['Управление', ['Отчёты', 'Журнал', 'Пользователи', 'Мой профиль']],
 ] as const;
 
-function SectionFinder({
-    board,
-    navigate,
-    current,
-}: {
-    board: Board;
-    navigate: (index: number) => void;
-    current: number;
-}) {
-    const ref = useRef<HTMLDialogElement>(null);
-    const input = useRef<HTMLInputElement>(null);
-    const [query, search] = useState('');
-    const [expanded, expand] = useState<string>('');
-    function show(keyboard = false) {
-        if (document.querySelector('dialog[open]')) return;
-        search('');
-        expand(sectionGroups.find(([, items]) => items.some((title) => title === pages[current][0]))?.[0] ?? '');
-        const dialog = ref.current;
-        if (!dialog) return;
-        dialog.showModal();
-        dialog.scrollTop = 0;
-        if (keyboard || !window.matchMedia('(max-width: 760px)').matches) input.current?.focus();
-    }
-    useEffect(() => {
-        function shortcut(e: KeyboardEvent) {
-            if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK' && !document.querySelector('dialog[open]')) {
-                e.preventDefault();
-                show(true);
-            }
-        }
-        window.addEventListener('keydown', shortcut);
-        return () => window.removeEventListener('keydown', shortcut);
-    }, [current]);
-    const groups = sectionGroups
-        .map(([label, items]) => ({
-            label,
-            indices: items
-                .map((title) => pages.findIndex(([name]) => name === title))
-                .filter((i) => i >= 0 && visible(board, i) && matches(query, pages[i][0], label)),
-        }))
-        .filter((group) => group.indices.length);
-    function go(index: number) {
-        ref.current?.close();
-        navigate(index);
-    }
-    return (
-        <>
-            <button
-                className="section-trigger"
-                aria-haspopup="dialog"
-                aria-keyshortcuts="Control+k Meta+k"
-                onClick={() => show()}
-            >
-                <Search />
-                Разделы<kbd>Ctrl K</kbd>
-            </button>
-            <dialog
-                className="section-finder"
-                ref={ref}
-                aria-label="Разделы системы"
-                onClick={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    if (
-                        e.clientX < rect.left ||
-                        e.clientX > rect.right ||
-                        e.clientY < rect.top ||
-                        e.clientY > rect.bottom
-                    )
-                        e.currentTarget.close();
-                }}
-            >
-                <div className="row between">
-                    <h2>Разделы</h2>
-                    <button className="icon" aria-label="Закрыть" onClick={() => ref.current?.close()}>
-                        <X />
-                    </button>
-                </div>
-                <input
-                    ref={input}
-                    aria-label="Поиск раздела"
-                    placeholder="Поиск раздела"
-                    value={query}
-                    onChange={(e) => search(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' && groups.length) {
-                            e.preventDefault();
-                            go(groups[0].indices[0]);
-                        }
-                    }}
-                />
-                {groups.map(({ label, indices }) => {
-                    const open = !!query.trim() || expanded === label;
-                    return (
-                        <section key={label}>
-                            {query.trim() ? (
-                                <h3>{label}</h3>
-                            ) : (
-                                <h3>
-                                    <button
-                                        type="button"
-                                        className="section-toggle"
-                                        aria-expanded={open}
-                                        aria-controls={'group-' + indices[0]}
-                                        onClick={() => expand(open ? '' : label)}
-                                    >
-                                        {label}
-                                        <ChevronDown />
-                                    </button>
-                                </h3>
-                            )}
-                            <div id={'group-' + indices[0]} className="menu-reveal" inert={!open}>
-                                <div>
-                                    {indices.map((i) => {
-                                        const [name, Icon] = pages[i];
-                                        return (
-                                            <button
-                                                key={i}
-                                                aria-current={current === i ? 'page' : undefined}
-                                                onClick={() => go(i)}
-                                            >
-                                                <Icon />
-                                                {name}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        </section>
-                    );
-                })}
-                {!groups.length && <p role="status">Нет доступных разделов по запросу.</p>}
-            </dialog>
-        </>
-    );
-}
 function Console({ user }: { user: string }) {
     const [page, setPage] = useState(0),
         [list, setList] = useState<Shift[]>([]),
@@ -280,7 +142,7 @@ function Console({ user }: { user: string }) {
             const shifts = await request<Shift[]>(api, undefined, controller.signal);
             if (generation.current !== n) return;
             setList(shifts);
-            const current = id ?? (mode === 'login' && depotsFor(shifts).length === 1 ? shifts[0].id : undefined);
+            const current = id;
             if (current != null && !shifts.some((s) => s.id === current))
                 throw Error('Смена недоступна. Выбери автопарк заново.');
             const next = current
@@ -392,13 +254,26 @@ function Console({ user }: { user: string }) {
             />
         );
     }
+    const finderGroups = sectionGroups
+        .map(([label, titles]) => ({
+            label,
+            items: titles
+                .map((title) => pages.findIndex(([name]) => name === title))
+                .filter((index) => index >= 0 && visible(b, index))
+                .map((index) => ({
+                    index,
+                    title: pages[index][0],
+                    icon: pages[index][1],
+                })),
+        }))
+        .filter((group) => group.items.length);
     const [heading, , Panel] = pages[page];
     return (
         <div className="shell">
             <aside>
                 <div className="navigation-tools">
                     <Brand />
-                    <SectionFinder board={b} navigate={navigate} current={page} />
+                    <SectionFinder groups={finderGroups} navigate={navigate} current={page} />
                 </div>
                 <nav aria-label="Основные разделы">
                     {pages.map(

@@ -1481,6 +1481,15 @@ dialog {
 .depot-picker p {
     margin-bottom: 0;
 }
+.depot-loading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--soft);
+}
+.depot-picker .form-actions {
+    justify-content: flex-end;
+}
 .depot-picker legend {
     color: var(--soft);
     font-size: 13px;

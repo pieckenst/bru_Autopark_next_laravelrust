@@ -61,6 +61,10 @@ describe('Выбор автопарка', () => {
         const one = renderToStaticMarkup(<DepotPicker {...props} depots={[first]} />);
         expect(one).not.toContain('Создать автопарк');
         expect(one).not.toContain('Могилёв');
+        expect(one).toContain('Выбор автопарка');
+        expect(one).toContain('Автопарк №1');
+        const loading = renderToStaticMarkup(<DepotPicker {...props} depots={[first]} loading />);
+        expect(loading).toContain('Загружаем доступные автопарки');
     });
 });
 
