@@ -1,17 +1,13 @@
-import { usePage, matches, RegistrySearch } from '../usePage';
+import { usePage, matches, RegistrySearch } from '../../components/Registry';
 import { ParkAccess } from './ParkAccess';
 import { Secondary } from './Lifecycle';
 import { useState } from 'react';
 import { KeyRound, Plus, LockKeyhole, LockKeyholeOpen, ShieldCheck } from 'lucide-react';
-import { type Tools, type Shift, type Field, type Option, check, date, field, pick, roles, stamp } from '../model';
-import { Events, Grid, Status, Tabs, choices, day, leaveFields, email, office, optional, person } from './shared';
+import { type Tools, type Shift, type Option, check, date, field, pick, roles, stamp } from '../model';
+import { Grid, Status, Tabs } from '../../components/Controls';
+import { Events, choices, day, email, office, optional, person } from './shared';
 import type { Account } from './types';
-import { RecordCard } from './Personnel';
-
-const passwords: Field[] = [
-    { name: 'password', label: 'Новый пароль · от 10 символов', kind: 'password' },
-    { name: 'confirm', label: 'Повтор пароля', kind: 'password' },
-];
+import { passwordFields } from './accountFields';
 export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] }) {
     const parks = depots.filter((d) => d.role === 'admin' && d.depot_id !== b.depot_id);
     const [selectedUser, selectUser] = useState<number>();
@@ -41,7 +37,7 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
         open(
             'Новый пользователь',
             { type: 'user_create' },
-            [field('name', 'Отображаемое имя'), email(), linked(), chooseRole(), ...passwords],
+            [field('name', 'Отображаемое имя'), email(), linked(), chooseRole(), ...passwordFields],
             'Личное дело открывает самообслуживание. Вход доступен только в период работы в парке.',
         );
     const active = o.users.filter((x) => x.effective !== null);
@@ -227,7 +223,7 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                                                     open(
                                                         'Сброс пароля · ' + u.name,
                                                         { type: 'user_reset', target },
-                                                        passwords,
+                                                        passwordFields,
                                                         'Активные сеансы будут завершены.',
                                                     )
                                                 }
@@ -427,51 +423,6 @@ export function Accounts({ b, open, depots = [] }: Tools & { depots?: Shift[] })
                 </section>
             )}
             {tab === 'Аудит' && <Events b={b} security />}
-        </>
-    );
-}
-export function Profile({ b, open }: Tools) {
-    const o = b.office,
-        me = o.people.find((e) => e.id === o.self);
-    return (
-        <>
-            <div className="row between heading">
-                <h1>Мой профиль</h1>
-                <button
-                    onClick={() =>
-                        open('Изменение пароля', { type: 'password' }, [
-                            { name: 'current_password', kind: 'password', label: 'Текущий пароль' },
-                            ...passwords,
-                        ])
-                    }
-                >
-                    <KeyRound />
-                    Сменить пароль
-                </button>
-            </div>
-            <div className="row">
-                <span className="badge green">{roles[b.role]}</span>
-                <span>{b.depot}</span>
-                {me && (
-                    <button
-                        className="primary"
-                        onClick={() => open('Моё заявление', office('leave', { employee: me.id }), leaveFields(b))}
-                    >
-                        Подать заявление
-                    </button>
-                )}
-            </div>
-            {me ? (
-                <RecordCard b={b} open={open} e={me} readonly />
-            ) : (
-                <section className="panel">
-                    <h2>Связь с сотрудником</h2>
-                    <p>
-                        Для доступа к документам, табелю и заявлениям администратор может привязать учётную запись к
-                        личному делу.
-                    </p>
-                </section>
-            )}
         </>
     );
 }

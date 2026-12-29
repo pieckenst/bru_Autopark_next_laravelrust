@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { type Tools, can, date, field, money, num, pick, stamp } from './model';
-import { day, Grid, hours, Register, Tabs } from './office/shared';
+import { Grid, Tabs } from '../components/Controls';
+import { Register } from '../components/RegistryReport';
+import { day, hours } from './office/shared';
 
 type Entry = { day: string; minutes: number; kind: string; rate: number; amount: number };
 type Sheet = {

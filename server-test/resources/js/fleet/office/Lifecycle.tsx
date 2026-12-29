@@ -1,6 +1,8 @@
 import { Plus } from 'lucide-react';
 import { type Tools, type Field, date, field, num, pick, roles } from '../model';
-import { Grid, Register, recordValue, choices, day, kinds, office, optional, staff, person } from './shared';
+import { Grid } from '../../components/Controls';
+import { Register } from '../../components/RegistryReport';
+import { recordValue, choices, day, kinds, office, optional, staff, person } from './shared';
 import type { Account } from './types';
 type Detail = Tools & { employee: number; readonly: boolean };
 

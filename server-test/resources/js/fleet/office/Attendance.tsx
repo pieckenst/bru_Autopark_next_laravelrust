@@ -2,23 +2,9 @@ import { Duties } from './Duties';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, at, can, check, clock, date, field, money, num, pick, stamp } from '../model';
-import {
-    Grid,
-    Register,
-    Search,
-    Status,
-    Tabs,
-    choices,
-    day,
-    decisions,
-    hours,
-    office,
-    optional,
-    person,
-    reasons,
-    staff,
-    leaveFields,
-} from './shared';
+import { choices, day, decisions, hours, office, optional, person, reasons, staff, leaveFields } from './shared';
+import { Grid, Search, Status, Tabs } from '../../components/Controls';
+import { Register } from '../../components/RegistryReport';
 export function Attendance({ b, open }: Tools) {
     const o = b.office;
     const control = can(b, 'control'),

@@ -16,8 +16,9 @@ import {
     request,
     stamp,
 } from './model';
-import { choices, day, Grid, optional, Search, Tabs } from './office/shared';
-import { download } from './Reports';
+import { Grid, Search, Tabs } from '../components/Controls';
+import { choices, day, optional } from './office/shared';
+import { download } from '../components/csv';
 
 export const states: Record<string, string> = {
     active: 'В эксплуатации',

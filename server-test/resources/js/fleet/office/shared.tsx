@@ -1,10 +1,6 @@
-import { flushSync } from 'react-dom';
-import { RegistryBar, RegistrySearch, matches, usePage } from '../usePage';
 import { Audit } from '../Audit';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Download, Printer } from 'lucide-react';
-import { api, request, pick, type Field, type Option, field, type Board, date, stamp } from '../model';
-import { download } from '../Reports';
+import { useEffect, useState } from 'react';
+import { api, request, pick, type Field, type Option, field, type Board, stamp } from '../model';
 export const office = (action: string, data: Record<string, unknown> = {}) => ({ type: 'office', action, ...data });
 export const optional = (f: Field): Field => ({ ...f, optional: true });
 export const day = (name: string, label: string, value?: string): Field => ({ name, label, kind: 'date', value });
@@ -155,113 +151,6 @@ export function recordValue(record: import('./types').Origin, value: string) {
     return value + ' · ' + originLabel(record);
 }
 
-export function Tabs({ items, selected, change }: { items: string[]; selected: string; change: (n: string) => void }) {
-    return (
-        <div className="subtabs no-print">
-            {items.map((x) => (
-                <button key={x} aria-pressed={x === selected} onClick={() => change(x)}>
-                    {x}
-                </button>
-            ))}
-        </div>
-    );
-}
-export function Status({ issue, ok = 'Допущен' }: { issue: string | null; ok?: string }) {
-    return <span className={issue ? 'badge warn' : 'badge green'}>{issue ?? ok}</span>;
-}
-export function Grid({
-    head,
-    rows,
-    empty = 'Записей пока нет.',
-}: {
-    head: string[];
-    rows: ReactNode[][];
-    empty?: string;
-}) {
-    if (!rows.length) return <p>{empty}</p>;
-    return (
-        <div className="scroll">
-            <table>
-                <thead>
-                    <tr>
-                        {head.map((h) => (
-                            <th key={h}>{h}</th>
-                        ))}
-                    </tr>
-                </thead>
-                <tbody>
-                    {rows.map((r, i) => (
-                        <tr key={i}>
-                            {r.map((v, j) => (
-                                <td key={head[j]} data-label={head[j]}>
-                                    {v}
-                                </td>
-                            ))}
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-        </div>
-    );
-}
-export function Search({ label = 'Поиск', value, set }: { label?: string; value: string; set: (s: string) => void }) {
-    return <RegistrySearch label={label} value={value} set={set} />;
-}
-export function Register({
-    b,
-    title,
-    head,
-    rows,
-    note,
-}: {
-    b: Board;
-    title: string;
-    head: string[];
-    rows: (string | number)[][];
-    note?: string;
-}) {
-    const [search, setSearch] = useState('');
-    const filtered = rows.filter((r) => matches(search, ...r));
-    const page = usePage(filtered, JSON.stringify([title, search]));
-    const [printing, setPrinting] = useState(false);
-    useEffect(() => {
-        const before = () => flushSync(() => setPrinting(true));
-        const after = () => setPrinting(false);
-        window.addEventListener('beforeprint', before);
-        window.addEventListener('afterprint', after);
-        return () => {
-            window.removeEventListener('beforeprint', before);
-            window.removeEventListener('afterprint', after);
-        };
-    }, []);
-    const meta = b.depot + ' · ' + date(b.date) + ' · ' + filtered.length + ' строк';
-    return (
-        <section className="panel report">
-            <div className="row between">
-                <div>
-                    <h2>{title}</h2>
-                    <small>{meta}</small>
-                </div>
-            </div>
-            <RegistryBar label="Поиск" query={search} search={setSearch} pager={page.navigation}>
-                <button
-                    onClick={() =>
-                        download([[title, meta], head, ...filtered, ...(note ? [[note]] : [])], title + '-' + b.date)
-                    }
-                >
-                    <Download />
-                    CSV
-                </button>
-                <button onClick={() => window.print()}>
-                    <Printer />
-                    Печать / PDF
-                </button>
-            </RegistryBar>
-            <Grid head={head} rows={printing ? filtered : page.rows} />
-            {note && <p>{note}</p>}
-        </section>
-    );
-}
 export function leaveFields(b: Board): Field[] {
     return [
         pick('kind', 'Вид отсутствия', choices(reasons)),

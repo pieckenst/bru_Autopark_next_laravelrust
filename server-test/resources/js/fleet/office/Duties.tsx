@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, at, can, clock, date, num, pick, field } from '../model';
-import { Grid, Search, Status, choices, day, hours, office, optional, person, staff } from './shared';
+import { Grid, Search, Status } from '../../components/Controls';
+import { choices, day, hours, office, optional, person, staff } from './shared';
 import type { Office } from './types';
 
 export function Duties({ b, open, employee }: Tools & { employee?: number }) {

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, type Field, type Option, check, field, money, num, pick } from '../model';
-import { Grid, Register, Tabs, choices, dept, kinds, office, optional } from './shared';
+import { Grid, Tabs } from '../../components/Controls';
+import { Register } from '../../components/RegistryReport';
+import { choices, dept, kinds, office, optional } from './shared';
 import type { Department, Position } from './types';
 const specialties: Record<string, string> = {
     driver: 'Вождение',

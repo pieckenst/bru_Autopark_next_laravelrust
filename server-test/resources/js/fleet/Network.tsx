@@ -1,5 +1,5 @@
 import type { MapInspection } from './Datasets';
-import { usePage, matches, RegistryBar, RegistrySearch } from './usePage';
+import { usePage, matches, RegistryBar, RegistrySearch } from '../components/Registry';
 import { sourceFields, sourceLabel } from './Geography';
 import { distanceLabel, estimatedLines } from './mileage';
 import { Imports, Editions, TripPath, stopForm } from './RouteData';

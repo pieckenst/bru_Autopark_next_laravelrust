@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, X, type LucideIcon } from 'lucide-react';
-import { matches } from './usePage';
+import { matches } from './Registry';
 
 type FinderItem = {
     index: number;

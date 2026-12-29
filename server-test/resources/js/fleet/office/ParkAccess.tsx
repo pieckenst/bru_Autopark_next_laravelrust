@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { pick, request, roles, type Shift, type Tools } from '../model';
-import { usePage, RegistrySearch, matches } from '../usePage';
+import { usePage, RegistrySearch, matches } from '../../components/Registry';
 import { choices } from './shared';
 
 type Member = {

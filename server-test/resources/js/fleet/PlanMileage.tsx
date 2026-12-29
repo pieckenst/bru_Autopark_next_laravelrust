@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { clock } from './model';
 import { sourceLabel } from './Geography';
-import { Grid, Search } from './office/shared';
-import { usePage } from './usePage';
-import { download } from './Reports';
+import { Grid, Search } from '../components/Controls';
+import { usePage } from '../components/Registry';
+import { download } from '../components/csv';
 import { sourceSummary, type Reference } from './datasetFiles';
 import { coverageNote, timeSource, durationLabel, distanceLabel, sumMileage, type PlanRow } from './mileage';
 

@@ -1,7 +1,7 @@
 import { nameKey, validGraph, type BusGraph } from './routeTrace';
 import { useMemo, useState } from 'react';
 import { coordinate } from './datasetFiles';
-import { RegistrySearch, usePage } from './usePage';
+import { RegistrySearch, usePage } from '../components/Registry';
 
 export type XY = [number, number];
 type Place = {

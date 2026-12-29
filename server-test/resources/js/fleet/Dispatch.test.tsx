@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vite-plus/test';
-import { Dispatch, Planning, serviceChanges } from './Dispatch';
+import { Dispatch } from './Dispatch';
+import { Planning, serviceChanges } from './Planning';
 import { report } from './Reports';
 import { PlanMileage, mileageRows } from './PlanMileage';
 import type { Board, Trip } from './model';

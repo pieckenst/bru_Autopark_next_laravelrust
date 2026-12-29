@@ -13,7 +13,7 @@ import {
     type Manifest,
 } from './datasetFiles';
 import { RouteShape, type Shape } from './Geography';
-import { usePage } from './usePage';
+import { usePage } from '../components/Registry';
 
 const states = {
     loaded: 'Загружен',

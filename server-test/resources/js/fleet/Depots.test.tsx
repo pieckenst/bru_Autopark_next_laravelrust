@@ -1,5 +1,5 @@
 import { accessLabel } from './office/ParkAccess';
-import { matches, RegistrySearch } from './usePage';
+import { matches, RegistrySearch } from '../components/Registry';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { MogilevData } from './Mogilev';

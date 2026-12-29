@@ -18,7 +18,8 @@ import {
     stop,
     weekdaysLabel,
 } from './model';
-import { day, Grid, optional, Search } from './office/shared';
+import { Grid, Search } from '../components/Controls';
+import { day, optional } from './office/shared';
 
 type Point = { stop: number; arrival: number; departure: number; meters: number };
 type Edition = {

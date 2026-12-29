@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { type Tools, type Board, type Crew, type Option, date, stamp, field, money, num, pick, can } from './model';
-import { usePage } from './usePage';
-import { Grid, Register, Search, Status, day, optional } from './office/shared';
+import { usePage } from '../components/Registry';
+import { Grid, Search, Status } from '../components/Controls';
+import { Register } from '../components/RegistryReport';
+import { day, optional } from './office/shared';
 
 export function Substitute({ b, open, crew }: Tools & { crew: Crew }) {
     const drivers: Option[] = b.drivers

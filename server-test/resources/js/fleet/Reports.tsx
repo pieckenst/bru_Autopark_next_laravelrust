@@ -1,27 +1,11 @@
-import { RegistryBar, matches, usePage } from './usePage';
 import { sourceLabel } from './Geography';
 import { coverageNote, timeSource, estimatedService, mileage, sumMileage } from './mileage';
-import { Audit } from './Audit';
 import { useState } from 'react';
 import { sourceSummary } from './datasetFiles';
 import { Download, Printer } from 'lucide-react';
-import { type Tools, can, channels, bus, date, stamp, stop, clock, money, status, line } from './model';
-type Cell = string | number;
-const displayCell = (v: Cell) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
-export function download(rows: Cell[][], name: string) {
-    const escape = (v: Cell) => {
-        const text = displayCell(v);
-        const safe = typeof v === 'string' && /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
-        return '"' + safe.replaceAll('"', '""') + '"';
-    };
-    const body = rows.map((r) => r.map(escape).join(';')).join('\r\n');
-    const url = URL.createObjectURL(new Blob(['\uFEFF', body], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name + '.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+import { type Tools, can, channels, bus, date, stop, clock, money, status, line } from './model';
+import { displayCell, download, type CsvCell } from '../components/csv';
+type Cell = CsvCell;
 type Report = { title: string; headers: string[]; rows: Cell[][]; totals: Cell[]; note: string };
 export function report(b: Tools['b'], mode: string, filter: number): Report {
     const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
@@ -384,96 +368,6 @@ export function Reports({ b }: Tools) {
                     </table>
                 </div>
                 <p>{note}</p>
-            </section>
-        </>
-    );
-}
-const actions: Record<string, string> = {
-    dataset: 'Версии геоданных',
-    vehicle: 'Карточка автобуса',
-    populate_mogilev: 'Заполнение парка Могилёва',
-    network: 'Маршрутная сеть',
-    ledger: 'Расчёты и снабжение',
-    service_plan: 'Регламент ТО',
-    service_start: 'Плановое ТО',
-    technician: 'Механик',
-    substitute: 'Замена водителя',
-    tariff: 'Тариф',
-    tariff_active: 'Доступность тарифа',
-    reorder: 'Нормы запаса',
-    calculate: 'Расчёт',
-    approve: 'Утверждение плана',
-    pin: 'Фиксация экипажа',
-    event: 'Событие рейса',
-    availability: 'Готовность экипажа',
-    defect: 'Запрет выпуска',
-    order: 'Ремонтный наряд',
-    finish: 'Завершение работ',
-    inspect: 'Повторный допуск',
-    movement: 'Движение на складе',
-    part: 'Запчасть',
-    bay: 'Ремонтный пост',
-    meter: 'Ведомость топлива',
-    reopen_fuel: 'Уточнение остатков',
-    fuel: 'Заправка',
-    sell: 'Продажа',
-    refund: 'Возврат',
-    bus: 'Автобус',
-    driver: 'Водитель',
-    stop: 'Остановка',
-    transfer: 'Подача',
-    depot_run: 'Выезд и возврат в депо',
-    line: 'Маршрут',
-    crew: 'Экипаж',
-    trip: 'Рейс',
-    shift: 'Смена',
-    timetable_template: 'Шаблон расписания',
-    timetable_series: 'Интервальный ряд',
-    timetable_active: 'Действие шаблона',
-    timetable_exception: 'Календарное исключение',
-    timetable_generate: 'Формирование расписания',
-};
-export function History({ b }: Tools) {
-    const [query, filter] = useState(''),
-        [action, set] = useState('');
-    const items = b.history.filter(
-        (x) =>
-            (!action || x.action === action) &&
-            matches(query, x.name, actions[x.action] ?? x.action, stamp(x.created_at), JSON.stringify(x.payload)),
-    );
-    const page = usePage(items, JSON.stringify([query, action]), 20);
-    return (
-        <>
-            <h1>Журнал операций</h1>
-            <p>Последние 100 операций смены · найдено {items.length}</p>
-            <RegistryBar label="Поиск по журналу" query={query} search={filter} pager={page.navigation}>
-                <select aria-label="Вид операции" value={action} onChange={(e) => set(e.target.value)}>
-                    <option value="">Все действия</option>
-                    {Array.from(new Set(b.history.map((x) => x.action))).map((a) => (
-                        <option key={a} value={a}>
-                            {actions[a] ?? a}
-                        </option>
-                    ))}
-                </select>
-            </RegistryBar>
-            <section className="panel">
-                {!items.length && <p>{b.history.length ? 'По заданным условиям записей нет.' : 'Записей пока нет.'}</p>}
-                {page.rows.map((x) => (
-                    <details key={x.id}>
-                        <summary>
-                            <b>{actions[x.action] ?? x.action}</b> · {x.name} · {stamp(x.created_at)}
-                        </summary>
-                        {x.payload ? (
-                            <>
-                                <Audit b={b} data={x.payload} />
-                                <small>Результат</small>
-                                <Audit b={b} data={x.result} />
-                            </>
-                        ) : (
-                            <p>Подробности ограничены правами доступа.</p>
-                        )}
-                    </details>
-                ))}
             </section>
         </>
     );

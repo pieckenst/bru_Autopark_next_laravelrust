@@ -27,18 +27,21 @@ import {
 import { Login } from '../welcome/Login';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
-import { SectionFinder } from '../fleet/SectionFinder';
+import { SectionFinder } from '../components/SectionFinder';
 import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
-import { Dispatch, Planning } from '../fleet/Dispatch';
+import { Dispatch } from '../fleet/Dispatch';
+import { Planning } from '../fleet/Planning';
 import { Workshop, Stock, Catalog, Sales } from '../fleet/Operations';
 import { routeAccessKey, Routes, Schedules } from '../fleet/Network';
 import { Datasets, type MapInspection } from '../fleet/Datasets';
 import { Ledger } from '../fleet/Ledger';
-import { Reports, History } from '../fleet/Reports';
+import { Reports } from '../fleet/Reports';
+import { History } from '../fleet/History';
 
 import { Personnel } from '../fleet/office/Personnel';
-import { Accounts, Profile } from '../fleet/office/Accounts';
+import { Accounts } from '../fleet/office/Accounts';
+import { Profile } from '../fleet/office/Profile';
 import { Structure } from '../fleet/office/Structure';
 import { Attendance } from '../fleet/office/Attendance';
 function Brand() {

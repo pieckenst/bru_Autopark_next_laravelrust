@@ -1,4 +1,4 @@
-import { matches, RegistryBar, usePage } from './usePage';
+import { matches, RegistryBar, usePage } from '../components/Registry';
 import { useState } from 'react';
 import { Plus, CalendarDays } from 'lucide-react';
 import {
