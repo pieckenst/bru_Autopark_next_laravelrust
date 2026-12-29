@@ -88,7 +88,7 @@ button > * {
     text-wrap: pretty;
 }
 .responsive-button-icon {
-    display: none;
+    display: inline-flex;
     flex: 0 0 auto;
 }
 .responsive-button--auto-compact {
@@ -292,6 +292,11 @@ h2 small {
 }
 .auth-topbar {
     min-height: 42px;
+    padding: 8px 12px;
+    border: 1px solid var(--auth-border);
+    border-radius: 14px;
+    background: var(--auth-panel);
+    box-shadow: 0 8px 24px #0003;
     animation: auth-fade-in 450ms ease-out both;
 }
 .auth-topbar-brand {
@@ -796,7 +801,7 @@ nav button[aria-current] {
     flex-direction: column;
     gap: 22px;
 }
-header {
+.shell main > header {
     position: sticky;
     top: 0;
     z-index: 20;
@@ -815,8 +820,8 @@ header {
     gap: 14px;
     font-size: 13px;
 }
-header .row > span,
-header .row > svg {
+.shell main > header .row > span,
+.shell main > header .row > svg {
     color: var(--soft);
 }
 .date,
@@ -1042,6 +1047,10 @@ td {
     padding: 14px 14px 14px 0;
     line-height: 1.55;
     border-bottom: 1px solid var(--border);
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
+    text-wrap: pretty;
 }
 th {
     font-size: 12px;
@@ -1173,7 +1182,7 @@ dialog p {
     .mobile {
         display: inline-flex;
     }
-    header {
+    .shell main > header {
         margin: 0;
         min-height: 64px;
     }
@@ -1192,11 +1201,11 @@ dialog p {
     aside .brand {
         margin: 0;
     }
-    header {
+    .shell main > header {
         padding: 13px 0;
         gap: 8px;
     }
-    header .row {
+    .shell main > header .row {
         gap: 6px;
     }
     .heading {
@@ -1258,7 +1267,7 @@ dialog p {
         padding: 0;
     }
     aside,
-    header,
+    .shell main > header,
     .no-print,
     .toast {
         display: none !important;
@@ -1303,10 +1312,13 @@ nav button {
     }
     td[data-label] {
         display: block;
+        min-width: 0;
         padding: 0;
         border: 0;
         white-space: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
+        word-break: normal;
+        hyphens: auto;
     }
     td[data-label]::before {
         display: block;
@@ -1333,13 +1345,15 @@ nav button {
         min-width: 0;
     }
 }
-.report td {
+.report :is(th, td) {
     white-space: normal;
-    overflow-wrap: anywhere;
-    min-width: 62px;
+    min-width: 4.5rem;
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
 }
 @media print {
-    .report td {
+    .report :is(th, td) {
         min-width: 0;
     }
 }
@@ -1348,7 +1362,8 @@ nav button {
         margin-top: 27px;
         overflow-y: auto;
         gap: 3px;
-        padding-bottom: 15px;
+        padding: 0 12px 15px 0;
+        scrollbar-gutter: stable;
     }
     nav button {
         padding: 10px 12px;
@@ -2204,7 +2219,9 @@ dialog .form-actions button {
         table-layout: fixed;
     }
     .directions td {
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
+        word-break: normal;
+        hyphens: auto;
         white-space: normal;
     }
 }
@@ -2438,6 +2455,27 @@ dialog form[aria-busy='true'] button.primary {
     .toast {
         animation: show-surface 180ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
     }
+    .login,
+    .depot-picker,
+    .shell {
+        animation: route-enter 240ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+    }
+    .shell main > header,
+    .shell > aside .identity {
+        transition:
+            transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1),
+            opacity 160ms ease-out;
+    }
+    @keyframes route-enter {
+        from {
+            opacity: 0;
+            translate: 0 7px;
+        }
+        to {
+            opacity: 1;
+            translate: 0 0;
+        }
+    }
     .work-progress-spinner {
         animation: work-spin 850ms linear infinite;
     }
@@ -2508,6 +2546,16 @@ dialog form[aria-busy='true'] button.primary {
     .shell header > .row:first-child {
         width: 100%;
     }
+}
+.shell.controls-hidden main > header {
+    transform: translateY(calc(-100% - 8px));
+    opacity: 0;
+    pointer-events: none;
+}
+.shell.controls-hidden > aside .identity {
+    transform: translateY(12px);
+    opacity: 0;
+    pointer-events: none;
 }
 
 .coverage-changes > summary {

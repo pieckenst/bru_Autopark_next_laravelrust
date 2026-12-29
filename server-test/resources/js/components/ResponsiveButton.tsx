@@ -75,13 +75,17 @@ export function ResponsiveButton({
             const visibleTrailingCount = trailingElements.filter(
                 (child) => getComputedStyle(child).display !== 'none',
             ).length;
+            const iconElement = iconRef.current;
+            const iconVisible = iconElement !== null && getComputedStyle(iconElement).display !== 'none';
+            const iconWidth = iconVisible ? iconElement.getBoundingClientRect().width : 0;
             const gap = Number.parseFloat(buttonStyle.columnGap) || Number.parseFloat(buttonStyle.gap) || 0;
             const availableWidth =
                 button.clientWidth -
                 (Number.parseFloat(buttonStyle.paddingLeft) || 0) -
                 (Number.parseFloat(buttonStyle.paddingRight) || 0) -
                 trailingWidth -
-                gap * visibleTrailingCount;
+                iconWidth -
+                gap * (visibleTrailingCount + Number(iconVisible));
             const needsIcon = probe.getBoundingClientRect().width > availableWidth + 0.5;
 
             if (wasCompact) button.classList.add('responsive-button--auto-compact');
@@ -110,11 +114,11 @@ export function ResponsiveButton({
 
     return (
         <button {...buttonProps} ref={buttonRef} type={type} className={classes} aria-label={label} title={label}>
-            <span className="responsive-button-label" ref={labelRef}>
-                {label}
-            </span>
             <span className="responsive-button-icon" aria-hidden="true" ref={iconRef}>
                 {icon}
+            </span>
+            <span className="responsive-button-label" ref={labelRef}>
+                {label}
             </span>
             {trailing}
         </button>

@@ -7,6 +7,7 @@ import { type Tools, can, channels, bus, date, stop, clock, money, status, line 
 import { displayCell, download, type CsvCell } from '../components/csv';
 type Cell = CsvCell;
 type Report = { title: string; headers: string[]; rows: Cell[][]; totals: Cell[]; note: string };
+const headerLabel = (label: string) => label.replace(/, (м|л|мин|BYN)$/, ',\u00a0$1');
 export function report(b: Tools['b'], mode: string, filter: number): Report {
     const trips = b.trips.filter((t) => !filter || t.crew_id === filter);
     const sum = (values: number[]) => values.reduce((a, n) => a + n, 0);
@@ -345,7 +346,7 @@ export function Reports({ b }: Tools) {
                         <thead>
                             <tr>
                                 {headers.map((v) => (
-                                    <th key={v}>{v}</th>
+                                    <th key={v}>{headerLabel(v)}</th>
                                 ))}
                             </tr>
                         </thead>

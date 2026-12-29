@@ -14,6 +14,9 @@ describe('ResponsiveButton', () => {
         expect(html).toContain('title="Продолжить вход"');
         expect(html).toContain('class="responsive-button-label">Продолжить вход</span>');
         expect(html).toContain('class="responsive-button-icon" aria-hidden="true"><svg');
+        expect(html.indexOf('class="responsive-button-icon"')).toBeLessThan(
+            html.indexOf('class="responsive-button-label"'),
+        );
         expect(html).toContain('type="submit"');
     });
 

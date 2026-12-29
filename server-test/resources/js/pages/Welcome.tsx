@@ -29,6 +29,7 @@ import { type Board, type Command, type Open, type Shift, api, request, can, dat
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
 import { SectionFinder } from '../components/SectionFinder';
 import { ResponsiveButton } from '../components/ResponsiveButton';
+import { useAutoHideControls } from '../components/useAutoHideControls';
 import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch } from '../fleet/Dispatch';
@@ -112,10 +113,12 @@ function Console({ user }: { user: string }) {
         [loading, setLoading] = useState(true),
         [error, setError] = useState(''),
         [notice, setNotice] = useState('');
+    const { hidden: controlsHidden, reveal: revealControls } = useAutoHideControls();
     const generation = useRef(0);
     const shiftsByPark = useRef(new Map<number, number>());
     const reads = useRef<AbortController | null>(null);
     function navigate(index: number) {
+        revealControls();
         setPage(index);
         window.scrollTo({ top: 0 });
         requestAnimationFrame(() => document.querySelector<HTMLElement>('.shell main')?.focus({ preventScroll: true }));
@@ -273,7 +276,7 @@ function Console({ user }: { user: string }) {
         .filter((group) => group.items.length);
     const [heading, , Panel] = pages[page];
     return (
-        <div className="shell">
+        <div className={`shell${controlsHidden ? ' controls-hidden' : ''}`}>
             <aside>
                 <div className="navigation-tools">
                     <Brand />
@@ -300,7 +303,7 @@ function Console({ user }: { user: string }) {
                             ),
                     )}
                 </nav>
-                <div className="identity">
+                <div className="identity" aria-hidden={controlsHidden} inert={controlsHidden}>
                     <div>
                         <strong>{user}</strong>
                         <small>{roles[b.role]}</small>
@@ -311,7 +314,7 @@ function Console({ user }: { user: string }) {
                 </div>
             </aside>
             <main tabIndex={-1} aria-busy={loading}>
-                <header>
+                <header aria-hidden={controlsHidden} inert={controlsHidden}>
                     <div className="row">
                         <button
                             className="depot-switch"
