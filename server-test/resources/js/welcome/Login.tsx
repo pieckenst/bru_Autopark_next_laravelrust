@@ -11,6 +11,7 @@ import {
     LockKeyhole,
     Mail,
 } from 'lucide-react';
+import { ResponsiveButton } from '../components/ResponsiveButton';
 
 function ProductMark() {
     return (
@@ -191,10 +192,13 @@ export function Login() {
                                         }}
                                         inputRef={emailInput}
                                     />
-                                    <button className="primary auth-submit" type="submit">
-                                        Продолжить
-                                        <ArrowRight aria-hidden="true" />
-                                    </button>
+                                    <ResponsiveButton
+                                        className="primary auth-submit"
+                                        type="submit"
+                                        label="Продолжить"
+                                        icon={<ArrowRight />}
+                                        compactAtNarrow
+                                    />
                                     <p className="auth-agreement">
                                         Используйте учётную запись, предоставленную администратором системы.
                                     </p>
@@ -246,21 +250,17 @@ export function Login() {
                                             </button>
                                         }
                                     />
-                                    <button
+                                    <ResponsiveButton
                                         className="primary auth-submit"
                                         type="submit"
                                         disabled={form.processing}
                                         aria-busy={form.processing}
-                                    >
-                                        {form.processing ? (
-                                            <LoaderCircle className="auth-spinner" aria-hidden="true" />
-                                        ) : (
-                                            <>
-                                                Войти
-                                                <ArrowRight aria-hidden="true" />
-                                            </>
-                                        )}
-                                    </button>
+                                        label={form.processing ? 'Выполняется вход' : 'Войти'}
+                                        icon={
+                                            form.processing ? <LoaderCircle className="auth-spinner" /> : <ArrowRight />
+                                        }
+                                        compactAtNarrow
+                                    />
                                     <p className="auth-agreement">Используйте пароль от рабочей учётной записи.</p>
                                 </form>
                             )}
@@ -268,15 +268,14 @@ export function Login() {
                     )}
 
                     <div className="auth-help">
-                        <button
+                        <ResponsiveButton
                             className="auth-help-toggle"
-                            type="button"
+                            label={helpOpen ? 'Скрыть информацию' : 'Нужна помощь со входом?'}
+                            icon={<CircleHelp />}
+                            compactAtNarrow
                             aria-expanded={helpOpen}
                             onClick={() => setHelpOpen((open) => !open)}
-                        >
-                            <CircleHelp aria-hidden="true" />
-                            {helpOpen ? 'Скрыть информацию' : 'Нужна помощь со входом?'}
-                        </button>
+                        />
                         {helpOpen && (
                             <p className="auth-help-panel" role="status">
                                 Обратитесь к администратору доступа вашего автопарка, чтобы проверить учётную запись.

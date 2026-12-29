@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, X, type LucideIcon } from 'lucide-react';
+import { ResponsiveButton } from './ResponsiveButton';
 import { matches } from './Registry';
 
 type FinderItem = {
@@ -56,15 +57,16 @@ export function SectionFinder({ groups, navigate, current }: Props) {
     }
     return (
         <>
-            <button
+            <ResponsiveButton
                 className="section-trigger"
+                label="Разделы"
+                icon={<Search />}
+                compactAtNarrow
                 aria-haspopup="dialog"
                 aria-keyshortcuts="Control+k Meta+k"
                 onClick={() => show()}
-            >
-                <Search />
-                Разделы<kbd>Ctrl K</kbd>
-            </button>
+                trailing={<kbd>Ctrl K</kbd>}
+            />
             <dialog
                 className="section-finder"
                 ref={ref}

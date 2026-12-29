@@ -28,6 +28,7 @@ import { Login } from '../welcome/Login';
 import { type Board, type Command, type Open, type Shift, api, request, can, date, roles, check } from '../fleet/model';
 import { datesFor, DepotPicker, depotsFor } from '../fleet/Depots';
 import { SectionFinder } from '../components/SectionFinder';
+import { ResponsiveButton } from '../components/ResponsiveButton';
 import { MogilevData } from '../fleet/Mogilev';
 import { Dialog, type Editor } from '../fleet/Dialog';
 import { Dispatch } from '../fleet/Dispatch';
@@ -282,18 +283,20 @@ function Console({ user }: { user: string }) {
                     {pages.map(
                         ([name, Icon], i) =>
                             visible(b, i) && (
-                                <button
+                                <ResponsiveButton
                                     key={name}
+                                    label={name}
+                                    icon={<Icon />}
+                                    compactAtNarrow
                                     data-group={name === 'Сотрудники' || name === 'Пользователи' ? true : undefined}
                                     aria-current={page === i ? 'page' : undefined}
                                     onClick={() => navigate(i)}
-                                >
-                                    <Icon />
-                                    {name}
-                                    {name === 'Ремонт' && b?.incidents.some((x) => !x.closed_at) && (
-                                        <i className="dot" />
-                                    )}
-                                </button>
+                                    trailing={
+                                        name === 'Ремонт' && b?.incidents.some((x) => !x.closed_at) ? (
+                                            <i className="dot" />
+                                        ) : undefined
+                                    }
+                                />
                             ),
                     )}
                 </nav>

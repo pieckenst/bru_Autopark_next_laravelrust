@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { Download, Printer } from 'lucide-react';
 import { RegistryBar, matches, usePage } from './Registry';
 import { Grid } from './Controls';
+import { ResponsiveButton } from './ResponsiveButton';
 import { download } from './csv';
 import { type Board, date } from '../fleet/model';
 
@@ -43,18 +44,20 @@ export function Register({
                 </div>
             </div>
             <RegistryBar label="Поиск" query={search} search={setSearch} pager={page.navigation}>
-                <button
+                <ResponsiveButton
+                    label="CSV"
+                    icon={<Download />}
+                    compactAtNarrow
                     onClick={() =>
                         download([[title, meta], head, ...filtered, ...(note ? [[note]] : [])], title + '-' + b.date)
                     }
-                >
-                    <Download />
-                    CSV
-                </button>
-                <button onClick={() => window.print()}>
-                    <Printer />
-                    Печать / PDF
-                </button>
+                />
+                <ResponsiveButton
+                    label="Печать / PDF"
+                    icon={<Printer />}
+                    compactAtNarrow
+                    onClick={() => window.print()}
+                />
             </RegistryBar>
             <Grid head={head} rows={printing ? filtered : page.rows} />
             {note && <p>{note}</p>}

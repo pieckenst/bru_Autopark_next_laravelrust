@@ -61,13 +61,70 @@ button {
     font-size: 13px;
     font-weight: 550;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
+    text-wrap: pretty;
 }
 button > * {
     min-width: 0;
     max-width: 100%;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
+    text-wrap: pretty;
+}
+.responsive-button {
+    flex-wrap: nowrap;
+}
+.responsive-button-label {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: auto;
+    text-wrap: pretty;
+}
+.responsive-button-icon {
+    display: none;
+    flex: 0 0 auto;
+}
+.responsive-button--auto-compact {
+    align-self: center;
+    width: fit-content;
+    min-width: 44px;
+    min-height: 44px;
+    gap: 0;
+}
+.responsive-button--auto-compact .responsive-button-label {
+    display: none;
+}
+.responsive-button--auto-compact .responsive-button-icon {
+    display: inline-flex;
+}
+.responsive-button--auto-compact > kbd {
+    display: none;
+}
+@media (max-width: 600px) {
+    .responsive-button--compact-narrow {
+        align-self: center;
+        width: fit-content;
+        min-width: 44px;
+        min-height: 44px;
+        gap: 0;
+        padding-inline: 12px;
+    }
+    .responsive-button--compact-narrow .responsive-button-label {
+        display: none;
+    }
+    .responsive-button--compact-narrow .responsive-button-icon {
+        display: inline-flex;
+    }
+    .responsive-button--compact-narrow > kbd {
+        display: none;
+    }
 }
 button:hover:not(:disabled) {
     background: #323733;
