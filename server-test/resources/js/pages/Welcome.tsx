@@ -308,11 +308,6 @@ function Console({ user }: { user: string }) {
                 </div>
             </aside>
             <main tabIndex={-1} aria-busy={loading}>
-                {loading && (
-                    <div role="status" className="work-progress">
-                        Обновление смены…
-                    </div>
-                )}
                 <header>
                     <div className="row">
                         <button
@@ -377,6 +372,12 @@ function Console({ user }: { user: string }) {
                         >
                             <RefreshCw />
                         </button>
+                        {loading && (
+                            <div role="status" className="work-progress">
+                                <span className="work-progress-spinner" aria-hidden="true" />
+                                Обновление смены…
+                            </div>
+                        )}
                         <button className="icon mobile" aria-label="Выход" onClick={logout}>
                             <LogOut />
                         </button>

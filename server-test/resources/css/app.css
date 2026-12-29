@@ -8,6 +8,9 @@
     color-scheme: dark;
     --bg: #101110;
     --surface: #181a19;
+    --glass-surface: #181b19;
+    --glass-edge: rgba(221, 239, 218, 0.12);
+    --scroll-thumb: rgba(192, 246, 139, 0.42);
     --border: #303331;
     --soft: #a3aaa5;
     --ink: #f4f4ee;
@@ -44,9 +47,12 @@ select {
 button {
     cursor: pointer;
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 7px;
+    min-width: 0;
+    max-width: 100%;
     line-height: 1.35;
     background: #222522;
     transition:
@@ -54,7 +60,14 @@ button {
         border-color 0.15s;
     font-size: 13px;
     font-weight: 550;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+button > * {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 button:hover:not(:disabled) {
     background: #323733;
@@ -257,10 +270,15 @@ h2 small {
     align-self: center;
     justify-self: center;
     width: min(100%, 410px);
+    min-width: 0;
     padding: 32px 0;
 }
 .auth-card {
-    padding: clamp(26px, 5vw, 38px);
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: clamp(1.25rem, 5vw, 2.375rem);
     border: 1px solid var(--auth-border);
     border-radius: 18px;
     background: var(--auth-panel);
@@ -285,18 +303,21 @@ h2 small {
     height: 26px;
 }
 .auth-heading {
-    margin-bottom: 28px;
+    margin-bottom: clamp(20px, 4vh, 28px);
     text-align: center;
 }
 .auth-heading h1 {
     margin: 0;
-    font-size: 24px;
+    font-size: clamp(1.5rem, 1.35rem + 0.5vw, 1.7rem);
+    line-height: 1.2;
     letter-spacing: -0.035em;
 }
 .auth-heading p {
     margin: 8px 0 0;
     color: var(--auth-muted);
-    font-size: 13px;
+    font-size: clamp(0.875rem, 0.82rem + 0.2vw, 0.9375rem);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 .auth-form {
     display: flex;
@@ -308,7 +329,7 @@ h2 small {
 }
 .auth-checking {
     display: grid;
-    min-height: 206px;
+    min-height: clamp(8rem, 24vh, 12.875rem);
     place-items: center;
     color: var(--accent);
 }
@@ -340,13 +361,12 @@ h2 small {
 .auth-account-email {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
     color: #d3d8d2;
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: clamp(0.875rem, 0.82rem + 0.2vw, 0.9375rem);
+    overflow-wrap: anywhere;
 }
 .auth-account-edit {
+    align-self: flex-start;
     width: 38px;
     height: 38px;
     padding: 0;
@@ -368,7 +388,7 @@ h2 small {
 }
 .auth-field > label {
     color: #d3d8d2;
-    font-size: 12px;
+    font-size: 0.875rem;
     font-weight: 550;
 }
 .auth-input-wrap {
@@ -414,7 +434,7 @@ h2 small {
     background: transparent;
     box-shadow: none;
     color: var(--ink);
-    font-size: 14px;
+    font-size: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem);
 }
 .auth-input-wrap input:focus-visible {
     outline: 0;
@@ -441,7 +461,8 @@ h2 small {
 }
 .auth-field-error {
     color: #ffad93;
-    font-size: 12px;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
 }
 .auth-error {
     margin: 0;
@@ -450,14 +471,17 @@ h2 small {
     border-radius: 9px;
     background: #392820;
     color: #ffc0a8;
-    font-size: 12px;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 .auth-submit {
     justify-content: center;
     min-height: 48px;
     margin-top: 2px;
     border-radius: 10px;
-    font-size: 14px;
+    font-size: 1rem;
+    white-space: normal;
     transition:
         transform 160ms ease,
         box-shadow 160ms ease,
@@ -477,9 +501,10 @@ h2 small {
 .auth-agreement {
     margin: -4px 0 0;
     color: #878f88;
-    font-size: 11px;
+    font-size: clamp(0.8rem, 0.76rem + 0.12vw, 0.875rem);
     line-height: 1.5;
     text-align: center;
+    overflow-wrap: anywhere;
 }
 .auth-help {
     margin-top: 20px;
@@ -489,10 +514,14 @@ h2 small {
 }
 .auth-help-toggle {
     min-height: 40px;
+    max-width: 100%;
     padding: 7px 10px;
     border: 0;
     background: transparent;
     color: #c6ccc6;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .auth-help-toggle:hover:not(:disabled) {
     background: #ffffff0a;
@@ -509,19 +538,23 @@ h2 small {
     border-radius: 9px;
     background: #111311;
     color: #b7beb8;
-    font-size: 12px;
+    font-size: 0.875rem;
+    line-height: 1.5;
     text-align: left;
+    overflow-wrap: anywhere;
     animation: auth-fade-in 180ms ease-out both;
 }
 .auth-security-note {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 7px;
     margin: 18px 0 0;
     color: #858d86;
-    font-size: 11px;
+    font-size: clamp(0.8rem, 0.76rem + 0.12vw, 0.875rem);
     text-align: center;
+    overflow-wrap: anywhere;
 }
 .auth-security-note svg.lucide {
     width: 13px;
@@ -544,7 +577,7 @@ h2 small {
         padding: 24px 0;
     }
     .auth-card {
-        padding: 24px 20px;
+        padding: clamp(1.25rem, 5vw, 1.5rem);
         border-radius: 15px;
     }
     .auth-footer {
@@ -556,7 +589,7 @@ h2 small {
 .auth-footer {
     flex-wrap: wrap;
     padding-top: 16px;
-    font-size: 11px;
+    font-size: 0.8rem;
 }
 @keyframes auth-card-enter {
     from {
@@ -627,6 +660,23 @@ dialog form {
     display: grid;
     grid-template-columns: 218px minmax(0, 1fr);
     min-height: 100dvh;
+    background: radial-gradient(ellipse at 88% -12%, rgba(192, 246, 139, 0.045), transparent 38%), var(--bg);
+}
+.shell > aside {
+    background: var(--glass-surface);
+    border-right-color: var(--glass-edge);
+    box-shadow: inset -1px 0 rgba(255, 255, 255, 0.035);
+}
+@supports (backdrop-filter: blur(1px)) {
+    :root {
+        --glass-surface: rgba(24, 27, 25, 0.82);
+    }
+    .shell > aside,
+    .shell header,
+    .work-progress {
+        -webkit-backdrop-filter: blur(18px) saturate(130%);
+        backdrop-filter: blur(18px) saturate(130%);
+    }
 }
 aside {
     background: #151715;
@@ -690,10 +740,18 @@ nav button[aria-current] {
     gap: 22px;
 }
 header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid var(--border);
+    margin-inline: -12px;
+    padding-inline: 12px;
+    border-bottom: 1px solid var(--glass-edge);
+    border-radius: 0 0 14px 14px;
+    background: var(--glass-surface);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.12);
     min-height: 82px;
     margin-bottom: 10px;
     flex-wrap: wrap;
@@ -862,8 +920,6 @@ em {
 }
 .scroll {
     overflow-x: auto;
-    scrollbar-color: #555d55 transparent;
-    scrollbar-width: thin;
 }
 .plot {
     margin: 0 18px 0 0;
@@ -1049,7 +1105,6 @@ dialog p {
         flex-direction: row;
         overflow-x: auto;
         margin: 0;
-        scrollbar-width: thin;
     }
     nav button {
         gap: 7px;
@@ -1231,9 +1286,6 @@ nav button {
         min-width: 0;
     }
 }
-nav {
-    scrollbar-width: thin;
-}
 @media (min-width: 1101px) {
     nav {
         margin-top: 27px;
@@ -1262,7 +1314,6 @@ nav {
     gap: 7px;
     overflow-x: auto;
     padding: 3px 0 11px;
-    scrollbar-width: thin;
     border-bottom: 1px solid var(--border);
 }
 .subtabs button {
@@ -2038,7 +2089,6 @@ dialog .form-actions button {
     max-height: 54dvh;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
     outline-offset: 3px;
 }
 .sequence li {
@@ -2100,6 +2150,44 @@ dialog .form-actions button {
         overflow-wrap: anywhere;
         white-space: normal;
     }
+}
+
+* {
+    scrollbar-color: transparent transparent;
+    scrollbar-width: thin;
+}
+*:hover,
+*:focus-within {
+    scrollbar-color: var(--scroll-thumb) transparent;
+}
+*::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    background-clip: padding-box;
+}
+*:hover::-webkit-scrollbar-thumb,
+*:focus-within::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+}
+html:root,
+html:root:hover,
+html:root:focus-within {
+    scrollbar-color: transparent transparent;
+    scrollbar-width: none;
+}
+html:root::-webkit-scrollbar,
+html:root:hover::-webkit-scrollbar,
+html:root:focus-within::-webkit-scrollbar {
+    width: 0;
+    height: 0;
 }
 @container (max-width: 940px) {
     .registry-bar {
@@ -2226,16 +2314,34 @@ dialog .form-actions button {
     outline: 0;
 }
 .work-progress {
-    position: fixed;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 1200;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    flex: 0 1 auto;
     color: var(--accent);
+    border: 1px solid var(--glass-edge);
     background: var(--green);
-    padding: 10px 18px;
-    border-radius: 20px;
-    box-shadow: 0 6px 24px #0005;
+    padding: 7px 12px;
+    border-radius: 999px;
+    box-shadow:
+        0 8px 26px rgba(0, 0, 0, 0.3),
+        inset 0 1px rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+    white-space: nowrap;
+}
+.work-progress-spinner {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 auto;
+    border: 1.5px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+@supports (backdrop-filter: blur(1px)) {
+    .work-progress {
+        background: rgba(37, 58, 40, 0.88);
+    }
 }
 dialog form[aria-busy='true'] button.primary {
     cursor: wait;
@@ -2271,9 +2377,12 @@ dialog form[aria-busy='true'] button.primary {
 @media (prefers-reduced-motion: no-preference) {
     dialog[open],
     .work-progress,
-    .shell main > .heading,
+    .shell main > :not(header):not(.work-progress),
     .toast {
-        animation: show-surface 150ms ease-out;
+        animation: show-surface 180ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+    }
+    .work-progress-spinner {
+        animation: work-spin 850ms linear infinite;
     }
     @keyframes show-surface {
         from {
@@ -2283,6 +2392,11 @@ dialog form[aria-busy='true'] button.primary {
         to {
             opacity: 1;
             translate: 0 0;
+        }
+    }
+    @keyframes work-spin {
+        to {
+            transform: rotate(360deg);
         }
     }
 }
@@ -2304,6 +2418,20 @@ dialog form[aria-busy='true'] button.primary {
     .auth-spinner {
         animation: none;
     }
+    .work-progress-spinner {
+        animation: none;
+    }
+}
+@media (prefers-reduced-transparency: reduce) {
+    .shell > aside,
+    .shell header {
+        background: #151715;
+        backdrop-filter: none;
+    }
+    .work-progress {
+        background: var(--green);
+        backdrop-filter: none;
+    }
 }
 
 .section-finder button[aria-current='page'] {
@@ -2313,6 +2441,7 @@ dialog form[aria-busy='true'] button.primary {
 }
 @media (max-width: 760px) {
     .shell header {
+        padding-inline: 0;
         justify-content: center;
     }
     .shell header > .row {
@@ -2464,7 +2593,6 @@ dialog form[aria-busy='true'] button.primary {
     overflow-x: auto;
     padding: 10px 0;
     scroll-snap-type: x proximity;
-    scrollbar-width: thin;
 }
 .route-strip li {
     flex: none;
@@ -2616,7 +2744,6 @@ dialog form[aria-busy='true'] button.primary {
     max-height: min(64vh, 720px);
     overflow: auto;
     margin-top: 12px;
-    scrollbar-width: thin;
     overscroll-behavior: contain;
 }
 .line-list button {
@@ -2661,7 +2788,6 @@ dialog form[aria-busy='true'] button.primary {
     margin-top: 12px;
     max-height: 40vh;
     overflow: auto;
-    scrollbar-width: thin;
 }
 .route-properties summary {
     padding-block: 10px;
@@ -2962,7 +3088,6 @@ dialog form[aria-busy='true'] button.primary {
 }
 .platform-changes button {
     flex-shrink: 0;
-    white-space: nowrap;
 }
 @media (max-width: 480px) {
     .platform-changes > div {
