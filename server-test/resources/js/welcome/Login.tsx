@@ -1,6 +1,16 @@
 import { useForm } from '@inertiajs/react';
-import { useState, type ReactNode } from 'react';
-import { ArrowRight, BusFront, CircleHelp, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import {
+    ArrowLeft,
+    ArrowRight,
+    BusFront,
+    CircleHelp,
+    Eye,
+    EyeOff,
+    LoaderCircle,
+    LockKeyhole,
+    Mail,
+} from 'lucide-react';
 
 function ProductMark() {
     return (
@@ -31,6 +41,7 @@ function LoginField({
     onChange,
     autoComplete,
     trailing,
+    inputRef,
 }: {
     id: string;
     label: string;
@@ -41,6 +52,7 @@ function LoginField({
     onChange: (value: string) => void;
     autoComplete: string;
     trailing?: ReactNode;
+    inputRef?: Ref<HTMLInputElement>;
 }) {
     return (
         <div className="auth-field">
@@ -50,6 +62,7 @@ function LoginField({
                     {type === 'email' ? <Mail /> : <LockKeyhole />}
                 </span>
                 <input
+                    ref={inputRef}
                     id={id}
                     type={type}
                     autoComplete={autoComplete}
@@ -63,7 +76,7 @@ function LoginField({
                 {trailing}
             </div>
             {error && (
-                <span className="auth-field-error" id={`${id}-error`}>
+                <span className="auth-field-error" id={`${id}-error`} role="alert">
                     {error}
                 </span>
             )}
@@ -82,10 +95,51 @@ function AuthFooter() {
 
 export function Login() {
     const form = useForm({ email: '', password: '' });
+    const [stage, setStage] = useState<'email' | 'password'>('email');
+    const [checkingEmail, setCheckingEmail] = useState(false);
+    const [emailFormatError, setEmailFormatError] = useState('');
     const [passwordVisible, setPasswordVisible] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
-    const emailError = typeof form.errors.email === 'string' ? form.errors.email : undefined;
-    const passwordError = typeof form.errors.password === 'string' ? form.errors.password : undefined;
+    const emailInput = useRef<HTMLInputElement>(null);
+    const passwordInput = useRef<HTMLInputElement>(null);
+    const email = form.data.email.trim();
+    const credentialsError = form.hasErrors;
+
+    useEffect(() => {
+        if (stage === 'email') emailInput.current?.focus();
+        if (stage === 'password') passwordInput.current?.focus();
+    }, [stage]);
+
+    function advanceToPassword(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const input = emailInput.current;
+        if (!input) return;
+        input.value = input.value.trim();
+        form.setData('email', input.value);
+        if (!input.validity.valid) {
+            setEmailFormatError(
+                input?.validity.valueMissing ? 'Укажите электронную почту.' : 'Проверьте формат электронной почты.',
+            );
+            input?.focus();
+            return;
+        }
+
+        setEmailFormatError('');
+        form.clearErrors();
+        setCheckingEmail(true);
+        window.setTimeout(() => {
+            form.setData('email', email);
+            setCheckingEmail(false);
+            setStage('password');
+        }, 420);
+    }
+
+    function submitPassword(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        form.post('/login', {
+            onFinish: () => form.reset('password'),
+        });
+    }
 
     return (
         <main className="login">
@@ -99,82 +153,119 @@ export function Login() {
             </header>
 
             <div className="auth-content">
-                <section className="auth-card" aria-labelledby="auth-title">
+                <section
+                    className={`auth-card${checkingEmail ? ' is-checking-email' : ''}`}
+                    aria-labelledby="auth-title"
+                >
                     <div className="auth-card-brand">
                         <ProductMark />
                     </div>
                     <div className="auth-heading">
-                        <h1 id="auth-title">Вход в систему</h1>
-                        <p>Управление пассажирскими перевозками</p>
+                        <h1 id="auth-title">{stage === 'email' ? 'Вход в систему' : 'Введите пароль'}</h1>
+                        <p>
+                            {stage === 'email'
+                                ? 'Управление пассажирскими перевозками'
+                                : 'Введите пароль от рабочей учётной записи'}
+                        </p>
                     </div>
 
-                    <form
-                        className="auth-form"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            form.post('/login', { onFinish: () => form.reset('password') });
-                        }}
-                    >
-                        <LoginField
-                            id="login-email"
-                            label="Электронная почта"
-                            type="email"
-                            autoComplete="username"
-                            placeholder="name@company.ru"
-                            value={form.data.email}
-                            error={emailError}
-                            onChange={(value) => form.setData('email', value)}
-                        />
-                        <LoginField
-                            id="login-password"
-                            label="Пароль"
-                            type={passwordVisible ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            placeholder="Введите пароль"
-                            value={form.data.password}
-                            error={passwordError}
-                            onChange={(value) => form.setData('password', value)}
-                            trailing={
-                                <button
-                                    className="auth-password-toggle"
-                                    type="button"
-                                    aria-label={passwordVisible ? 'Скрыть пароль' : 'Показать пароль'}
-                                    aria-pressed={passwordVisible}
-                                    onClick={() => setPasswordVisible((visible) => !visible)}
-                                >
-                                    {passwordVisible ? <EyeOff /> : <Eye />}
-                                </button>
-                            }
-                        />
-
-                        {form.hasErrors && !emailError && !passwordError && (
-                            <p className="auth-error" role="alert">
-                                Не удалось выполнить вход. Проверьте данные и повторите попытку.
-                            </p>
-                        )}
-
-                        <button
-                            className="primary auth-submit"
-                            type="submit"
-                            disabled={form.processing}
-                            aria-busy={form.processing}
-                        >
-                            {form.processing ? (
-                                <>
-                                    <LoaderCircle className="auth-spinner" aria-hidden="true" />
-                                    Проверяем данные…
-                                </>
+                    {checkingEmail ? (
+                        <div className="auth-checking" role="status" aria-label="Продолжение входа">
+                            <LoaderCircle className="auth-spinner" aria-hidden="true" />
+                        </div>
+                    ) : (
+                        <div className="auth-stage" key={stage}>
+                            {stage === 'email' ? (
+                                <form className="auth-form" noValidate onSubmit={advanceToPassword}>
+                                    <LoginField
+                                        id="login-email"
+                                        label="Электронная почта"
+                                        type="email"
+                                        autoComplete="username"
+                                        placeholder="name@company.ru"
+                                        value={form.data.email}
+                                        error={emailFormatError}
+                                        onChange={(value) => {
+                                            form.setData('email', value);
+                                            setEmailFormatError('');
+                                        }}
+                                        inputRef={emailInput}
+                                    />
+                                    <button className="primary auth-submit" type="submit">
+                                        Продолжить
+                                        <ArrowRight aria-hidden="true" />
+                                    </button>
+                                    <p className="auth-agreement">
+                                        Используйте учётную запись, предоставленную администратором системы.
+                                    </p>
+                                </form>
                             ) : (
-                                <>
-                                    Войти
-                                    <ArrowRight aria-hidden="true" />
-                                </>
+                                <form className="auth-form" onSubmit={submitPassword}>
+                                    <div className="auth-account">
+                                        <span className="auth-account-icon" aria-hidden="true">
+                                            <Mail />
+                                        </span>
+                                        <span className="auth-account-email">{email}</span>
+                                        <button
+                                            className="auth-account-edit"
+                                            type="button"
+                                            aria-label="Изменить электронную почту"
+                                            onClick={() => {
+                                                form.reset('password');
+                                                form.clearErrors();
+                                                setPasswordVisible(false);
+                                                setStage('email');
+                                            }}
+                                        >
+                                            <ArrowLeft aria-hidden="true" />
+                                        </button>
+                                    </div>
+                                    {credentialsError && (
+                                        <p className="auth-error" role="alert">
+                                            Не удалось выполнить вход. Проверьте электронную почту и пароль.
+                                        </p>
+                                    )}
+                                    <LoginField
+                                        id="login-password"
+                                        label="Пароль"
+                                        type={passwordVisible ? 'text' : 'password'}
+                                        autoComplete="current-password"
+                                        placeholder="Введите пароль"
+                                        value={form.data.password}
+                                        onChange={(value) => form.setData('password', value)}
+                                        inputRef={passwordInput}
+                                        trailing={
+                                            <button
+                                                className="auth-password-toggle"
+                                                type="button"
+                                                aria-label={passwordVisible ? 'Скрыть пароль' : 'Показать пароль'}
+                                                aria-pressed={passwordVisible}
+                                                onClick={() => setPasswordVisible((visible) => !visible)}
+                                            >
+                                                {passwordVisible ? <EyeOff /> : <Eye />}
+                                            </button>
+                                        }
+                                    />
+                                    <button
+                                        className="primary auth-submit"
+                                        type="submit"
+                                        disabled={form.processing}
+                                        aria-busy={form.processing}
+                                    >
+                                        {form.processing ? (
+                                            <LoaderCircle className="auth-spinner" aria-hidden="true" />
+                                        ) : (
+                                            <>
+                                                Войти
+                                                <ArrowRight aria-hidden="true" />
+                                            </>
+                                        )}
+                                    </button>
+                                    <p className="auth-agreement">Используйте пароль от рабочей учётной записи.</p>
+                                </form>
                             )}
-                        </button>
-                        <p className="auth-agreement">
-                            Используйте учётные данные, предоставленные администратором системы.
-                        </p>
-                    </form>
+                        </div>
+                    )}
 
                     <div className="auth-help">
                         <button
