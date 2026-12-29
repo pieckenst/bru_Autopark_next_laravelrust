@@ -35,3 +35,27 @@ impl UserFactory {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
     }
 }
+
+pub(crate) fn valid_address(email: &str) -> bool {
+    email.len() <= 200 && laravel_http::validation::valid_email(email)
+}
+
+pub(crate) fn valid_secret(value: &str) -> bool {
+    value.len() <= 72 && value.chars().count() >= 10
+}
+
+/// Serialize account creation across web, console and demo entry points.
+pub(crate) async fn reserve_email(email: &str) -> laravel::Result<()> {
+    use laravel::db;
+    db::query!("SELECT pg_advisory_xact_lock(hashtextextended(lower({email}),0))")
+        .select()
+        .await?;
+    if db::query!("SELECT id FROM users WHERE lower(email)=lower({email})")
+        .scalar::<i64>()
+        .await?
+        .is_some()
+    {
+        laravel::abort!(422, "Эта почта уже зарегистрирована")
+    }
+    Ok(())
+}

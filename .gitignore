@@ -33,6 +33,14 @@
 
 # Local database and PostgreSQL installation
 /pgdata/
+/backups/
+*.dump
+*.backup
+*.osm
+*.osm.pbf
+*.osrm*
+*.mbtiles
+*.pmtiles
 /pgsql/
 /postgres.log
 

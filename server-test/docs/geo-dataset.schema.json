@@ -1,0 +1,422 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "title": "Автопарк. Транспортный набор формата 1",
+    "type": "object",
+    "required": ["manifest", "features"],
+    "properties": {
+        "checksum": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+        },
+        "manifest": {
+            "type": "object",
+            "required": [
+                "format",
+                "kind",
+                "version",
+                "license",
+                "source",
+                "retrieved",
+                "starts",
+                "ends",
+                "quality",
+                "routing"
+            ],
+            "properties": {
+                "format": {
+                    "const": 1
+                },
+                "kind": {
+                    "enum": ["stops", "routes", "matrix", "schedules", "depots", "restrictions"]
+                },
+                "version": {
+                    "$ref": "#/$defs/text"
+                },
+                "license": {
+                    "$ref": "#/$defs/text"
+                },
+                "source": {
+                    "$ref": "#/$defs/text"
+                },
+                "retrieved": {
+                    "type": "string",
+                    "format": "date"
+                },
+                "starts": {
+                    "type": "string",
+                    "format": "date"
+                },
+                "ends": {
+                    "type": "string",
+                    "format": "date"
+                },
+                "quality": {
+                    "enum": ["estimate", "verified"]
+                },
+                "routing": {
+                    "type": "object"
+                }
+            }
+        },
+        "features": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 25000,
+            "items": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": {
+                        "$ref": "#/$defs/text"
+                    }
+                }
+            }
+        }
+    },
+    "$defs": {
+        "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+        },
+        "point": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+                {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                },
+                {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                }
+            ]
+        },
+        "positive": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "line": {
+            "type": "object",
+            "required": ["type", "coordinates"],
+            "properties": {
+                "type": {
+                    "const": "LineString"
+                },
+                "coordinates": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2000,
+                    "items": {
+                        "$ref": "#/$defs/point"
+                    }
+                }
+            }
+        }
+    },
+    "allOf": [
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "stops"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["stop", "direction", "geometry"],
+                            "properties": {
+                                "stop": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "direction": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "geometry": {
+                                    "type": "object",
+                                    "required": ["type", "coordinates"],
+                                    "properties": {
+                                        "type": {
+                                            "const": "Point"
+                                        },
+                                        "coordinates": {
+                                            "$ref": "#/$defs/point"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "routes"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "description": "Без duration_min допускается только точный повтор уже сохранённой выгрузки с исходной суммой. Совпадение проверяет сервер.",
+                "if": { "not": { "required": ["checksum"] } },
+                "then": { "properties": { "features": { "items": { "required": ["duration_min"] } } } },
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["line", "path", "points", "meters", "geometry"],
+                            "properties": {
+                                "line": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "path": {
+                                    "type": "array",
+                                    "minItems": 2,
+                                    "maxItems": 150,
+                                    "items": {
+                                        "$ref": "#/$defs/text"
+                                    }
+                                },
+                                "points": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": ["stop", "arrival", "departure", "meters"],
+                                        "properties": {
+                                            "stop": {
+                                                "$ref": "#/$defs/positive"
+                                            },
+                                            "arrival": {
+                                                "$ref": "#/$defs/positive"
+                                            },
+                                            "departure": {
+                                                "$ref": "#/$defs/positive"
+                                            },
+                                            "meters": {
+                                                "$ref": "#/$defs/positive"
+                                            }
+                                        }
+                                    }
+                                },
+                                "meters": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "geometry": {
+                                    "$ref": "#/$defs/line"
+                                },
+                                "duration_min": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 2880
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "matrix"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["from", "to", "meters", "seconds", "time_basis", "geometry"],
+                            "properties": {
+                                "from": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "to": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "meters": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "seconds": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 172800
+                                },
+                                "time_basis": {
+                                    "enum": ["model", "gps"]
+                                },
+                                "geometry": {
+                                    "$ref": "#/$defs/line"
+                                }
+                            }
+                        }
+                    },
+                    "manifest": {
+                        "properties": {
+                            "routing": {
+                                "required": ["provider", "profile", "graph"],
+                                "properties": {
+                                    "profile": {
+                                        "const": "bus"
+                                    },
+                                    "provider": {
+                                        "$ref": "#/$defs/text"
+                                    },
+                                    "graph": {
+                                        "$ref": "#/$defs/text"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "schedules"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["line", "label", "start", "end", "weekdays", "demand", "fare"],
+                            "properties": {
+                                "line": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "label": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "start": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 2879
+                                },
+                                "end": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "weekdays": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 127
+                                },
+                                "demand": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "fare": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "geometry": {
+                                    "type": "null"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "depots"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["yard", "from", "to"],
+                            "properties": {
+                                "yard": {
+                                    "$ref": "#/$defs/positive"
+                                },
+                                "from": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "to": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "geometry": {
+                                    "type": "null"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "manifest": {
+                        "properties": {
+                            "kind": {
+                                "const": "restrictions"
+                            }
+                        }
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "features": {
+                        "items": {
+                            "required": ["from", "to", "reason"],
+                            "properties": {
+                                "from": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "to": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "reason": {
+                                    "$ref": "#/$defs/text"
+                                },
+                                "geometry": {
+                                    "type": "null"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}
