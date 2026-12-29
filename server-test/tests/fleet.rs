@@ -3928,3 +3928,19 @@ async fn merged_platforms_must_preserve_the_service_day_base(app: Application) -
     assert_eq!(c.board().await["datasets"][0]["id"], other);
     Ok(())
 }
+
+#[laravel::test]
+async fn calendar_pages_are_depot_scoped_and_sorted(app: Application)->laravel::Result<()>{
+    let mut c=timetable_client(&app).await?;
+    let b=c.board().await;
+    for label in ["Рейс Ёлка 2","Рейс Ёлка 1","Другой"]{
+        c.ok(timetable_template(&b["lines"][0]["id"],label)).await;
+    }
+    let url=format!("/api/v1/shifts/{}/templates?q=%D0%B5%D0%BB%D0%BA%D0%B0&sort=label&limit=1&offset=1",c.sid);
+    app.get(url.clone()).acting_as(&c.user).await.assert_ok().assert_json_path("total",2).assert_json_path("rows.0.label","Рейс Ёлка 2");
+    let other=User::factory().create().await?;
+    app.get(url).acting_as(&other).await.assert_status(404);
+    app.get(format!("/api/v1/shifts/{}/templates?sort=nope",c.sid)).acting_as(&c.user).await.assert_status(422);
+    app.get(format!("/api/v1/shifts/{}?paged=true",c.sid)).acting_as(&c.user).await.assert_ok().assert_json_path("timetable",json!([])).assert_json_path("paged",true);
+    Ok(())
+}
